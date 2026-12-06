@@ -1,0 +1,736 @@
+STATIC	leaf_preimage	committed_form+prevouts+change_list	PASS
+STATIC	batching	batch_0_3_leaves	PASS
+STATIC	batching	batch_1_5_leaves	PASS
+STATIC	batching	batch_2_7_leaves	PASS
+STATIC	batching_adversarial	duplicate_leaf	PASS
+STATIC	batching_adversarial	unused_position_bits_rejected	PASS
+STATIC	outer_position_8_3	unused_outer_position_bits_rejected	PASS
+STATIC	core_sighash	vector_001	PASS
+STATIC	core_sighash	vector_002	PASS
+STATIC	core_sighash	vector_003	PASS
+STATIC	core_sighash	vector_004	PASS
+STATIC	core_sighash	vector_005	PASS
+STATIC	core_sighash	vector_006	PASS
+STATIC	core_sighash	vector_007	PASS
+STATIC	core_sighash	vector_008	PASS
+STATIC	core_sighash	vector_009	PASS
+STATIC	core_sighash	vector_010	PASS
+STATIC	core_sighash	vector_011	PASS
+STATIC	core_sighash	vector_012	PASS
+STATIC	core_sighash	vector_013	PASS
+STATIC	core_sighash	vector_014	PASS
+STATIC	core_sighash	vector_015	PASS
+STATIC	core_sighash	vector_016	PASS
+STATIC	core_sighash	vector_017	PASS
+STATIC	core_sighash	vector_018	PASS
+STATIC	core_sighash	vector_019	PASS
+STATIC	core_sighash	vector_020	PASS
+STATIC	core_sighash	vector_021	PASS
+STATIC	core_sighash	vector_022	PASS
+STATIC	core_sighash	vector_023	PASS
+STATIC	core_sighash	vector_024	PASS
+STATIC	core_sighash	vector_025	PASS
+STATIC	core_sighash	vector_026	PASS
+STATIC	core_sighash	vector_027	PASS
+STATIC	core_sighash	vector_028	PASS
+STATIC	core_sighash	vector_029	PASS
+STATIC	core_sighash	vector_030	PASS
+STATIC	core_sighash	vector_031	PASS
+STATIC	core_sighash	vector_032	PASS
+STATIC	core_sighash	vector_033	PASS
+STATIC	core_sighash	vector_034	PASS
+STATIC	core_sighash	vector_035	PASS
+STATIC	core_sighash	vector_036	PASS
+STATIC	core_sighash	vector_037	PASS
+STATIC	core_sighash	vector_038	PASS
+STATIC	core_sighash	vector_039	PASS
+STATIC	core_sighash	vector_040	PASS
+STATIC	core_sighash	vector_041	PASS
+STATIC	core_sighash	vector_042	PASS
+STATIC	core_sighash	vector_043	PASS
+STATIC	core_sighash	vector_044	PASS
+STATIC	core_sighash	vector_045	PASS
+STATIC	core_sighash	vector_046	PASS
+STATIC	core_sighash	vector_047	PASS
+STATIC	core_sighash	vector_048	PASS
+STATIC	core_sighash	vector_049	PASS
+STATIC	core_sighash	vector_050	PASS
+STATIC	core_sighash	vector_051	PASS
+STATIC	core_sighash	vector_052	PASS
+STATIC	core_sighash	vector_053	PASS
+STATIC	core_sighash	vector_054	PASS
+STATIC	core_sighash	vector_055	PASS
+STATIC	core_sighash	vector_056	PASS
+STATIC	core_sighash	vector_057	PASS
+STATIC	core_sighash	vector_058	PASS
+STATIC	core_sighash	vector_059	PASS
+STATIC	core_sighash	vector_060	PASS
+STATIC	core_sighash	vector_061	PASS
+STATIC	core_sighash	vector_062	PASS
+STATIC	core_sighash	vector_063	PASS
+STATIC	core_sighash	vector_064	PASS
+STATIC	core_sighash	vector_065	PASS
+STATIC	core_sighash	vector_066	PASS
+STATIC	core_sighash	vector_067	PASS
+STATIC	core_sighash	vector_068	PASS
+STATIC	core_sighash	vector_069	PASS
+STATIC	core_sighash	vector_070	PASS
+STATIC	core_sighash	vector_071	PASS
+STATIC	core_sighash	vector_072	PASS
+STATIC	core_sighash	vector_073	PASS
+STATIC	core_sighash	vector_074	PASS
+STATIC	core_sighash	vector_075	PASS
+STATIC	core_sighash	vector_076	PASS
+STATIC	core_sighash	vector_077	PASS
+STATIC	core_sighash	vector_078	PASS
+STATIC	core_sighash	vector_079	PASS
+STATIC	core_sighash	vector_080	PASS
+STATIC	core_sighash	vector_081	PASS
+STATIC	core_sighash	vector_082	PASS
+STATIC	core_sighash	vector_083	PASS
+STATIC	core_sighash	vector_084	PASS
+STATIC	core_sighash	vector_085	PASS
+STATIC	core_sighash	vector_086	PASS
+STATIC	core_sighash	vector_087	PASS
+STATIC	core_sighash	vector_088	PASS
+STATIC	core_sighash	vector_089	PASS
+STATIC	core_sighash	vector_090	PASS
+STATIC	core_sighash	vector_091	PASS
+STATIC	core_sighash	vector_092	PASS
+STATIC	core_sighash	vector_093	PASS
+STATIC	core_sighash	vector_094	PASS
+STATIC	core_sighash	vector_095	PASS
+STATIC	core_sighash	vector_096	PASS
+STATIC	core_sighash	vector_097	PASS
+STATIC	core_sighash	vector_098	PASS
+STATIC	core_sighash	vector_099	PASS
+STATIC	core_sighash	vector_100	PASS
+STATIC	core_sighash	vector_101	PASS
+STATIC	core_sighash	vector_102	PASS
+STATIC	core_sighash	vector_103	PASS
+STATIC	core_sighash	vector_104	PASS
+STATIC	core_sighash	vector_105	PASS
+STATIC	core_sighash	vector_106	PASS
+STATIC	core_sighash	vector_107	PASS
+STATIC	core_sighash	vector_108	PASS
+STATIC	core_sighash	vector_109	PASS
+STATIC	core_sighash	vector_110	PASS
+STATIC	core_sighash	vector_111	PASS
+STATIC	core_sighash	vector_112	PASS
+STATIC	core_sighash	vector_113	PASS
+STATIC	core_sighash	vector_114	PASS
+STATIC	core_sighash	vector_115	PASS
+STATIC	core_sighash	vector_116	PASS
+STATIC	core_sighash	vector_117	PASS
+STATIC	core_sighash	vector_118	PASS
+STATIC	core_sighash	vector_119	PASS
+STATIC	core_sighash	vector_120	PASS
+STATIC	core_sighash	vector_121	PASS
+STATIC	core_sighash	vector_122	PASS
+STATIC	core_sighash	vector_123	PASS
+STATIC	core_sighash	vector_124	PASS
+STATIC	core_sighash	vector_125	PASS
+STATIC	core_sighash	vector_126	PASS
+STATIC	core_sighash	vector_127	PASS
+STATIC	core_sighash	vector_128	PASS
+STATIC	core_sighash	vector_129	PASS
+STATIC	core_sighash	vector_130	PASS
+STATIC	core_sighash	vector_131	PASS
+STATIC	core_sighash	vector_132	PASS
+STATIC	core_sighash	vector_133	PASS
+STATIC	core_sighash	vector_134	PASS
+STATIC	core_sighash	vector_135	PASS
+STATIC	core_sighash	vector_136	PASS
+STATIC	core_sighash	vector_137	PASS
+STATIC	core_sighash	vector_138	PASS
+STATIC	core_sighash	vector_139	PASS
+STATIC	core_sighash	vector_140	PASS
+STATIC	core_sighash	vector_141	PASS
+STATIC	core_sighash	vector_142	PASS
+STATIC	core_sighash	vector_143	PASS
+STATIC	core_sighash	vector_144	PASS
+STATIC	core_sighash	vector_145	PASS
+STATIC	core_sighash	vector_146	PASS
+STATIC	core_sighash	vector_147	PASS
+STATIC	core_sighash	vector_148	PASS
+STATIC	core_sighash	vector_149	PASS
+STATIC	core_sighash	vector_150	PASS
+STATIC	core_sighash	vector_151	PASS
+STATIC	core_sighash	vector_152	PASS
+STATIC	core_sighash	vector_153	PASS
+STATIC	core_sighash	vector_154	PASS
+STATIC	core_sighash	vector_155	PASS
+STATIC	core_sighash	vector_156	PASS
+STATIC	core_sighash	vector_157	PASS
+STATIC	core_sighash	vector_158	PASS
+STATIC	core_sighash	vector_159	PASS
+STATIC	core_sighash	vector_160	PASS
+STATIC	core_sighash	vector_161	PASS
+STATIC	core_sighash	vector_162	PASS
+STATIC	core_sighash	vector_163	PASS
+STATIC	core_sighash	vector_164	PASS
+STATIC	core_sighash	vector_165	PASS
+STATIC	core_sighash	vector_166	PASS
+STATIC	core_sighash	vector_167	PASS
+STATIC	core_sighash	vector_168	PASS
+STATIC	core_sighash	vector_169	PASS
+STATIC	core_sighash	vector_170	PASS
+STATIC	core_sighash	vector_171	PASS
+STATIC	core_sighash	vector_172	PASS
+STATIC	core_sighash	vector_173	PASS
+STATIC	core_sighash	vector_174	PASS
+STATIC	core_sighash	vector_175	PASS
+STATIC	core_sighash	vector_176	PASS
+STATIC	core_sighash	vector_177	PASS
+STATIC	core_sighash	vector_178	PASS
+STATIC	core_sighash	vector_179	PASS
+STATIC	core_sighash	vector_180	PASS
+STATIC	core_sighash	vector_181	PASS
+STATIC	core_sighash	vector_182	PASS
+STATIC	core_sighash	vector_183	PASS
+STATIC	core_sighash	vector_184	PASS
+STATIC	core_sighash	vector_185	PASS
+STATIC	core_sighash	vector_186	PASS
+STATIC	core_sighash	vector_187	PASS
+STATIC	core_sighash	vector_188	PASS
+STATIC	core_sighash	vector_189	PASS
+STATIC	core_sighash	vector_190	PASS
+STATIC	core_sighash	vector_191	PASS
+STATIC	core_sighash	vector_192	PASS
+STATIC	core_sighash	vector_193	PASS
+STATIC	core_sighash	vector_194	PASS
+STATIC	core_sighash	vector_195	PASS
+STATIC	core_sighash	vector_196	PASS
+STATIC	core_sighash	vector_197	PASS
+STATIC	core_sighash	vector_198	PASS
+STATIC	core_sighash	vector_199	PASS
+STATIC	core_sighash	vector_200	PASS
+STATIC	core_sighash	vector_201	PASS
+STATIC	core_sighash	vector_202	PASS
+STATIC	core_sighash	vector_203	PASS
+STATIC	core_sighash	vector_204	PASS
+STATIC	core_sighash	vector_205	PASS
+STATIC	core_sighash	vector_206	PASS
+STATIC	core_sighash	vector_207	PASS
+STATIC	core_sighash	vector_208	PASS
+STATIC	core_sighash	vector_209	PASS
+STATIC	core_sighash	vector_210	PASS
+STATIC	core_sighash	vector_211	PASS
+STATIC	core_sighash	vector_212	PASS
+STATIC	core_sighash	vector_213	PASS
+STATIC	core_sighash	vector_214	PASS
+STATIC	core_sighash	vector_215	PASS
+STATIC	core_sighash	vector_216	PASS
+STATIC	core_sighash	vector_217	PASS
+STATIC	core_sighash	vector_218	PASS
+STATIC	core_sighash	vector_219	PASS
+STATIC	core_sighash	vector_220	PASS
+STATIC	core_sighash	vector_221	PASS
+STATIC	core_sighash	vector_222	PASS
+STATIC	core_sighash	vector_223	PASS
+STATIC	core_sighash	vector_224	PASS
+STATIC	core_sighash	vector_225	PASS
+STATIC	core_sighash	vector_226	PASS
+STATIC	core_sighash	vector_227	PASS
+STATIC	core_sighash	vector_228	PASS
+STATIC	core_sighash	vector_229	PASS
+STATIC	core_sighash	vector_230	PASS
+STATIC	core_sighash	vector_231	PASS
+STATIC	core_sighash	vector_232	PASS
+STATIC	core_sighash	vector_233	PASS
+STATIC	core_sighash	vector_234	PASS
+STATIC	core_sighash	vector_235	PASS
+STATIC	core_sighash	vector_236	PASS
+STATIC	core_sighash	vector_237	PASS
+STATIC	core_sighash	vector_238	PASS
+STATIC	core_sighash	vector_239	PASS
+STATIC	core_sighash	vector_240	PASS
+STATIC	core_sighash	vector_241	PASS
+STATIC	core_sighash	vector_242	PASS
+STATIC	core_sighash	vector_243	PASS
+STATIC	core_sighash	vector_244	PASS
+STATIC	core_sighash	vector_245	PASS
+STATIC	core_sighash	vector_246	PASS
+STATIC	core_sighash	vector_247	PASS
+STATIC	core_sighash	vector_248	PASS
+STATIC	core_sighash	vector_249	PASS
+STATIC	core_sighash	vector_250	PASS
+STATIC	core_sighash	vector_251	PASS
+STATIC	core_sighash	vector_252	PASS
+STATIC	core_sighash	vector_253	PASS
+STATIC	core_sighash	vector_254	PASS
+STATIC	core_sighash	vector_255	PASS
+STATIC	core_sighash	vector_256	PASS
+STATIC	core_sighash	vector_257	PASS
+STATIC	core_sighash	vector_258	PASS
+STATIC	core_sighash	vector_259	PASS
+STATIC	core_sighash	vector_260	PASS
+STATIC	core_sighash	vector_261	PASS
+STATIC	core_sighash	vector_262	PASS
+STATIC	core_sighash	vector_263	PASS
+STATIC	core_sighash	vector_264	PASS
+STATIC	core_sighash	vector_265	PASS
+STATIC	core_sighash	vector_266	PASS
+STATIC	core_sighash	vector_267	PASS
+STATIC	core_sighash	vector_268	PASS
+STATIC	core_sighash	vector_269	PASS
+STATIC	core_sighash	vector_270	PASS
+STATIC	core_sighash	vector_271	PASS
+STATIC	core_sighash	vector_272	PASS
+STATIC	core_sighash	vector_273	PASS
+STATIC	core_sighash	vector_274	PASS
+STATIC	core_sighash	vector_275	PASS
+STATIC	core_sighash	vector_276	PASS
+STATIC	core_sighash	vector_277	PASS
+STATIC	core_sighash	vector_278	PASS
+STATIC	core_sighash	vector_279	PASS
+STATIC	core_sighash	vector_280	PASS
+STATIC	core_sighash	vector_281	PASS
+STATIC	core_sighash	vector_282	PASS
+STATIC	core_sighash	vector_283	PASS
+STATIC	core_sighash	vector_284	PASS
+STATIC	core_sighash	vector_285	PASS
+STATIC	core_sighash	vector_286	PASS
+STATIC	core_sighash	vector_287	PASS
+STATIC	core_sighash	vector_288	PASS
+STATIC	core_sighash	vector_289	PASS
+STATIC	core_sighash	vector_290	PASS
+STATIC	core_sighash	vector_291	PASS
+STATIC	core_sighash	vector_292	PASS
+STATIC	core_sighash	vector_293	PASS
+STATIC	core_sighash	vector_294	PASS
+STATIC	core_sighash	vector_295	PASS
+STATIC	core_sighash	vector_296	PASS
+STATIC	core_sighash	vector_297	PASS
+STATIC	core_sighash	vector_298	PASS
+STATIC	core_sighash	vector_299	PASS
+STATIC	core_sighash	vector_300	PASS
+STATIC	core_sighash	vector_301	PASS
+STATIC	core_sighash	vector_302	PASS
+STATIC	core_sighash	vector_303	PASS
+STATIC	core_sighash	vector_304	PASS
+STATIC	core_sighash	vector_305	PASS
+STATIC	core_sighash	vector_306	PASS
+STATIC	core_sighash	vector_307	PASS
+STATIC	core_sighash	vector_308	PASS
+STATIC	core_sighash	vector_309	PASS
+STATIC	core_sighash	vector_310	PASS
+STATIC	core_sighash	vector_311	PASS
+STATIC	core_sighash	vector_312	PASS
+STATIC	core_sighash	vector_313	PASS
+STATIC	core_sighash	vector_314	PASS
+STATIC	core_sighash	vector_315	PASS
+STATIC	core_sighash	vector_316	PASS
+STATIC	core_sighash	vector_317	PASS
+STATIC	core_sighash	vector_318	PASS
+STATIC	core_sighash	vector_319	PASS
+STATIC	core_sighash	vector_320	PASS
+STATIC	core_sighash	vector_321	PASS
+STATIC	core_sighash	vector_322	PASS
+STATIC	core_sighash	vector_323	PASS
+STATIC	core_sighash	vector_324	PASS
+STATIC	core_sighash	vector_325	PASS
+STATIC	core_sighash	vector_326	PASS
+STATIC	core_sighash	vector_327	PASS
+STATIC	core_sighash	vector_328	PASS
+STATIC	core_sighash	vector_329	PASS
+STATIC	core_sighash	vector_330	PASS
+STATIC	core_sighash	vector_331	PASS
+STATIC	core_sighash	vector_332	PASS
+STATIC	core_sighash	vector_333	PASS
+STATIC	core_sighash	vector_334	PASS
+STATIC	core_sighash	vector_335	PASS
+STATIC	core_sighash	vector_336	PASS
+STATIC	core_sighash	vector_337	PASS
+STATIC	core_sighash	vector_338	PASS
+STATIC	core_sighash	vector_339	PASS
+STATIC	core_sighash	vector_340	PASS
+STATIC	core_sighash	vector_341	PASS
+STATIC	core_sighash	vector_342	PASS
+STATIC	core_sighash	vector_343	PASS
+STATIC	core_sighash	vector_344	PASS
+STATIC	core_sighash	vector_345	PASS
+STATIC	core_sighash	vector_346	PASS
+STATIC	core_sighash	vector_347	PASS
+STATIC	core_sighash	vector_348	PASS
+STATIC	core_sighash	vector_349	PASS
+STATIC	core_sighash	vector_350	PASS
+STATIC	core_sighash	vector_351	PASS
+STATIC	core_sighash	vector_352	PASS
+STATIC	core_sighash	vector_353	PASS
+STATIC	core_sighash	vector_354	PASS
+STATIC	core_sighash	vector_355	PASS
+STATIC	core_sighash	vector_356	PASS
+STATIC	core_sighash	vector_357	PASS
+STATIC	core_sighash	vector_358	PASS
+STATIC	core_sighash	vector_359	PASS
+STATIC	core_sighash	vector_360	PASS
+STATIC	core_sighash	vector_361	PASS
+STATIC	core_sighash	vector_362	PASS
+STATIC	core_sighash	vector_363	PASS
+STATIC	core_sighash	vector_364	PASS
+STATIC	core_sighash	vector_365	PASS
+STATIC	core_sighash	vector_366	PASS
+STATIC	core_sighash	vector_367	PASS
+STATIC	core_sighash	vector_368	PASS
+STATIC	core_sighash	vector_369	PASS
+STATIC	core_sighash	vector_370	PASS
+STATIC	core_sighash	vector_371	PASS
+STATIC	core_sighash	vector_372	PASS
+STATIC	core_sighash	vector_373	PASS
+STATIC	core_sighash	vector_374	PASS
+STATIC	core_sighash	vector_375	PASS
+STATIC	core_sighash	vector_376	PASS
+STATIC	core_sighash	vector_377	PASS
+STATIC	core_sighash	vector_378	PASS
+STATIC	core_sighash	vector_379	PASS
+STATIC	core_sighash	vector_380	PASS
+STATIC	core_sighash	vector_381	PASS
+STATIC	core_sighash	vector_382	PASS
+STATIC	core_sighash	vector_383	PASS
+STATIC	core_sighash	vector_384	PASS
+STATIC	core_sighash	vector_385	PASS
+STATIC	core_sighash	vector_386	PASS
+STATIC	core_sighash	vector_387	PASS
+STATIC	core_sighash	vector_388	PASS
+STATIC	core_sighash	vector_389	PASS
+STATIC	core_sighash	vector_390	PASS
+STATIC	core_sighash	vector_391	PASS
+STATIC	core_sighash	vector_392	PASS
+STATIC	core_sighash	vector_393	PASS
+STATIC	core_sighash	vector_394	PASS
+STATIC	core_sighash	vector_395	PASS
+STATIC	core_sighash	vector_396	PASS
+STATIC	core_sighash	vector_397	PASS
+STATIC	core_sighash	vector_398	PASS
+STATIC	core_sighash	vector_399	PASS
+STATIC	core_sighash	vector_400	PASS
+STATIC	core_sighash	vector_401	PASS
+STATIC	core_sighash	vector_402	PASS
+STATIC	core_sighash	vector_403	PASS
+STATIC	core_sighash	vector_404	PASS
+STATIC	core_sighash	vector_405	PASS
+STATIC	core_sighash	vector_406	PASS
+STATIC	core_sighash	vector_407	PASS
+STATIC	core_sighash	vector_408	PASS
+STATIC	core_sighash	vector_409	PASS
+STATIC	core_sighash	vector_410	PASS
+STATIC	core_sighash	vector_411	PASS
+STATIC	core_sighash	vector_412	PASS
+STATIC	core_sighash	vector_413	PASS
+STATIC	core_sighash	vector_414	PASS
+STATIC	core_sighash	vector_415	PASS
+STATIC	core_sighash	vector_416	PASS
+STATIC	core_sighash	vector_417	PASS
+STATIC	core_sighash	vector_418	PASS
+STATIC	core_sighash	vector_419	PASS
+STATIC	core_sighash	vector_420	PASS
+STATIC	core_sighash	vector_421	PASS
+STATIC	core_sighash	vector_422	PASS
+STATIC	core_sighash	vector_423	PASS
+STATIC	core_sighash	vector_424	PASS
+STATIC	core_sighash	vector_425	PASS
+STATIC	core_sighash	vector_426	PASS
+STATIC	core_sighash	vector_427	PASS
+STATIC	core_sighash	vector_428	PASS
+STATIC	core_sighash	vector_429	PASS
+STATIC	core_sighash	vector_430	PASS
+STATIC	core_sighash	vector_431	PASS
+STATIC	core_sighash	vector_432	PASS
+STATIC	core_sighash	vector_433	PASS
+STATIC	core_sighash	vector_434	PASS
+STATIC	core_sighash	vector_435	PASS
+STATIC	core_sighash	vector_436	PASS
+STATIC	core_sighash	vector_437	PASS
+STATIC	core_sighash	vector_438	PASS
+STATIC	core_sighash	vector_439	PASS
+STATIC	core_sighash	vector_440	PASS
+STATIC	core_sighash	vector_441	PASS
+STATIC	core_sighash	vector_442	PASS
+STATIC	core_sighash	vector_443	PASS
+STATIC	core_sighash	vector_444	PASS
+STATIC	core_sighash	vector_445	PASS
+STATIC	core_sighash	vector_446	PASS
+STATIC	core_sighash	vector_447	PASS
+STATIC	core_sighash	vector_448	PASS
+STATIC	core_sighash	vector_449	PASS
+STATIC	core_sighash	vector_450	PASS
+STATIC	core_sighash	vector_451	PASS
+STATIC	core_sighash	vector_452	PASS
+STATIC	core_sighash	vector_453	PASS
+STATIC	core_sighash	vector_454	PASS
+STATIC	core_sighash	vector_455	PASS
+STATIC	core_sighash	vector_456	PASS
+STATIC	core_sighash	vector_457	PASS
+STATIC	core_sighash	vector_458	PASS
+STATIC	core_sighash	vector_459	PASS
+STATIC	core_sighash	vector_460	PASS
+STATIC	core_sighash	vector_461	PASS
+STATIC	core_sighash	vector_462	PASS
+STATIC	core_sighash	vector_463	PASS
+STATIC	core_sighash	vector_464	PASS
+STATIC	core_sighash	vector_465	PASS
+STATIC	core_sighash	vector_466	PASS
+STATIC	core_sighash	vector_467	PASS
+STATIC	core_sighash	vector_468	PASS
+STATIC	core_sighash	vector_469	PASS
+STATIC	core_sighash	vector_470	PASS
+STATIC	core_sighash	vector_471	PASS
+STATIC	core_sighash	vector_472	PASS
+STATIC	core_sighash	vector_473	PASS
+STATIC	core_sighash	vector_474	PASS
+STATIC	core_sighash	vector_475	PASS
+STATIC	core_sighash	vector_476	PASS
+STATIC	core_sighash	vector_477	PASS
+STATIC	core_sighash	vector_478	PASS
+STATIC	core_sighash	vector_479	PASS
+STATIC	core_sighash	vector_480	PASS
+STATIC	core_sighash	vector_481	PASS
+STATIC	core_sighash	vector_482	PASS
+STATIC	core_sighash	vector_483	PASS
+STATIC	core_sighash	vector_484	PASS
+STATIC	core_sighash	vector_485	PASS
+STATIC	core_sighash	vector_486	PASS
+STATIC	core_sighash	vector_487	PASS
+STATIC	core_sighash	vector_488	PASS
+STATIC	core_sighash	vector_489	PASS
+STATIC	core_sighash	vector_490	PASS
+STATIC	core_sighash	vector_491	PASS
+STATIC	core_sighash	vector_492	PASS
+STATIC	core_sighash	vector_493	PASS
+STATIC	core_sighash	vector_494	PASS
+STATIC	core_sighash	vector_495	PASS
+STATIC	core_sighash	vector_496	PASS
+STATIC	core_sighash	vector_497	PASS
+STATIC	core_sighash	vector_498	PASS
+STATIC	core_sighash	vector_499	PASS
+STATIC	core_sighash	vector_500	PASS
+STATIC	core_sighash	SUMMARY	500/500
+STATIC	bip341_message	independently_constructed_messages	PASS
+STATIC	bip341_signature	seven_bip340_signatures	PASS
+STATIC	bip143	native_p2wpkh_signature	PASS
+STATIC	carrier	alice_and_bob_bip340_signatures	PASS
+STATIC	committed_form	remove_only_lowest_carrier_bundle	PASS
+STATIC	anchor_proof	direct_anchor_roundtrip_and_merkle	PASS
+STATIC	descriptor	E3_descriptor_roundtrip_and_script	PASS
+STATIC	stage4_evidence_grammar	parser_and_reason_id_checks	13/13 PASS
+CHAIN_REPLAY	e3_race_and_e1_rescue	OK	blocks=123 attempts=6 trigger=100
+CHAIN_REPLAY	forged_carrier_prevouts	OK	blocks=101 attempts=4 trigger=100
+CHAIN_REPLAY	destination_collision	OK	blocks=101 attempts=3 trigger=100
+CHAIN_REPLAY	taproot_u_forged_prevout	OK	blocks=101 attempts=2 trigger=100
+CHAIN_REPLAY	byte_identical_outputs_from_two_escrows	OK	blocks=101 attempts=4 trigger=100
+CHAIN_REPLAY	change_list: anchored change list with a duplicate index	OK	blocks=101 attempts=1 trigger=100
+CHAIN_REPLAY	change_list: anchored change list out of order	OK	blocks=101 attempts=1 trigger=100
+CHAIN_REPLAY	change_list: anchored change list out of range	OK	blocks=101 attempts=1 trigger=100
+CHAIN_REPLAY	change_list: anchored change list naming a non-carrier output	OK	blocks=101 attempts=1 trigger=100
+CHAIN_REPLAY	change_list: empty change list: carrier change is U-funded and the total exceeds U	OK	blocks=101 attempts=1 trigger=100
+CHAIN_REPLAY	change_list: empty list, honest	OK	blocks=101 attempts=2 trigger=100
+CHAIN_REPLAY	change_list: direct rescue must present the anchored list	OK	blocks=100 attempts=2 trigger=100
+CHAIN_REPLAY	anchor_outer_position_bits	OK	blocks=100 attempts=2 trigger=100
+CHAIN_REPLAY	unnamed_escrow_output: pre_trigger_spend_of_u	OK	blocks=51 attempts=2 trigger=100
+CHAIN_REPLAY	unnamed_escrow_output: challenge_zero_value	OK	blocks=101 attempts=2 trigger=100
+CHAIN_REPLAY	unnamed_escrow_output: challenge_sponsor_funded	OK	blocks=101 attempts=2 trigger=100
+CHAIN_REPLAY	unnamed_escrow_output: post_trigger_carriers_only	OK	blocks=106 attempts=2 trigger=100
+CHAIN_REPLAY	trigger_beyond_32_bits	OK	blocks=5 attempts=2 trigger=none
+CHAIN_REPLAY	malformed_embedded_commitment_tx	OK	blocks=100 attempts=4 trigger=100
+CHAIN_REPLAY	carrier_selection	OK	blocks=101 attempts=3 trigger=100
+CHAIN_REPLAY	malformed_challenge_encodings	OK	blocks=101 attempts=5 trigger=100
+CHAIN_REPLAY	reorg: commitment anchor removed	OK	blocks=120 attempts=1 trigger=100
+CHAIN_REPLAY	reorg: anchor moved above its declared bound	OK	blocks=121 attempts=1 trigger=100
+CHAIN_REPLAY	reorg: canary moves the trigger	OK	blocks=110 attempts=2 trigger=105
+CHAIN_REPLAY	reorg: escrow output reorged out	OK	blocks=122 attempts=1 trigger=100
+CHAIN_REPLAY	reorg: which commitment has the stronger bound	OK	blocks=122 attempts=2 trigger=100
+STATIC	stage4_chain_skeleton	funding_blocks_merkle_trigger_replay	5/5 PASS
+DIRECT_ATTEMPT	e3_race_and_e1_rescue	thief E3 spend, malformed bundle tag	expected=invalid	actual=invalid	reason=EV.TAG	PASS
+DIRECT_ATTEMPT	e3_race_and_e1_rescue	thief E3 spend of U, creating E	expected=valid	actual=valid	reason=—	PASS
+DIRECT_ATTEMPT	change_list: direct rescue must present the anchored list	direct E1 spend with an empty list (anchored list is (2))	expected=invalid	actual=invalid	reason=ANCHOR.LEAF_MISMATCH	PASS
+DIRECT_ATTEMPT	change_list: direct rescue must present the anchored list	direct E1 spend with the anchored list	expected=valid	actual=valid	reason=—	PASS
+DIRECT_ATTEMPT	anchor_outer_position_bits	outer position with a bit set beyond the path	expected=invalid	actual=invalid	reason=ANCHOR.OUTER_POSITION	PASS
+DIRECT_ATTEMPT	anchor_outer_position_bits	the same rescue with the exact position	expected=valid	actual=valid	reason=—	PASS
+DIRECT_ATTEMPT	unnamed_escrow_output: pre_trigger_spend_of_u	a spend of U before the trigger, no bundle, honest	expected=valid	actual=valid	reason=—	PASS
+DIRECT_ATTEMPT	unnamed_escrow_output: pre_trigger_spend_of_u	a spend of U before the trigger, no bundle, with an unnamed escrow-form output	expected=invalid	actual=invalid	reason=ALLOC.UNNAMED_ESCROW_OUTPUT	PASS
+DIRECT_ATTEMPT	trigger_beyond_32_bits	E5 bundle: canary at 4 + d = 2^32 is no trigger	expected=invalid	actual=invalid	reason=EV.BUNDLE_NOT_ALLOWED	PASS
+DIRECT_ATTEMPT	trigger_beyond_32_bits	the same coin spent without a bundle (fee 1500)	expected=valid	actual=valid	reason=—	PASS
+DIRECT_ATTEMPT	malformed_embedded_commitment_tx	commitment tx truncated by one byte	expected=invalid	actual=invalid	reason=ENC.TRUNCATED	PASS
+DIRECT_ATTEMPT	malformed_embedded_commitment_tx	commitment tx with a trailing byte	expected=invalid	actual=invalid	reason=ENC.TRAILING	PASS
+DIRECT_ATTEMPT	malformed_embedded_commitment_tx	commitment tx with a non-canonical input count	expected=invalid	actual=invalid	reason=ENC.NONCANONICAL	PASS
+DIRECT_ATTEMPT	malformed_embedded_commitment_tx	the well-formed commitment tx	expected=valid	actual=valid	reason=—	PASS
+DIRECT_ATTEMPT	carrier_selection	lowest-index carrier's signature invalid: no fallback	expected=invalid	actual=invalid	reason=CARRIER.SIGNATURE	PASS
+DIRECT_ATTEMPT	carrier_selection	bundle moved to the second carrier	expected=invalid	actual=invalid	reason=EV.NOT_LOWEST_CARRIER	PASS
+DIRECT_ATTEMPT	carrier_selection	bundle on the lowest-index carrier	expected=valid	actual=valid	reason=—	PASS
+DIRECT_ATTEMPT	reorg: commitment anchor removed	E3 spend whose anchor block was replaced	expected=invalid	actual=invalid	reason=ANCHOR.MERKLE	PASS
+DIRECT_ATTEMPT	reorg: anchor moved above its declared bound	E3 spend with the anchor one block above the bound	expected=invalid	actual=invalid	reason=CLASS.E3_ABOVE_BOUND	PASS
+DIRECT_ATTEMPT	reorg: canary moves the trigger	E5 bundle with no canary on the chain	expected=invalid	actual=invalid	reason=EV.BUNDLE_NOT_ALLOWED	PASS
+DIRECT_ATTEMPT	reorg: canary moves the trigger	the same spend after a reorg adds a canary at height 105	expected=valid	actual=valid	reason=—	PASS
+DIRECT_ATTEMPT	reorg: which commitment has the stronger bound	Bob's E3 spend, his commitment now above his bound	expected=invalid	actual=invalid	reason=CLASS.E3_ABOVE_BOUND	PASS
+DIRECT_ATTEMPT	reorg: which commitment has the stronger bound	Alice's E3 spend, her commitment at her bound	expected=valid	actual=valid	reason=—	PASS
+STATIC	stage7_direct_spends	actual_scenario_direct_spend_validation	23/23 PASS
+ATTEMPT_RESULT	e3_race_and_e1_rescue	thief E3 spend, malformed bundle tag	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=EV.TAG	actual_reason=EV.TAG	PASS
+ATTEMPT_RESULT	e3_race_and_e1_rescue	thief E3 spend of U, creating E	expected=valid	actual=valid	expected_fee=500	actual_fee=500	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	e3_race_and_e1_rescue	owner challenge paying the wrong destination	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ALLOC.MISSING_OUTPUT	actual_reason=ALLOC.MISSING_OUTPUT	PASS
+ATTEMPT_RESULT	e3_race_and_e1_rescue	owner E3 challenge of E (lower bound)	expected=valid	actual=valid	expected_fee=0	actual_fee=0	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	e3_race_and_e1_rescue	rescue (E1) challenge of the same E; conflicts with the owner's E3 challenge	expected=valid	actual=valid	expected_fee=1000	actual_fee=1000	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	e3_race_and_e1_rescue	rescue challenge after the owner's challenge was mined	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=TX.MISSING_INPUT	actual_reason=TX.MISSING_INPUT	PASS
+ATTEMPT_RESULT	forged_carrier_prevouts	forged amount and script (revision 7: valid, fee 51300)	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ANCHOR.LEAF_MISMATCH	actual_reason=ANCHOR.LEAF_MISMATCH	PASS
+ATTEMPT_RESULT	forged_carrier_prevouts	forged amount only	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ANCHOR.LEAF_MISMATCH	actual_reason=ANCHOR.LEAF_MISMATCH	PASS
+ATTEMPT_RESULT	forged_carrier_prevouts	forged script only (several rules break)	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CHANGE.CAP	actual_reason=CHANGE.CAP	PASS
+ATTEMPT_RESULT	forged_carrier_prevouts	honest challenge (fee 1000)	expected=valid	actual=valid	expected_fee=1000	actual_fee=1000	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	destination_collision	presenter relabels the 5,000 destination as change	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ANCHOR.LEAF_MISMATCH	actual_reason=ANCHOR.LEAF_MISMATCH	PASS
+ATTEMPT_RESULT	destination_collision	challenge omits the 5,000 destination	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ALLOC.MISSING_OUTPUT	actual_reason=ALLOC.MISSING_OUTPUT	PASS
+ATTEMPT_RESULT	destination_collision	honest challenge reproduces the 5,000 destination	expected=valid	actual=valid	expected_fee=1000	actual_fee=1000	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	taproot_u_forged_prevout	forged prevout: U's BIP341 signature and the leaf both fail	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=SIG.TAPROOT	actual_reason=SIG.TAPROOT	PASS
+ATTEMPT_RESULT	taproot_u_forged_prevout	honest challenge	expected=valid	actual=valid	expected_fee=1000	actual_fee=1000	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	byte_identical_outputs_from_two_escrows	two copies of each required output	expected=valid	actual=valid	expected_fee=2000	actual_fee=2000	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	byte_identical_outputs_from_two_escrows	the same outputs in another order	expected=valid	actual=valid	expected_fee=2000	actual_fee=2000	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	byte_identical_outputs_from_two_escrows	one copy of each: one output cannot serve two escrows	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ALLOC.MISSING_OUTPUT	actual_reason=ALLOC.MISSING_OUTPUT	PASS
+ATTEMPT_RESULT	byte_identical_outputs_from_two_escrows	an extra copy with no input to fund it	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ALLOC.ES4	actual_reason=ALLOC.ES4	PASS
+ATTEMPT_RESULT	change_list: anchored change list with a duplicate index	anchored change list with a duplicate index	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CHANGE.ORDER_RANGE	actual_reason=CHANGE.ORDER_RANGE	PASS
+ATTEMPT_RESULT	change_list: anchored change list out of order	anchored change list out of order	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CHANGE.ORDER_RANGE	actual_reason=CHANGE.ORDER_RANGE	PASS
+ATTEMPT_RESULT	change_list: anchored change list out of range	anchored change list out of range	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CHANGE.ORDER_RANGE	actual_reason=CHANGE.ORDER_RANGE	PASS
+ATTEMPT_RESULT	change_list: anchored change list naming a non-carrier output	anchored change list naming a non-carrier output	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CHANGE.NOT_CARRIER	actual_reason=CHANGE.NOT_CARRIER	PASS
+ATTEMPT_RESULT	change_list: empty change list: carrier change is U-funded and the total exceeds U	empty change list: carrier change is U-funded and the total exceeds U	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CHAL.OUTPUTS_EXCEED	actual_reason=CHAL.OUTPUTS_EXCEED	PASS
+ATTEMPT_RESULT	change_list: empty list, honest	carrier change omitted	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ALLOC.MISSING_OUTPUT	actual_reason=ALLOC.MISSING_OUTPUT	PASS
+ATTEMPT_RESULT	change_list: empty list, honest	all three outputs reproduced (fee 1300)	expected=valid	actual=valid	expected_fee=1300	actual_fee=1300	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	change_list: direct rescue must present the anchored list	direct E1 spend with an empty list (anchored list is (2))	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ANCHOR.LEAF_MISMATCH	actual_reason=ANCHOR.LEAF_MISMATCH	PASS
+ATTEMPT_RESULT	change_list: direct rescue must present the anchored list	direct E1 spend with the anchored list	expected=valid	actual=valid	expected_fee=1300	actual_fee=1300	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	anchor_outer_position_bits	outer position with a bit set beyond the path	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ANCHOR.OUTER_POSITION	actual_reason=ANCHOR.OUTER_POSITION	PASS
+ATTEMPT_RESULT	anchor_outer_position_bits	the same rescue with the exact position	expected=valid	actual=valid	expected_fee=1300	actual_fee=1300	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	unnamed_escrow_output: pre_trigger_spend_of_u	a spend of U before the trigger, no bundle, honest	expected=valid	actual=valid	expected_fee=1500	actual_fee=1500	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	unnamed_escrow_output: pre_trigger_spend_of_u	a spend of U before the trigger, no bundle, with an unnamed escrow-form output	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ALLOC.UNNAMED_ESCROW_OUTPUT	actual_reason=ALLOC.UNNAMED_ESCROW_OUTPUT	PASS
+ATTEMPT_RESULT	unnamed_escrow_output: challenge_zero_value	an honest E1 challenge plus a 0-value escrow-form output, honest	expected=valid	actual=valid	expected_fee=1000	actual_fee=1000	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	unnamed_escrow_output: challenge_zero_value	an honest E1 challenge plus a 0-value escrow-form output, with an unnamed escrow-form output	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ALLOC.UNNAMED_ESCROW_OUTPUT	actual_reason=ALLOC.UNNAMED_ESCROW_OUTPUT	PASS
+ATTEMPT_RESULT	unnamed_escrow_output: challenge_sponsor_funded	the same challenge with a carrier sponsor funding a 5,000 escrow-form output, honest	expected=valid	actual=valid	expected_fee=1300	actual_fee=1300	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	unnamed_escrow_output: challenge_sponsor_funded	the same challenge with a carrier sponsor funding a 5,000 escrow-form output, with an unnamed escrow-form output	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ALLOC.UNNAMED_ESCROW_OUTPUT	actual_reason=ALLOC.UNNAMED_ESCROW_OUTPUT	PASS
+ATTEMPT_RESULT	unnamed_escrow_output: post_trigger_carriers_only	a post-trigger transaction spending only a carrier, honest	expected=valid	actual=valid	expected_fee=300	actual_fee=300	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	unnamed_escrow_output: post_trigger_carriers_only	a post-trigger transaction spending only a carrier, with an unnamed escrow-form output	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ALLOC.UNNAMED_ESCROW_OUTPUT	actual_reason=ALLOC.UNNAMED_ESCROW_OUTPUT	PASS
+ATTEMPT_RESULT	trigger_beyond_32_bits	E5 bundle: canary at 4 + d = 2^32 is no trigger	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=EV.BUNDLE_NOT_ALLOWED	actual_reason=EV.BUNDLE_NOT_ALLOWED	PASS
+ATTEMPT_RESULT	trigger_beyond_32_bits	the same coin spent without a bundle (fee 1500)	expected=valid	actual=valid	expected_fee=1500	actual_fee=1500	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	malformed_embedded_commitment_tx	commitment tx truncated by one byte	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ENC.TRUNCATED	actual_reason=ENC.TRUNCATED	PASS
+ATTEMPT_RESULT	malformed_embedded_commitment_tx	commitment tx with a trailing byte	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ENC.TRAILING	actual_reason=ENC.TRAILING	PASS
+ATTEMPT_RESULT	malformed_embedded_commitment_tx	commitment tx with a non-canonical input count	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ENC.NONCANONICAL	actual_reason=ENC.NONCANONICAL	PASS
+ATTEMPT_RESULT	malformed_embedded_commitment_tx	the well-formed commitment tx	expected=valid	actual=valid	expected_fee=1300	actual_fee=1300	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	carrier_selection	lowest-index carrier's signature invalid: no fallback	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CARRIER.SIGNATURE	actual_reason=CARRIER.SIGNATURE	PASS
+ATTEMPT_RESULT	carrier_selection	bundle moved to the second carrier	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=EV.NOT_LOWEST_CARRIER	actual_reason=EV.NOT_LOWEST_CARRIER	PASS
+ATTEMPT_RESULT	carrier_selection	bundle on the lowest-index carrier	expected=valid	actual=valid	expected_fee=500	actual_fee=500	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	malformed_challenge_encodings	non-canonical count in the prevout list	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ENC.NONCANONICAL	actual_reason=ENC.NONCANONICAL	PASS
+ATTEMPT_RESULT	malformed_challenge_encodings	missing prevout	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CHAL.PREVOUT_COUNT	actual_reason=CHAL.PREVOUT_COUNT	PASS
+ATTEMPT_RESULT	malformed_challenge_encodings	extra prevout	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CHAL.PREVOUT_COUNT	actual_reason=CHAL.PREVOUT_COUNT	PASS
+ATTEMPT_RESULT	malformed_challenge_encodings	trailing byte after the anchor proof	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ENC.TRAILING	actual_reason=ENC.TRAILING	PASS
+ATTEMPT_RESULT	malformed_challenge_encodings	well-formed	expected=valid	actual=valid	expected_fee=1000	actual_fee=1000	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	reorg: commitment anchor removed	E3 spend whose anchor block was replaced	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=ANCHOR.MERKLE	actual_reason=ANCHOR.MERKLE	PASS
+ATTEMPT_RESULT	reorg: anchor moved above its declared bound	E3 spend with the anchor one block above the bound	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CLASS.E3_ABOVE_BOUND	actual_reason=CLASS.E3_ABOVE_BOUND	PASS
+ATTEMPT_RESULT	reorg: canary moves the trigger	E5 bundle with no canary on the chain	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=EV.BUNDLE_NOT_ALLOWED	actual_reason=EV.BUNDLE_NOT_ALLOWED	PASS
+ATTEMPT_RESULT	reorg: canary moves the trigger	the same spend after a reorg adds a canary at height 105	expected=valid	actual=valid	expected_fee=500	actual_fee=500	expected_reason=	actual_reason=—	PASS
+ATTEMPT_RESULT	reorg: escrow output reorged out	challenge of an E that no longer exists	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=TX.MISSING_INPUT	actual_reason=TX.MISSING_INPUT	PASS
+ATTEMPT_RESULT	reorg: which commitment has the stronger bound	Bob's E3 spend, his commitment now above his bound	expected=invalid	actual=invalid	expected_fee=—	actual_fee=—	expected_reason=CLASS.E3_ABOVE_BOUND	actual_reason=CLASS.E3_ABOVE_BOUND	PASS
+ATTEMPT_RESULT	reorg: which commitment has the stronger bound	Alice's E3 spend, her commitment at her bound	expected=valid	actual=valid	expected_fee=500	actual_fee=500	expected_reason=	actual_reason=—	PASS
+STATIC	stage8_9_scenario_replay	full_transaction_validation_and_fee	59/59 PASS
+
+MUST_REPRODUCE RESULTS
+MUST	forged_carrier_prevouts	forged amount and script (revision 7: valid, fee 51300)	expected=invalid	actual=invalid	fee=—	reason=ANCHOR.LEAF_MISMATCH	PASS
+MUST	forged_carrier_prevouts	forged amount only	expected=invalid	actual=invalid	fee=—	reason=ANCHOR.LEAF_MISMATCH	PASS
+MUST	forged_carrier_prevouts	forged script only (several rules break)	expected=invalid	actual=invalid	fee=—	reason=CHANGE.CAP	PASS
+MUST	forged_carrier_prevouts	honest challenge (fee 1000)	expected=valid	actual=valid	fee=1000	reason=—	PASS
+MUST	destination_collision	presenter relabels the 5,000 destination as change	expected=invalid	actual=invalid	fee=—	reason=ANCHOR.LEAF_MISMATCH	PASS
+MUST	destination_collision	challenge omits the 5,000 destination	expected=invalid	actual=invalid	fee=—	reason=ALLOC.MISSING_OUTPUT	PASS
+MUST	destination_collision	honest challenge reproduces the 5,000 destination	expected=valid	actual=valid	fee=1000	reason=—	PASS
+WALKTHROUGH	E3 Bob direct spend and descriptor	PASS	fee=500 error=<nil> tx_match=true descriptor_match=true
+WALKTHROUGH	E3 Alice challenge, leaf and priority	PASS	fee=0 error=<nil> evidence_match=true
+WALKTHROUGH	E1 rescue challenge, outputs and fee	PASS	fee=1000 error=<nil> evidence_match=true
+PREFORK	e3_race_and_e1_rescue	thief E3 spend, malformed bundle tag	expected=accepted	actual=accepted	PASS
+PREFORK	e3_race_and_e1_rescue	thief E3 spend of U, creating E	expected=accepted	actual=accepted	PASS
+PREFORK	e3_race_and_e1_rescue	owner challenge paying the wrong destination	expected=accepted	actual=accepted	PASS
+PREFORK	e3_race_and_e1_rescue	owner E3 challenge of E (lower bound)	expected=accepted	actual=accepted	PASS
+PREFORK	e3_race_and_e1_rescue	rescue (E1) challenge of the same E; conflicts with the owner's E3 challenge	expected=accepted	actual=accepted	PASS
+PREFORK	forged_carrier_prevouts	forged amount and script (revision 7: valid, fee 51300)	expected=accepted	actual=accepted	PASS
+PREFORK	forged_carrier_prevouts	forged amount only	expected=accepted	actual=accepted	PASS
+PREFORK	forged_carrier_prevouts	forged script only (several rules break)	expected=accepted	actual=accepted	PASS
+PREFORK	forged_carrier_prevouts	honest challenge (fee 1000)	expected=accepted	actual=accepted	PASS
+PREFORK	destination_collision	presenter relabels the 5,000 destination as change	expected=accepted	actual=accepted	PASS
+PREFORK	destination_collision	challenge omits the 5,000 destination	expected=accepted	actual=accepted	PASS
+PREFORK	destination_collision	honest challenge reproduces the 5,000 destination	expected=accepted	actual=accepted	PASS
+PREFORK	taproot_u_forged_prevout	forged prevout: U's BIP341 signature and the leaf both fail	expected=accepted	actual=accepted	PASS
+PREFORK	taproot_u_forged_prevout	honest challenge	expected=accepted	actual=accepted	PASS
+PREFORK	byte_identical_outputs_from_two_escrows	two copies of each required output	expected=accepted	actual=accepted	PASS
+PREFORK	byte_identical_outputs_from_two_escrows	the same outputs in another order	expected=accepted	actual=accepted	PASS
+PREFORK	byte_identical_outputs_from_two_escrows	one copy of each: one output cannot serve two escrows	expected=accepted	actual=accepted	PASS
+PREFORK	byte_identical_outputs_from_two_escrows	an extra copy with no input to fund it	expected=accepted	actual=accepted	PASS
+PREFORK	change_list: anchored change list with a duplicate index	anchored change list with a duplicate index	expected=accepted	actual=accepted	PASS
+PREFORK	change_list: anchored change list out of order	anchored change list out of order	expected=accepted	actual=accepted	PASS
+PREFORK	change_list: anchored change list out of range	anchored change list out of range	expected=accepted	actual=accepted	PASS
+PREFORK	change_list: anchored change list naming a non-carrier output	anchored change list naming a non-carrier output	expected=accepted	actual=accepted	PASS
+PREFORK	change_list: empty change list: carrier change is U-funded and the total exceeds U	empty change list: carrier change is U-funded and the total exceeds U	expected=accepted	actual=accepted	PASS
+PREFORK	change_list: empty list, honest	carrier change omitted	expected=accepted	actual=accepted	PASS
+PREFORK	change_list: empty list, honest	all three outputs reproduced (fee 1300)	expected=accepted	actual=accepted	PASS
+PREFORK	change_list: direct rescue must present the anchored list	direct E1 spend with an empty list (anchored list is (2))	expected=accepted	actual=accepted	PASS
+PREFORK	change_list: direct rescue must present the anchored list	direct E1 spend with the anchored list	expected=accepted	actual=accepted	PASS
+PREFORK	anchor_outer_position_bits	outer position with a bit set beyond the path	expected=accepted	actual=accepted	PASS
+PREFORK	anchor_outer_position_bits	the same rescue with the exact position	expected=accepted	actual=accepted	PASS
+PREFORK	unnamed_escrow_output: pre_trigger_spend_of_u	a spend of U before the trigger, no bundle, honest	expected=accepted	actual=accepted	PASS
+PREFORK	unnamed_escrow_output: pre_trigger_spend_of_u	a spend of U before the trigger, no bundle, with an unnamed escrow-form output	expected=accepted	actual=accepted	PASS
+PREFORK	unnamed_escrow_output: challenge_zero_value	an honest E1 challenge plus a 0-value escrow-form output, honest	expected=accepted	actual=accepted	PASS
+PREFORK	unnamed_escrow_output: challenge_zero_value	an honest E1 challenge plus a 0-value escrow-form output, with an unnamed escrow-form output	expected=accepted	actual=accepted	PASS
+PREFORK	unnamed_escrow_output: challenge_sponsor_funded	the same challenge with a carrier sponsor funding a 5,000 escrow-form output, honest	expected=accepted	actual=accepted	PASS
+PREFORK	unnamed_escrow_output: challenge_sponsor_funded	the same challenge with a carrier sponsor funding a 5,000 escrow-form output, with an unnamed escrow-form output	expected=accepted	actual=accepted	PASS
+PREFORK	unnamed_escrow_output: post_trigger_carriers_only	a post-trigger transaction spending only a carrier, honest	expected=accepted	actual=accepted	PASS
+PREFORK	unnamed_escrow_output: post_trigger_carriers_only	a post-trigger transaction spending only a carrier, with an unnamed escrow-form output	expected=accepted	actual=accepted	PASS
+PREFORK	trigger_beyond_32_bits	E5 bundle: canary at 4 + d = 2^32 is no trigger	expected=accepted	actual=accepted	PASS
+PREFORK	trigger_beyond_32_bits	the same coin spent without a bundle (fee 1500)	expected=accepted	actual=accepted	PASS
+PREFORK	malformed_embedded_commitment_tx	commitment tx truncated by one byte	expected=accepted	actual=accepted	PASS
+PREFORK	malformed_embedded_commitment_tx	commitment tx with a trailing byte	expected=accepted	actual=accepted	PASS
+PREFORK	malformed_embedded_commitment_tx	commitment tx with a non-canonical input count	expected=accepted	actual=accepted	PASS
+PREFORK	malformed_embedded_commitment_tx	the well-formed commitment tx	expected=accepted	actual=accepted	PASS
+PREFORK	carrier_selection	lowest-index carrier's signature invalid: no fallback	expected=accepted	actual=accepted	PASS
+PREFORK	carrier_selection	bundle moved to the second carrier	expected=accepted	actual=accepted	PASS
+PREFORK	carrier_selection	bundle on the lowest-index carrier	expected=accepted	actual=accepted	PASS
+PREFORK	malformed_challenge_encodings	non-canonical count in the prevout list	expected=accepted	actual=accepted	PASS
+PREFORK	malformed_challenge_encodings	missing prevout	expected=accepted	actual=accepted	PASS
+PREFORK	malformed_challenge_encodings	extra prevout	expected=accepted	actual=accepted	PASS
+PREFORK	malformed_challenge_encodings	trailing byte after the anchor proof	expected=accepted	actual=accepted	PASS
+PREFORK	malformed_challenge_encodings	well-formed	expected=accepted	actual=accepted	PASS
+PREFORK	reorg: commitment anchor removed	E3 spend whose anchor block was replaced	expected=accepted	actual=accepted	PASS
+PREFORK	reorg: anchor moved above its declared bound	E3 spend with the anchor one block above the bound	expected=accepted	actual=accepted	PASS
+PREFORK	reorg: canary moves the trigger	E5 bundle with no canary on the chain	expected=accepted	actual=accepted	PASS
+PREFORK	reorg: canary moves the trigger	the same spend after a reorg adds a canary at height 105	expected=accepted	actual=accepted	PASS
+PREFORK	reorg: which commitment has the stronger bound	Bob's E3 spend, his commitment now above his bound	expected=accepted	actual=accepted	PASS
+PREFORK	reorg: which commitment has the stronger bound	Alice's E3 spend, her commitment at her bound	expected=accepted	actual=accepted	PASS
+STATIC	pre_fork_rules	vector_recorded_consensus_verdicts	57/57 PASS
+
+STATIC TOTAL: 681 PASS, 0 FAIL; scenario attempts: 59 (59 PASS, 0 FAIL)
+
+STATIC FAMILY COUNTS
+anchor_proof: 1/1
+batching: 3/3
+batching_adversarial: 2/2
+bip143: 1/1
+bip341_message: 1/1
+bip341_signature: 1/1
+carrier: 1/1
+committed_form: 1/1
+core_sighash: 500/500
+descriptor: 1/1
+leaf_preimage: 1/1
+must_reproduce: 7/7
+outer_position_8_3: 1/1
+pre_fork_rules: 57/57
+stage4_chain_skeleton: 5/5
+stage4_evidence_grammar: 13/13
+stage7_direct_spends: 23/23
+stage8_9_scenario_replay: 59/59
+walkthroughs: 3/3
+
+REVISION 8.4 GAP AUDIT
+1 carrier stand-in/signature: RESOLVED by §1 exact v4 program, 64-byte BIP340 signature and BIP341 message
+2 signature hashes: IMPLEMENTED for legacy (500/500 Core), BIP143 native P2WPKH (1/1), and BIP341 key path (7/7)
+3 script interpreter scope: RESOLVED for the stated prototype subset by §18; anything beyond it is PROTO.*
+4 outer proof byte order: RESOLVED by §5 internal-order starting txid and internal-order header root
+5 trigger/reorg formula: RESOLVED by §7 fixed T or first active-chain canary height plus d, with no trigger before canary
+6 height arithmetic: RESOLVED by §7 plain-integer comparisons; h<k guarded, trigger overflow means no trigger
+7 carrier classification before bundle removal: RESOLVED by §1 v4 program classification and §3 lowest-index carrier rule
+8 nested evidence framing: RESOLVED at grammar level by §6 canonical CompactSize and exact payload-end requirements
+9 multi-escrow fee attribution: RESOLVED by §9 exact per-escrow required-output matching; each escrow pays only its own fixed outputs, and its residual is fee
+10 pre-fork validation scope: RESOLVED for the vector prototype by §18 enumerated input types and unknown witness-version treatment
+11 E2/PACT: REMAINS INTENTIONALLY UNSPECIFIED; reserved kind with no recovery-key scheme
+12 independent discrepancy audit: all 59 supplied attempts, both walkthroughs and all seven must_reproduce entries checked
+13 unnamed escrow outputs: §4 rule applied globally to every transaction kind
+14 malformed embedded transactions: §17 parser failures normalized to ENC.TRUNCATED / ENC.TRAILING / ENC.NONCANONICAL

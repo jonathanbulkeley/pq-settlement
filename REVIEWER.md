@@ -1,0 +1,69 @@
+# Evidence-graded settlement: a guide for a technical reviewer
+
+This package holds a draft soft-fork design for Bitcoin coins whose elliptic-curve keys may be
+broken by a quantum computer, a byte-level specification of it, an executable prototype, test
+vectors, and a second implementation written from the specification alone. It is a strawman for
+review, not a proposal ready for deployment.
+
+## What to read, in order
+
+1. `SPEC_ES.md`: the settlement rules (classes E0 to E5, the trigger, escrow and challenge) and
+   why they are shaped this way. About 20 minutes.
+2. `ES8.md`: the byte-level rules (revision 8.4.4). §2 explains why all evidence sits in a
+   separate post-quantum "carrier" input; §3 and §9 cover the commitment leaf and output
+   matching, which is where the attacks found so far lived.
+3. `VECTORS.md`: what a second implementation must reproduce.
+
+## How to check the claims
+
+    pip install pytest                  # coincurve optional; a pure-Python fallback is included
+    python3 -m pytest -q test_model_es.py test_es8.py      # 187 passed
+    python3 mutate_es8.py                                  # 51/51 rule mutations caught
+    python3 replay_vectors.py                              # 26 scenarios, 59 attempts, 0 mismatches
+    md5sum es8_vectors.json                                # b1d5ba385b671f9f9f9bff1ebab3081e
+    python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest, consensus only
+
+    cd independent_go && go test ./... && go run . .      # second implementation: 681/681
+
+## What has been shown
+
+- Every check above was reproduced on 6 December 2026 on a second machine (Google Cloud
+  e2-standard-4, Ubuntu 24.04, Python 3.12.3, pytest 7.4.4, Go 1.22.2, the pure-Python secp256k1
+  fallback), against the official Bitcoin Core v32.1.0 tarball verified with its `SHA256SUMS`:
+  187 tests, 27/27 and 51/51 mutations, 0 replay mismatches, every real-node step identical, and
+  the Go output byte-identical.
+
+- Every transaction the tests accept is also valid under today's consensus rules as the
+  prototype models them, for every vector; selected transaction types were also run on an
+  unmodified Bitcoin Core v32.1 node on regtest (`realnode_results.json`). The new rules only
+  tighten.
+- The prototype reproduces the official BIP143 vector, all seven BIP341 key-path vectors and all
+  500 legacy sighash vectors in Bitcoin Core's `sighash.json`.
+- Two attacks found during review are closed and pinned by vectors (`must_reproduce`): a forged
+  carrier prevout that turned an owner's destination into fee (revision 7), and an ambiguity over
+  where an escrow-shaped output may be created (revision 8.3).
+- A second implementation in Go, written from `ES8.md` and `VECTORS.md` alone, reproduces every
+  vector. On about 56,000 mutated transactions over two rounds, the two implementations agree on
+  every valid/invalid outcome and every fee (`DIFFERENTIAL.md`).
+
+## What has not been shown
+
+- **No Bitcoin Core implementation.** Both implementations are models outside Core.
+- **No person has reviewed the second implementation.** It was written by a separate AI model
+  working only from the specification; its value is that it did not see the prototype.
+- **Not covered:** Taproot script-path spends, segwit v0 sighash modes other than SIGHASH_ALL,
+  the E2 (PACT) class, relay policy and package relay for carriers, and miner incentives.
+- **Deployment gate:** the design needs the future post-quantum output type to provide an
+  unsigned witness slot for the carrier (`ES8.md` §14). That is a dependency on other work.
+
+## Questions most worth a reviewer's time
+
+1. Is the carrier layout (§2) really invisible to unmodified nodes in every case, beyond the
+   transaction kinds tested?
+2. Can a third party alter, replay or reattribute committed evidence in a way the leaf (§3) does
+   not bind?
+3. Is output matching (§9) free of any allocation a presenter can choose to their advantage?
+4. Are the trigger and depth rules (§7) safe under reorgs deeper than the vectors model?
+5. Do the economics hold: can miners profit from censoring challenges for W blocks, or from
+   ordering competing challenges, and is W long enough given realistic fee markets? The design
+   bounds censorship by W but does not prevent it (`SPEC_ES.md`, "Censorship").

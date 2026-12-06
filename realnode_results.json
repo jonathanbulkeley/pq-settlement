@@ -1,0 +1,70 @@
+{
+ "node": "/Satoshi:32.1.0/",
+ "results": [
+  {
+   "step": "revision 5 layout (extra item in a P2WPKH witness)",
+   "height": 112,
+   "new_rules": "n/a",
+   "unmodified_core": "rejected: TestBlockValidity failed: block-script-verify-flag-failed (Witness program hash mismatch), input 0 of d8572fce48dbd4be97e3d58433abf53fcf56bb062c3883106814d6b04b5eb026 (wtxid f77ba58ab86b8d6338dff30ebff879b7a2b7a54ac7052f0e3ebb4948a54ed6a7), spending 4c4a7aa02c4c7561a3d710f303de6dae96d8bf12fd46a973165c02b17c0e0dd7:0"
+  },
+  {
+   "step": "commitment transaction (OP_RETURN leaf)",
+   "height": 112,
+   "new_rules": "accepted",
+   "unmodified_core": "accepted"
+  },
+  {
+   "step": "commitment transaction (OP_RETURN leaf)",
+   "height": 114,
+   "new_rules": "accepted",
+   "unmodified_core": "accepted"
+  },
+  {
+   "step": "commitment transaction (OP_RETURN leaf)",
+   "height": 115,
+   "new_rules": "accepted",
+   "unmodified_core": "accepted"
+  },
+  {
+   "step": "Bob's E3 spend of U (carrier bundle), creating E",
+   "height": 117,
+   "new_rules": "accepted",
+   "unmodified_core": "accepted"
+  },
+  {
+   "step": "forged carrier prevout in Alice's challenge (not mined)",
+   "new_rules": "rejected: anchor: output does not carry the commitment",
+   "unmodified_core": "not submitted"
+  },
+  {
+   "step": "Alice's E3 challenge spending E",
+   "height": 118,
+   "new_rules": "accepted",
+   "unmodified_core": "accepted"
+  },
+  {
+   "step": "E5 theft of a legacy P2PKH coin (scriptSig untouched)",
+   "height": 119,
+   "new_rules": "accepted",
+   "unmodified_core": "accepted"
+  },
+  {
+   "step": "settlement of the E5 escrow after W",
+   "height": 123,
+   "new_rules": "accepted",
+   "unmodified_core": "accepted"
+  },
+  {
+   "step": "pre-trigger rescue broadcast after T (E1 bundle)",
+   "height": 124,
+   "new_rules": "accepted",
+   "unmodified_core": "accepted"
+  },
+  {
+   "step": "unnamed escrow-form output, carrier-only (revision 8.4)",
+   "height": 125,
+   "new_rules": "rejected: ES3: escrow output without an escrowed input",
+   "unmodified_core": "accepted"
+  }
+ ]
+}

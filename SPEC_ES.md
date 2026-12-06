@@ -1,0 +1,174 @@
+# Phase 4 replacement: evidence-graded settlement
+
+Dec 6, 2026 · Jonathan Bulkeley, Mycelia Signal
+
+**Status: draft specification, revision 8.4.4 (6 December 2026); its rules are those of revision 8.4.** This document specifies the strawman's Phase 4, which replaced an earlier, stateful design described in the strawman's appendix. It activates at the same trigger and keeps the strawman's principles. Its byte-level companion, "ES8: committed form and evidence encoding", is at the same revision, and a second, independent implementation reproduces its vectors. ES8 is normative for bytes, encodings, validation and output matching; where this document and ES8 both speak (ES5 in particular), ES8 governs, and ES8 §0 lists the earlier rules that are superseded. It is a research prototype for review, not a deployable proposal: the results below are properties of an executable model (82 tests), a serialized-transaction prototype (105 tests; 187 together) and an independent Go implementation (681 checks), not of Bitcoin Core.
+
+**Model status.** `model_es.py` implements ES0–ES8 below and a first relay-policy model, with 82 passing tests (`test_model_es.py`), including the declared-bound cases; earlier tests are kept as regression tests. All 27 rule mutations in `mutate_es.py` are caught. In the model, consensus state is only the UTXO set and block headers; a fresh node started from those two alone validates the rest of a chain identically (FACT, 100, for the model). Whether Core can do the same is an inference (80).
+
+**Serialized prototype (rules of revision 8.4).** `es8.py` implements the byte-level rules of "ES8: committed form and evidence encoding" on real Bitcoin transactions spending P2WPKH, P2WSH, Taproot key-path and legacy P2PKH coins, with the evidence in a carrier input. Revision 8 closes an attack in revision 7: carrier prevouts in a challenge were unauthenticated for non-Taproot coins, so the thief or a miner could present the owner's evidence with a forged prevout and turn the owner's post-quantum destination into fee. The commitment leaf now binds every input's prevout and an explicit carrier-change list. The prototype reproduces the official BIP143 vector, all seven BIP341 key-path sighash vectors and all 500 legacy sighash vectors from Bitcoin Core, passes 105 tests and catches all 51 rule mutations in `mutate_es8.py`. Every transaction the tests accept is also checked against the rules of a node without the fork. An unmodified Bitcoin Core v32.1 node on regtest accepted blocks containing a real E3 spend, an E3 challenge, an E5 theft of a legacy P2PKH coin, its settlement and a pre-trigger rescue with an E1 bundle, and rejected the revision 5 layout (`realnode_check.py`). It produces deterministic test vectors (`es8_vectors.json`). Not yet covered: Taproot script path, segwit v0 sighash modes other than SIGHASH\_ALL, E2, and relay policy for carriers. An independent Go implementation written from ES8 alone reproduced every revision 8.3 vector; a differential test against it exposed one ambiguity (where an escrow-form output may be created), which revision 8.4 settles. After revision 8.4 the Go implementation reproduces all 59 attempts in 26 scenarios (681 of 681 checks), and a second differential round of 33,453 mutated attempts found no disagreement in outcome or fee (`DIFFERENTIAL.md`).
+
+## Governing principle
+
+Protect what can be protected with evidence that predates the attacker's knowledge and can be checked mechanically. Settle what cannot. Do not make Bitcoin's consensus layer an ownership court.
+
+A mechanism passes only if all three hold:
+
+1. The attacker cannot forge its evidence.
+2. A node can check it from the transaction, the spent coin's UTXO entry and block headers, with no judgement and no stored claim records.
+3. It never stops a validly signed spend from settling in the end.
+
+**What the replacement protects.** The first valid pre-trigger evidence (E1 or E2) to confirm wins. Among post-trigger commitments (E3), the one with the lowest declared bound wins, whatever the order of confirmation; its anchor must be at or below that bound. It does not protect the current beneficial owner as such; that is a governance choice, not a cryptographic proof of ownership.
+
+**Horizon.** The design is meant to run unattended for a century: no registry, no committee, no state beyond the UTXO set and headers, and no process that does not end.
+
+**What it does not protect.** Protection for owners who commit promptly after the trigger assumes the attacker does not already have the key. An attacker who learned a public key off-chain, or who can break a key faster than its owner commits, commits first and wins. That limitation belongs in every summary of this design.
+
+## Settlement classes
+
+Every elliptic-curve input of a transaction mined at or after the trigger T is classed by its entry in the transaction's evidence bundle, carried by the lowest-index post-quantum input (ES8 §6).
+
+| Class | Evidence carried by the spend | Outcome | Who can challenge it |
+| --- | --- | --- | --- |
+| E0 | Post-quantum input | Ordinary spend | Nobody |
+| E1 | Pre-signed rescue: this transaction, committed in a block before T | Settles immediately | Nobody |
+| E2 | PACT anchored before T, and a signature over the transaction by the PACT's recovery key (specified here at the rule level only; ES8 reserves its encoding and no implementation exists, pending the choice and review of the recovery-key scheme) | Settles immediately | Nobody |
+| E3 | A commitment to this transaction made at or after T and at least k blocks old | Escrowed for W blocks | E1 or E2 evidence, or an E3 commitment with a strictly lower declared bound |
+| E5 | None | Escrowed for W blocks | E1, E2, or an E3 commitment whose declared bound is at least k blocks below the escrow's height |
+
+A seed proof ("Tier 4") is excluded until it is specified.
+
+## Rules
+
+- **ES0 Trigger.** T is either a height fixed by the deployment or the height of the first header on the active chain that carries the canary, plus a fixed offset. Either way every node computes it from headers. Because T is a function of the active chain, a reorg that moves or removes the canary changes which evidence counts as pre-trigger and which spends are escrowed, and every block after the fork point is revalidated under the new T. Evidence made close to a canary is only as final as the canary's block.
+- **ES1 Classification.** Each elliptic-curve input mined at height ≥ T is classed E1, E2, E3 or E5. Before T, elliptic-curve spends are ordinary.
+- **ES2 Self-contained evidence.** Every anchor is carried as a merkle path from its transaction to a block header on the active chain. Nodes look up nothing but headers.
+- **ES3 Escrow output.** Each E3 or E5 input creates exactly one escrow output of the same value. The escrow output commits to the input's outpoint, its prevout (amount and scriptPubKey), its class, the spender's destination D\_s and, for E3, a **declared commitment bound** (commit\_h): a height the signer chooses before signing, by which the commitment must be mined. The node checks that the commitment's anchor is at or below the bound. An E5 escrow declares no bound.
+- **ES4 Fees.** An escrowed input pays no fee. The fee comes from E0, E1 or E2 inputs in the same transaction, which may belong to a sponsor. Without this, a quantum miner could take a victim's coin as fee in his own block.
+- **ES5 Challenge.** Before the escrow output is W blocks old, a transaction may spend it with evidence of an allowed class for the committed outpoint:
+  - E1 or E2 evidence may challenge any escrow.
+  - E3 evidence may challenge an E5 escrow if its declared bound is at least k blocks below the escrow's creation height, and an E3 escrow if its declared bound is strictly lower than the escrow's. Equal bounds cannot challenge each other. E3 evidence must declare exactly one bound, and its anchor must be at or below it.
+  - A committed transaction used as challenge evidence must have exactly one elliptic-curve input, the escrowed outpoint U, and any other inputs must be carriers (O4).
+  - What counts as evidence of age is an observable fact: the committed digest (ES8) of the complete signed transaction appears in a block at that height on the active chain, and the transaction's signatures validate against the escrowed prevout. Consensus cannot know when a signature was made; it knows that the signed transaction existed by that block.
+- **ES6 Settlement.** Once the escrow output is W blocks old, it can be spent only to D\_s. Its age comes from the coin's height in the UTXO set.
+- **ES7 No sunset.** No claim state exists, so none needs deleting.
+- **ES8 Committed form and evidence placement.** All evidence for a transaction's elliptic-curve inputs travels in one **evidence bundle**, the second witness item of a **carrier input** that spends a post-quantum output in the same transaction. The inputs spending legacy coins keep their witnesses and scriptSigs exactly as today, because nodes without the fork reject any extra witness data on them (revision 5 placed evidence there, which would have split the chain). The commitment is a tagged hash of the complete signed transaction, serialized with its witness, after removing the bundle, followed by every input's prevout (amount and scriptPubKey) and the list of carrier-change outputs (ES8 §3). Nothing else is removed or altered, and **signature hashes are unchanged**: no signature covers another input's witness, and the declared bound is an ordinary signed field chosen before signing, so the commitment, the signatures and the escrow output never refer to themselves. Changing any output field, any input or any signature byte produces a different digest. Priority comes from declared bounds, so the anchor a presenter chooses cannot make a commitment look older than its bound. The byte-level encoding is in "ES8: committed form and evidence encoding".
+
+## What a challenge transaction must contain
+
+**Names.** U is the original coin; E is the escrow output a spend of U creates; a carrier is a post-quantum input whose witness holds the evidence bundle. A committed transaction always spends U (plus carrier inputs), because it was made before E existed; a challenge spends E and presents that committed transaction. "The escrowed outpoint" in ES5 and below means U, as recorded in E's descriptor. A committed transaction that spends E, another elliptic-curve coin, or U more than once is invalid evidence. Outputs the committed change list names (carrier change) are not reproduced by a challenge; every other output is, whatever its script (ES8 §9).
+
+- **Value.** The challenged escrow contributes exactly its recorded value, no more.
+- **E1 or E3 evidence.** The challenge reveals the committed transaction. Its outputs, other than the carrier change its committed change list names, must appear in the challenge transaction unchanged (matched as in ES8 §9), except that an escrow output in the committed transaction is paid as a plain output of the same value to its destination. The committed transaction may pay several destinations. Any difference between the escrow's value and those outputs is fee.
+- **E2 evidence.** The escrow's value is released to the transaction, which the recovery key signs; the recovery key chooses the outputs.
+- **Other inputs and outputs.** A challenge may add other inputs, for example to pay a higher fee or to challenge several escrows at once. Outputs beyond those fixed by evidence must be funded by those other inputs.
+- **Committed transactions with several inputs (O4).** A committed transaction used as challenge evidence must have exactly one elliptic-curve input, the escrowed outpoint U; its other inputs may only be carriers, whose change it does not reproduce.
+
+## Pre-signed rescues with several inputs
+
+A rescue commits to its whole transaction, so it is all or nothing. It settles as E1 only if every input it spends carries the rescue evidence and is still unspent. If one input lacks the evidence, that input must be escrowed, which changes the outputs; the commitment then no longer matches and the whole transaction is invalid. If one of its coins has already been taken, the rescue cannot be broadcast. Each outcome is deterministic. Wallets should therefore make one rescue per coin; consensus does not depend on them doing so.
+
+## The recovery key
+
+A PACT commits to a many-time post-quantum recovery key, of the same scheme consensus uses for E0 spends. After the trigger, the recovery key signs each PACT-backed spend or challenge directly and chooses its outputs. There is no separate destination statement, so there is nothing for a stateless node to police and no one-time key that a restored or concurrent wallet could reuse. The costs are a larger signature on these spends, and the need for wallets to hold the full post-quantum key when they make the PACT. The many-time scheme needs the same independent cryptographic and implementation review as the post-quantum spend path itself; the model assumes it is unforgeable.
+
+## Prior control is not current authorization
+
+A PACT or a pre-signed rescue proves that someone controlled a key when the evidence was made. It does not prove that they control it now. Custody changes, succession, staff departures and rotated multisig co-signers all break that link.
+
+The earlier design ranked PACTs by age, which made a former custodian, co-signer or employee with an early PACT outrank the current controller every time (`test_r3_former_controller_beats_current_owner_LIMITATION`). The replacement does not rank pre-trigger evidence. The first valid E1 or E2 spend to confirm wins. A current controller keeps the coins by spending first, which it can do at any time because it holds the keys; a former controller who kept a PACT and its recovery key wins only by spending first. Institutions should treat PACT material like keys, and move coins when control changes.
+
+## Post-trigger commitments: why the older one wins
+
+E3 evidence is made after the trigger, when an attacker may already hold the key, so it cannot rank with E1 or E2. Among E3 commitments, however, the older one is the better evidence that its maker held the signed spend before the attacker did. Here and throughout, "older" means "with the lower declared bound": priority is decided by declared bounds, never by anchor height or confirmation order (see Censorship). Without that rule, a thief who obtains the key after the owner's commitment can make a commitment of his own, wait k blocks and win whenever his spend confirms first: by censoring the owner's broadcast for k blocks, or simply because the owner has committed but not yet broadcast.
+
+With the rule, the owner's older commitment challenges the thief's escrow and wins, and the thief's only remaining route is to censor that challenge for the whole window. The rule is a priority over commitment age, compared from two declared bounds carried in transaction data and checked against their anchors, with no stored state. An owner gives up whatever margin she declares: a tighter bound is stronger but must be met, and an attacker faces the same trade. It also protects unprepared owners of exposed keys who commit promptly after the trigger, because a thief must break each key before he can commit to spending it. If the thief commits first, he wins; that is the accepted residue.
+
+## How a challenge resolves without stored claims
+
+1. **What can challenge** is fixed by the class table and ES5.
+2. **Where the coins go** is fixed by the evidence; the challenger cannot choose. A copied challenge pays the same place.
+3. **Competing challenges** all spend the same escrow output, so they are ordinary double spends: the first mined wins, and a reorg replays the outcome like any other spend.
+4. **What the node reads**: the escrow output's program commits to a descriptor (outpoint, prevout, class, D\_s, declared bound) that the evidence supplies; the evidence carries its own merkle path; the coin's height is in the UTXO set.
+
+## Deployment gates
+
+Passing the executable model does not establish that the design is safe to deploy. Before wallets are encouraged to make PACTs or commitments:
+
+1. **Recovery-key review.** The recovery key is a long-lived, high-value signing key. The actual many-time post-quantum scheme needs independent cryptographic and implementation review covering restores from backup, concurrent devices, crashes during signing, any signing state the scheme keeps, and multisig and institutional custody.
+2. **PACT derivation review.** How wallets derive the PACT, its salt and the recovery key from the seed.
+3. **Serialized-transaction prototype.** E1, E2, E3 and E5 classification, escrow construction, ES8 digests, challenges and settlement in real serialized transactions, checked against a second implementation. Done in `es8.py`: P2WPKH, P2WSH, Taproot key-path and legacy P2PKH with E1, E3 and E5, and blocks accepted by an unmodified Core node. Remaining: E2 and Taproot script path. The second implementation is done: a Go implementation written from ES8 alone reproduces every vector (`independent_go/`, `DIFFERENTIAL.md`).
+4. **Core prototype.** Validation cost, UTXO impact, relay behaviour and reorg handling, measured.
+5. **Post-quantum carrier interface.** The evidence bundle rides in a carrier input's witness, so the chosen post-quantum output type (for example BIP-360 P2MR) must define an unsigned extension slot: one witness item after the signature that its own rules ignore, that no signature hash covers, and that has a stated size limit. Without it the bundle has no place pre-fork nodes accept, and settlement cannot activate as specified. This is a precondition to agree with that output type's authors (ES8 §14).
+
+## Relay policy
+
+Consensus decides which block outcomes are valid; relay policy decides what nodes forward. The first policy model: a transaction is checked against the tip as of the next block; one transaction is kept per spent outpoint; a conflicting transaction replaces another only with a strictly higher fee; a minimum fee applies; and the pool is revalidated after every block and reorg. Under it, an attacker cannot displace an owner's challenge without valid evidence of his own (and a copied challenge still pays the owner); an owner can raise her challenge's fee; a challenge is dropped when the window closes or a reorg removes its anchor; conflicting valid challenges at different nodes resolve by whichever a block confirms; and a miner may include a valid challenge that policy would not relay. Package relay and fee estimation for challenges near the deadline are open.
+
+## Censorship
+
+No rule here guarantees recovery against miners who censor. A coalition that excludes an owner's challenge for the whole window W lets the escrow settle to the spender. The rules reduce what censorship achieves, and the terms need to be exact. Priority among E3 commitments is by **declared bound** (commit\_h), not by anchor height or confirmation order; "older" in this document means "with a lower declared bound". A commitment is valid only if its anchor a satisfies a ≤ bound, and a spend relying on it needs a ≤ h − k. A thief cannot anchor before he holds the key, so an owner who declared a tight bound before her key was broken holds the lower bound; an owner who declared a loose bound gives up the margin between her bound and the thief's earliest possible anchor.
+
+Under first-confirmed-wins, a thief who censored the owner's E3 spend until his own confirmed, k blocks after his anchor, would win. Under the declared-bound rule, the owner's lower-bound commitment can challenge the thief's escrow at any height below e + W, where e is the escrow's creation height, so the thief must instead censor her challenge for the whole window. Censorship for all of W still succeeds. W bounds the protection; it does not guarantee it, and whether miners can profit from such censorship is an open question for review.
+
+## Open decisions
+
+Unresolved:
+
+1. **Canary offset and finality:** the offset d after the canary, and any confirmation depth before evidence near the trigger is relied on.
+2. **Parameters:** k (reorg depth for E3 commitments) and W.
+
+Adopted in the rules, with an alternative left open to review:
+
+3. **O1 Fees from escrowed inputs:** forbidden (ES4). The alternative is a fixed per-input cap.
+4. **O4 Committed transactions used as challenges:** one elliptic-curve input U plus carrier inputs only (ES5). The alternative is a defined split for several elliptic-curve inputs.
+
+Resolved:
+
+5. **O5 Expiry of old commitments:** none is needed, because there is no claim state to expire (ES7).
+
+Decided in revision 2: an older E3 commitment may challenge a newer one (formerly O2); the recovery key is a many-time key that signs spends directly (formerly O3). Decided in revision 4: commit\_h is a bound declared before signing, replacing revision 3's zeroed field, so no signature hash changes.
+
+## Test plan and status
+
+| Case | Expected outcome | Model |
+| --- | --- | --- |
+| Former controller's older PACT vs current controller's newer PACT | First confirmed spend wins | Passes |
+| Attacker learns a hidden key off-chain before the owner commits | Attacker's older commitment wins (limitation) | Passes |
+| Attacker obtains the key after the owner's commitment | Owner's older commitment wins | Passes |
+| Owner E3 vs attacker E3 after the key is revealed, owner censored for k blocks | Owner's older commitment wins | Passes |
+| Attacker E3 confirms before the owner has broadcast | Owner's older commitment wins | Passes |
+| Owner holds the lower declared bound, and her E3 spend confirms first | The attacker's higher-bound commitment cannot challenge it | Passes |
+| Attacker holds the lower declared bound | Attacker wins whatever the confirmation order (accepted residue) | Passes |
+| Equal declared bounds | Neither challenges; first confirmed wins | Passes |
+| Owner's challenge censored for W | Settles to the spender (limitation) | Passes |
+| Escrow declaring a bound below its anchor, or editing it after committing | Invalid | Passes |
+| Owner declares a loose bound; attacker commits later with a tighter one | Attacker's lower bound wins (margin cost) | Passes |
+| Commitment mined after its declared bound | Invalid; re-sign with a new bound | Passes |
+| Same flows on real serialized transactions (P2WPKH, P2WSH, Taproot key path, legacy P2PKH), including forged prevouts, change-list relabelling and malformed encodings | As above | Passes (es8.py) |
+| Two pre-signed rescues, different destinations | First confirmed wins | Passes |
+| Multi-input rescue | All or nothing | Passes |
+| Several challenges against one escrow | First mined wins | Passes |
+| One transaction mixing E0, E2 and E5 inputs | Each input separately; no fee from escrowed inputs | Passes |
+| Reorg removing a commitment or a challenge | Outcome follows the active chain | Passes |
+| Reorg moving the canary | Evidence and classification follow the active chain | Passes |
+| Recovery key lost | Evidence unusable; coins settle to whoever spends | Passes |
+| Commitment in several blocks | Priority is the declared bound; an anchor above it is rejected | Passes |
+| Signature changed after commitment | Digest no longer matches; the original still does | Passes |
+| Committed transaction altered in one field (destination, value, class) | Evidence invalid | Passes |
+| Reorg re-including the owner's commitment after her bound | Her evidence is invalid on that chain; the attacker's stands | Passes |
+| Attacker trying to replace an owner's unconfirmed challenge | Refused without valid evidence | Passes (policy model) |
+| Owner raising her challenge's fee | Replaces at a strictly higher fee | Passes (policy model) |
+| Challenge evicted and re-added near the deadline | Accepted until the window closes, then dropped | Passes (policy model) |
+| Conflicting challenges at two nodes | The block decides; the other node drops its copy | Passes (policy model) |
+| Reorg removing a pending challenge's anchor | Dropped from the pool | Passes (policy model) |
+| Miner including a challenge policy would not relay | Valid in a block | Passes (policy model) |
+| Pruned-node validation from UTXO and headers alone | Same outcomes | Passes (fresh node from snapshot) |
+
+## Sources
+
+- Strawman: `docs/STRAWMAN.md`
+- Working draft and baseline test matrix (historical): docs/history/SETTLEMENT\_DRAFT.md
+- Model: model\_es.py, test\_model\_es.py, mutate\_es.py
+- Serialized prototype: es8.py, test\_es8.py, mutate\_es8.py, es8\_vectors.py, es8\_vectors.json
+- Byte-level rules: `ES8.md`

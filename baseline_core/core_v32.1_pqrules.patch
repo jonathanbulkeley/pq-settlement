@@ -1,0 +1,2544 @@
+diff --git a/src/chainparams.cpp b/src/chainparams.cpp
+index bab4384..a69eb91 100644
+--- a/src/chainparams.cpp
++++ b/src/chainparams.cpp
+@@ -156,7 +156,21 @@ std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, c
+     case ChainType::REGTEST: {
+         auto opts = CChainParams::RegTestOptions{};
+         ReadRegTestArgs(args, opts);
+-        return CChainParams::RegTest(opts);
++        auto params = CChainParams::RegTest(opts);
++        // RESEARCH: -pqassumeutxo=<height>:<blockhash>:<utxo hash>:<chain tx count>:<rule-state hash>
++        if (args.IsArgSet("-pqassumeutxo")) {
++            const auto v = util::SplitString(args.GetArg("-pqassumeutxo", ""), ':');
++            if (v.size() == 5) {
++                const auto bh = uint256::FromHex(v[1]);
++                const auto uh = uint256::FromHex(v[2]);
++                if (bh && uh) {
++                    const_cast<CChainParams&>(*params).AddAssumeutxoForResearch(AssumeutxoData{
++                        LocaleIndependentAtoi<int>(v[0]), AssumeutxoHash{*uh},
++                        LocaleIndependentAtoi<uint64_t>(v[3]), *bh});
++                }
++            }
++        }
++        return params;
+     }
+     }
+     assert(false);
+diff --git a/src/dbwrapper.h b/src/dbwrapper.h
+index b6f127c..eebdf9d 100644
+--- a/src/dbwrapper.h
++++ b/src/dbwrapper.h
+@@ -156,6 +156,10 @@ public:
+ 
+     void SeekToFirst();
+ 
++    // RESEARCH (pqrules): raw key and value bytes, for streaming a non-obfuscated database in key order.
++    std::span<const std::byte> RawKey() const { return GetKeyImpl(); }
++    std::span<const std::byte> RawValue() const { return GetValueImpl(); }
++
+     template<typename K> void Seek(const K& key) {
+         ScopedDataStreamUsage scoped_scratch{m_scratch};
+         m_scratch << key;
+diff --git a/src/init.cpp b/src/init.cpp
+index f3b9ea1..99a3a45 100644
+--- a/src/init.cpp
++++ b/src/init.cpp
+@@ -661,6 +661,17 @@ void SetupServerArgs(ArgsManager& argsman, bool can_listen_ipc)
+     hidden_args.emplace_back("-zmqpubsequencehwm=<n>");
+ #endif
+ 
++    argsman.AddArg("-pqactivation=<n>", "RESEARCH (PQ migration study): enforce the escrow creation rules R0-R3 and the escrow age rule from this block height (default: -1, never)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqk=<n>", "RESEARCH: minimum spend-commitment depth k (default: 6)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqr0=<n>", "RESEARCH: spend-commitment expiry R0 (default: 50)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqtrigger=<n>", "RESEARCH: trigger height T; PACT anchors must be below it (default: the activation height)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqe=<n>", "RESEARCH: PACT sunset E, in blocks after T (default: 400)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqcrash=<point>:<height>", "RESEARCH: abort without flushing at connect-before-save, connect-after-save or disconnect for the block at <height>", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqbenchfill=<groups>:<registrations>", "RESEARCH benchmark only: synthetic escrow groups and PACT registrations in the starting rule state", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqdbcache=<MiB>", "RESEARCH: cache size of the PQ rule-state database (default: 256)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqbench", "RESEARCH: log PQ rule-state timings and sizes per block", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqassumeutxo=<height>:<blockhash>:<utxohash>:<chaintxcount>:<rulestatehash>", "RESEARCH: expected snapshot data, including the hash of the PQ rule state appended to the snapshot", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-pqw=<n>", "RESEARCH: escrow window W (default: 100)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+     argsman.AddArg("-checkblocks=<n>", strprintf("How many blocks to check at startup (default: %u, 0 = all)", DEFAULT_CHECKBLOCKS), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+     argsman.AddArg("-checklevel=<n>", strprintf("How thorough the block verification of -checkblocks is: %s (0-4, default: %u)", Join(CHECKLEVEL_DOC, ", "), DEFAULT_CHECKLEVEL), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+     argsman.AddArg("-checkblockindex", strprintf("Do a consistency check for the block tree, chainstate, and other validation data structures every <n> operations. Use 0 to disable. (default: %u, regtest: %u)", defaultChainParams->DefaultConsistencyChecks(), regtestChainParams->DefaultConsistencyChecks()), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+diff --git a/src/kernel/chainparams.h b/src/kernel/chainparams.h
+index 2c85b8e..b27f90a 100644
+--- a/src/kernel/chainparams.h
++++ b/src/kernel/chainparams.h
+@@ -116,6 +116,9 @@ public:
+     const std::vector<uint8_t>& FixedSeeds() const { return vFixedSeeds; }
+     const HeadersSyncParams& HeadersSync() const { return m_headers_sync_params; }
+ 
++    //! RESEARCH (PQ migration study): add a regtest snapshot entry for a chain built by the test.
++    void AddAssumeutxoForResearch(const AssumeutxoData& d) { m_assumeutxo_data.push_back(d); }
++
+     std::optional<AssumeutxoData> AssumeutxoForHeight(int height) const
+     {
+         return FindFirst(m_assumeutxo_data, [&](const auto& d) { return d.height == height; });
+diff --git a/src/node/miner.cpp b/src/node/miner.cpp
+index 358df02..08d4df0 100644
+--- a/src/node/miner.cpp
++++ b/src/node/miner.cpp
+@@ -4,6 +4,8 @@
+ // file COPYING or http://www.opensource.org/licenses/mit-license.php.
+ 
+ #include <node/miner.h>
++#include <hash.h>
++#include <crypto/sha256.h>
+ 
+ #include <chain.h>
+ #include <chainparams.h>
+@@ -52,6 +54,13 @@
+ #include <string>
+ #include <utility>
+ 
++namespace pqrules {
++bool Active();
++std::string TemplateFees(const std::vector<CTransactionRef>& txs, CCoinsView* base, const CBlockIndex* prev, CAmount& immediate,
++                         std::vector<std::tuple<std::vector<unsigned char>, std::vector<unsigned char>, CAmount>>& out, std::string& debug,
++                         size_t* bad_index);
++} // namespace pqrules
++
+ namespace node {
+ 
+ int64_t GetMinimumTime(const CBlockIndex* pindexPrev, const int64_t difficulty_adjustment_interval)
+@@ -211,6 +220,52 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
+     coinbaseTx.nLockTime = static_cast<uint32_t>(nHeight - 1);
+     coinbase_tx.lock_time = coinbaseTx.nLockTime;
+ 
++    if (pqrules::Active()) {                                    // RESEARCH: fee escrows (R3)
++        CAmount immediate = 0;
++        std::vector<std::tuple<std::vector<unsigned char>, std::vector<unsigned char>, CAmount>> fee_escrows;
++        std::string err;
++        // A mempool transaction can become invalid under the rules while it waits (its commitment ages past R0,
++        // a reorg removes its commitment, a window closes). Drop it, and anything that then fails, and retry.
++        for (;;) {
++            immediate = 0; fee_escrows.clear(); err.clear();
++            size_t bad = 0;
++            const std::vector<CTransactionRef> txs(pblock->vtx.begin() + 1, pblock->vtx.end());
++            const std::string r = pqrules::TemplateFees(txs, &m_chainstate.CoinsTip(), pindexPrev, immediate, fee_escrows, err, &bad);
++            if (r.empty()) break;
++            if (r == "pq-state-unavailable" || bad >= txs.size()) { LogInfo("pqrules: template without rule check (%s)", err); break; }
++            LogInfo("pqrules: template drops %s (%s)", txs[bad]->GetHash().ToString(), err);
++            // vTxFees and vTxSigOpsCost have no coinbase entry: index i belongs to vtx[i + 1]
++            nFees -= pblocktemplate->vTxFees[bad];
++            pblock->vtx.erase(pblock->vtx.begin() + bad + 1);
++            pblocktemplate->vTxFees.erase(pblocktemplate->vTxFees.begin() + bad);
++            pblocktemplate->vTxSigOpsCost.erase(pblocktemplate->vTxSigOpsCost.begin() + bad);
++            --nBlockTx;
++        }
++        coinbaseTx.vout[0].nValue = nFees + GetBlockSubsidy(nHeight, chainparams.GetConsensus());
++        coinbase_tx.block_reward_remaining = coinbaseTx.vout[0].nValue;
++        if (!fee_escrows.empty()) {
++            const auto& spk = coinbaseTx.vout[0].scriptPubKey;
++            uint256 mh;
++            CSHA256().Write(spk.data(), spk.size()).Finalize(mh.begin());
++            CAmount escrowed = 0;
++            for (const auto& [txid_display, origin, value] : fee_escrows) {
++                uint256 oh;
++                CSHA256().Write(origin.data(), origin.size()).Finalize(oh.begin());
++                HashWriter hw{TaggedHash("PQ/fee")};
++                hw.write(std::as_bytes(std::span{txid_display}));
++                hw.write(std::as_bytes(std::span{oh}));
++                hw.write(std::as_bytes(std::span{mh}));
++                const uint256 prog = hw.GetSHA256();
++                coinbaseTx.vout.emplace_back(value, CScript() << OP_3 << std::vector<unsigned char>(prog.begin(), prog.end()));
++                escrowed += value;
++            }
++            std::vector<unsigned char> rec{'P', 'Q', 'F', '0'};
++            rec.insert(rec.end(), mh.begin(), mh.end());
++            coinbaseTx.vout.emplace_back(0, CScript() << OP_RETURN << rec);
++            coinbaseTx.vout[0].nValue -= escrowed;              // the miner receives these fees only via escrow
++            coinbase_tx.block_reward_remaining = coinbaseTx.vout[0].nValue;
++        }
++    }
+     pblock->vtx[0] = MakeTransactionRef(std::move(coinbaseTx));
+     m_chainstate.m_chainman.GenerateCoinbaseCommitment(*pblock, pindexPrev);
+ 
+diff --git a/src/rpc/blockchain.cpp b/src/rpc/blockchain.cpp
+index f7da891..c701168 100644
+--- a/src/rpc/blockchain.cpp
++++ b/src/rpc/blockchain.cpp
+@@ -112,6 +112,8 @@ PrepareUTXOSnapshot(
+     const std::function<void()>& interruption_point = {})
+     EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+ 
++namespace pqrules { std::optional<uint256> WriteSnapshotState(AutoFile& file, const uint256& h); }
++
+ UniValue WriteUTXOSnapshot(
+     Chainstate& chainstate,
+     CCoinsViewCursor* pcursor,
+@@ -3477,6 +3479,13 @@ UniValue WriteUTXOSnapshot(
+ 
+     CHECK_NONFATAL(written_coins_count == maybe_stats->coins_count);
+ 
++    uint256 pq_rule_hash;
++    if (gArgs.GetIntArg("-pqactivation", -1) >= 0) {           // RESEARCH: append the PQ rule state
++        const auto h = pqrules::WriteSnapshotState(afile, tip->GetBlockHash());   // streamed (round 27)
++        if (!h) throw JSONRPCError(RPC_MISC_ERROR, "PQ rule state for the snapshot block is unavailable");
++        pq_rule_hash = *h;
++    }
++
+     if (afile.fclose() != 0) {
+         throw std::ios_base::failure(
+             strprintf("Error closing %s: %s", fs::PathToString(temppath), SysErrorString(errno)));
+@@ -3485,6 +3494,7 @@ UniValue WriteUTXOSnapshot(
+     UniValue result(UniValue::VOBJ);
+     result.pushKV("coins_written", written_coins_count);
+     result.pushKV("base_hash", tip->GetBlockHash().ToString());
++    if (gArgs.GetIntArg("-pqactivation", -1) >= 0) result.pushKV("pq_rule_hash", pq_rule_hash.GetHex());   // RESEARCH
+     result.pushKV("base_height", tip->nHeight);
+     result.pushKV("path", path.utf8string());
+     result.pushKV("txoutset_hash", maybe_stats->hashSerialized.ToString());
+diff --git a/src/rpc/mining.cpp b/src/rpc/mining.cpp
+index fac63f7..e5a5988 100644
+--- a/src/rpc/mining.cpp
++++ b/src/rpc/mining.cpp
+@@ -44,6 +44,7 @@
+ #include <rpc/util.h>
+ #include <script/descriptor.h>
+ #include <script/script.h>
++#include <common/args.h>
+ #include <script/signingprovider.h>
+ #include <serialize.h>
+ #include <streams.h>
+@@ -333,6 +334,13 @@ static RPCMethod generatetoaddress()
+     };
+ }
+ 
++namespace pqrules {
++bool Active();
++std::string TemplateFees(const std::vector<CTransactionRef>& txs, CCoinsView* base, const CBlockIndex* prev, CAmount& immediate,
++                         std::vector<std::tuple<std::vector<unsigned char>, std::vector<unsigned char>, CAmount>>& out,
++                         std::string& debug, size_t* bad_index);
++} // namespace pqrules
++
+ static RPCMethod generateblock()
+ {
+     return RPCMethod{"generateblock",
+@@ -418,6 +426,37 @@ static RPCMethod generateblock()
+ 
+         // Add transactions
+         block.vtx.insert(block.vtx.end(), txs.begin(), txs.end());
++        const CBlockIndex* pq_prev = chainman.ActiveChain().Tip();
++        if (pqrules::Active() && !txs.empty() && pq_prev->nHeight + 1 >= gArgs.GetIntArg("-pqactivation", -1)) {
++            // RESEARCH: the coinbase must carry fee escrows and a PQF0 record for the given transactions (R3)
++            CAmount immediate = 0;
++            std::vector<std::tuple<std::vector<unsigned char>, std::vector<unsigned char>, CAmount>> fee_escrows;
++            std::string err;
++            size_t bad = 0;
++            const std::string r = pqrules::TemplateFees(txs, &chainman.ActiveChainstate().CoinsTip(), pq_prev, immediate, fee_escrows, err, &bad);
++            if (!r.empty()) throw JSONRPCError(RPC_VERIFY_ERROR, strprintf("PQ rules: %s", err));
++            CMutableTransaction cb{*block.vtx[0]};
++            cb.vout[0].nValue += immediate;
++            if (!fee_escrows.empty()) {
++                const auto& spk = cb.vout[0].scriptPubKey;
++                uint256 mh;
++                CSHA256().Write(spk.data(), spk.size()).Finalize(mh.begin());
++                for (const auto& [txid_display, origin, value] : fee_escrows) {
++                    uint256 oh;
++                    CSHA256().Write(origin.data(), origin.size()).Finalize(oh.begin());
++                    HashWriter hw{TaggedHash("PQ/fee")};
++                    hw.write(std::as_bytes(std::span{txid_display}));
++                    hw.write(std::as_bytes(std::span{oh}));
++                    hw.write(std::as_bytes(std::span{mh}));
++                    const uint256 prog = hw.GetSHA256();
++                    cb.vout.emplace_back(value, CScript() << OP_3 << std::vector<unsigned char>(prog.begin(), prog.end()));
++                }
++                std::vector<unsigned char> rec{'P', 'Q', 'F', '0'};
++                rec.insert(rec.end(), mh.begin(), mh.end());
++                cb.vout.emplace_back(0, CScript() << OP_RETURN << rec);
++            }
++            block.vtx[0] = MakeTransactionRef(std::move(cb));
++        }
+         RegenerateCommitments(block, chainman);
+ 
+         if (BlockValidationState state{TestBlockValidity(chainman.ActiveChainstate(), block, /*check_pow=*/false, /*check_merkle_root=*/false)}; !state.IsValid()) {
+diff --git a/src/rpc/rawtransaction.cpp b/src/rpc/rawtransaction.cpp
+index 97b10cc..a9a2c76 100644
+--- a/src/rpc/rawtransaction.cpp
++++ b/src/rpc/rawtransaction.cpp
+@@ -25,6 +25,8 @@
+ #include <node/psbt.h>
+ #include <node/transaction.h>
+ #include <policy/feerate.h>
++#include <policy/policy.h>
++#include <script/script_error.h>
+ #include <primitives/block.h>
+ #include <primitives/transaction.h>
+ #include <psbt.h>
+@@ -2167,6 +2169,123 @@ RPCMethod descriptorprocesspsbt()
+     };
+ }
+ 
++// RESEARCH (PQ migration study): classify one input by what its script execution actually did.
++static RPCMethod classifyinput()
++{
++    return RPCMethod{
++        "classifyinput",
++        "RESEARCH ONLY. Verify one input under standard flags plus the post-quantum stand-in opcode,\n"
++        "and report which signature checks actually ran. An input is post-quantum if an authorizing\n"
++        "stand-in check ran (key pushed by the script immediately before the opcode), else\n"
++        "elliptic-curve if any ECDSA or Schnorr verification succeeded, else neither.\n",
++        {
++            {"hexstring", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "the spending transaction"},
++            {"n", RPCArg::Type::NUM, RPCArg::Optional::NO, "input index"},
++            {"prevouts", RPCArg::Type::ARR, RPCArg::Optional::NO, "every spent output, in input order",
++             {
++                 {"", RPCArg::Type::OBJ, RPCArg::Optional::OMITTED, "",
++                  {
++                      {"scriptPubKey", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "spent scriptPubKey"},
++                      {"amount", RPCArg::Type::NUM, RPCArg::Optional::NO, "spent amount in satoshis"},
++                  }},
++             }},
++        },
++        RPCResult{
++            RPCResult::Type::OBJ, "", "",
++            {
++                {RPCResult::Type::BOOL, "valid", "whether the input's script verified"},
++                {RPCResult::Type::STR, "error", "script error, if any"},
++                {RPCResult::Type::NUM, "ec_verified", "successful ECDSA/Schnorr verifications"},
++                {RPCResult::Type::NUM, "pq_authorizing", "authorizing stand-in PQ checks"},
++                {RPCResult::Type::NUM, "pq_other", "stand-in PQ checks with a key not pushed by the script"},
++                {RPCResult::Type::STR, "class", "post-quantum, elliptic-curve, or neither"},
++            },
++        },
++        RPCExamples{""},
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
++{
++    CMutableTransaction mtx;
++    if (!DecodeHexTx(mtx, request.params[0].get_str())) throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed");
++    const unsigned int n = request.params[1].getInt<int>();
++    const UniValue& pv = request.params[2].get_array();
++    if (n >= mtx.vin.size() || pv.size() != mtx.vin.size()) throw JSONRPCError(RPC_INVALID_PARAMETER, "bad n or prevouts");
++    std::vector<CTxOut> spent;
++    for (size_t i = 0; i < pv.size(); ++i) {
++        const std::vector<unsigned char> spk = ParseHexV(pv[i].find_value("scriptPubKey"), "scriptPubKey");
++        spent.emplace_back(pv[i].find_value("amount").getInt<int64_t>(), CScript(spk.begin(), spk.end()));
++    }
++    PrecomputedTransactionData txdata;
++    txdata.Init(mtx, std::vector<CTxOut>(spent), /*force=*/true);
++    MutableTransactionSignatureChecker checker(&mtx, n, spent[n].nValue, txdata, MissingDataBehavior::FAIL);
++    ScriptClassTrace trace;
++    g_script_class_trace = &trace;
++    ScriptError err;
++    const bool ok = VerifyScript(mtx.vin[n].scriptSig, spent[n].scriptPubKey, &mtx.vin[n].scriptWitness,
++                                 STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_PQ_STANDIN, checker, &err);
++    g_script_class_trace = nullptr;
++    UniValue r(UniValue::VOBJ);
++    r.pushKV("valid", ok);
++    r.pushKV("error", ScriptErrorString(err));
++    r.pushKV("ec_verified", trace.ec_verified);
++    r.pushKV("pq_authorizing", trace.pq_authorizing);
++    r.pushKV("pq_other", trace.pq_other);
++    r.pushKV("class", trace.pq_authorizing > 0 ? "post-quantum" : trace.ec_verified > 0 ? "elliptic-curve" : "neither");
++    return r;
++},
++    };
++}
++
++std::optional<std::vector<unsigned char>> PQRevealedForRPC(const CScript& spk, const CScript& script_sig, const CScriptWitness& wit);
++
++std::optional<uint256> PQStateHashForRPC(const uint256& h);
++
++static RPCMethod pqstatehash()
++{
++    return RPCMethod{
++        "pqstatehash",
++        "RESEARCH ONLY. SHA256 of the serialized PQ rule state after the given block (default: tip), or null.\n",
++        {{"blockhash", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "block hash"}},
++        RPCResult{RPCResult::Type::STR_HEX, "", "state hash"},
++        RPCExamples{""},
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
++{
++    ChainstateManager& chainman = EnsureAnyChainman(request.context);
++    LOCK(cs_main);
++    uint256 h = request.params[0].isNull() ? chainman.ActiveChain().Tip()->GetBlockHash() : ParseHashV(request.params[0], "blockhash");
++    auto r = PQStateHashForRPC(h);
++    if (!r) return NullUniValue;
++    return r->GetHex();
++},
++    };
++}
++
++// RESEARCH: the consensus revealed-data rule as implemented in ConnectBlock, for one input.
++static RPCMethod pqrevealed()
++{
++    return RPCMethod{
++        "pqrevealed",
++        "RESEARCH ONLY. Revealed data for input n of a transaction under the general rule, or null.\n",
++        {
++            {"hexstring", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "the spending transaction"},
++            {"n", RPCArg::Type::NUM, RPCArg::Optional::NO, "input index"},
++            {"spk", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "the spent scriptPubKey"},
++        },
++        RPCResult{RPCResult::Type::STR_HEX, "", "revealed data, or null if it does not match"},
++        RPCExamples{""},
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
++{
++    CMutableTransaction mtx;
++    if (!DecodeHexTx(mtx, request.params[0].get_str())) throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed");
++    const unsigned int n = request.params[1].getInt<int>();
++    if (n >= mtx.vin.size()) throw JSONRPCError(RPC_INVALID_PARAMETER, "bad n");
++    const std::vector<unsigned char> spk = ParseHexV(request.params[2], "spk");
++    auto r = PQRevealedForRPC(CScript(spk.begin(), spk.end()), mtx.vin[n].scriptSig, mtx.vin[n].scriptWitness);
++    if (!r) return NullUniValue;
++    return HexStr(*r);
++},
++    };
++}
++
+ void RegisterRawTransactionRPCCommands(CRPCTable& t)
+ {
+     static const CRPCCommand commands[]{
+@@ -2185,6 +2304,9 @@ void RegisterRawTransactionRPCCommands(CRPCTable& t)
+         {"rawtransactions", &descriptorprocesspsbt},
+         {"rawtransactions", &joinpsbts},
+         {"rawtransactions", &analyzepsbt},
++        {"hidden", &classifyinput},
++        {"hidden", &pqrevealed},
++        {"hidden", &pqstatehash},
+     };
+     for (const auto& c : commands) {
+         t.appendCommand(c.name, &c);
+diff --git a/src/script/interpreter.cpp b/src/script/interpreter.cpp
+index 98b16ec..e1a4fb6 100644
+--- a/src/script/interpreter.cpp
++++ b/src/script/interpreter.cpp
+@@ -414,6 +414,10 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
+     assert(false);
+ }
+ 
++thread_local ScriptClassTrace* g_script_class_trace{nullptr};
++
++static constexpr opcodetype OP_PQ_STANDIN_CHECKSIGVERIFY{static_cast<opcodetype>(0xbb)};
++
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror)
+ {
+     static const CScriptNum bnZero(0);
+@@ -443,6 +447,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+     uint32_t opcode_pos = 0;
+     execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
+     execdata.m_codeseparator_pos_init = true;
++    std::optional<valtype> last_exec_push;   // research: data pushed by the previous instruction, if executed
+ 
+     try
+     {
+@@ -454,6 +459,9 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+             //
+             if (!script.GetOp(pc, opcode, vchPushValue))
+                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
++            std::optional<valtype> prev_exec_push = std::move(last_exec_push);
++            last_exec_push.reset();
++            if (fExec && 0 <= opcode && opcode <= OP_PUSHDATA4) last_exec_push = vchPushValue;
+             if (vchPushValue.size() > MAX_SCRIPT_ELEMENT_SIZE)
+                 return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+ 
+@@ -1091,6 +1099,29 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 }
+                 break;
+ 
++                case OP_PQ_STANDIN_CHECKSIGVERIFY:
++                {
++                    // RESEARCH STAND-IN: <part0..part4> <pubkey32> OP_0xbb. Verify-only: a failed
++                    // check fails the script. The message is the BIP342 signature hash.
++                    if (sigversion != SigVersion::TAPSCRIPT || !(flags & SCRIPT_VERIFY_PQ_STANDIN)) {
++                        return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
++                    }
++                    if (stack.size() < 6) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
++                    const valtype pk = stacktop(-1);
++                    if (pk.size() != 32) return set_error(serror, SCRIPT_ERR_PUBKEYTYPE);
++                    std::vector<valtype> parts;
++                    for (int i = -6; i <= -2; ++i) parts.push_back(stacktop(i));
++                    const bool authorizing = prev_exec_push && *prev_exec_push == pk;
++                    if (!checker.CheckPQStandinSignature(parts, pk, sigversion, execdata)) {
++                        return set_error(serror, SCRIPT_ERR_CHECKSIGVERIFY);
++                    }
++                    for (int i = 0; i < 6; ++i) popstack(stack);
++                    if (g_script_class_trace) {
++                        if (authorizing) ++g_script_class_trace->pq_authorizing; else ++g_script_class_trace->pq_other;
++                    }
++                }
++                break;
++
+                 case OP_CHECKSIGADD:
+                 {
+                     // OP_CHECKSIGADD is only available in Tapscript
+@@ -1720,6 +1751,7 @@ bool GenericTransactionSignatureChecker<T>::CheckECDSASignature(const std::vecto
+     if (!VerifyECDSASignature(vchSig, pubkey, sighash))
+         return false;
+ 
++    if (g_script_class_trace) ++g_script_class_trace->ec_verified;
+     return true;
+ }
+ 
+@@ -1748,9 +1780,42 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
+         return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+     }
+     if (!VerifySchnorrSignature(sig, pubkey, sighash)) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG);
++    if (g_script_class_trace) ++g_script_class_trace->ec_verified;
+     return true;
+ }
+ 
++template <class T>
++bool GenericTransactionSignatureChecker<T>::CheckPQStandinSignature(const std::vector<std::vector<unsigned char>>& sig_parts, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata) const
++{
++    // RESEARCH STAND-IN: Winternitz one-time signature, w = 16, SHA-256, 67 chains, split into
++    // five stack elements (each <= 520 bytes). Matches r6_payment.py exactly.
++    if (sigversion != SigVersion::TAPSCRIPT || pubkey.size() != 32) return false;
++    std::vector<unsigned char> sig;
++    for (const auto& p : sig_parts) sig.insert(sig.end(), p.begin(), p.end());
++    if (sig.size() != 67 * 32) return false;
++    uint256 sighash;
++    if (!this->txdata) return HandleMissingData(m_mdb);
++    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, SIGHASH_DEFAULT, sigversion, *this->txdata, m_mdb)) return false;
++    int digits[67];
++    int csum = 0;
++    for (int i = 0; i < 32; ++i) {
++        digits[2 * i] = sighash.data()[i] >> 4;
++        digits[2 * i + 1] = sighash.data()[i] & 15;
++    }
++    for (int i = 0; i < 64; ++i) csum += 15 - digits[i];
++    digits[64] = (csum >> 8) & 15; digits[65] = (csum >> 4) & 15; digits[66] = csum & 15;
++    CSHA256 outer;
++    for (int i = 0; i < 67; ++i) {
++        unsigned char x[32];
++        std::copy(sig.begin() + 32 * i, sig.begin() + 32 * (i + 1), x);
++        for (int j = digits[i]; j < 15; ++j) CSHA256().Write(x, 32).Finalize(x);
++        outer.Write(x, 32);
++    }
++    unsigned char pk[32];
++    outer.Finalize(pk);
++    return std::equal(pk, pk + 32, pubkey.begin());
++}
++
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
+ {
+@@ -1853,7 +1918,7 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+             }
+             // New opcodes will be listed here. May use a different sigversion to modify existing opcodes.
+-            if (IsOpSuccess(opcode)) {
++            if (IsOpSuccess(opcode) && !(opcode == OP_PQ_STANDIN_CHECKSIGVERIFY && (flags & SCRIPT_VERIFY_PQ_STANDIN))) {
+                 if (flags & SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS) {
+                     return set_error(serror, SCRIPT_ERR_DISCOURAGE_OP_SUCCESS);
+                 }
+diff --git a/src/script/interpreter.h b/src/script/interpreter.h
+index 47d9bfb..38b3fea 100644
+--- a/src/script/interpreter.h
++++ b/src/script/interpreter.h
+@@ -146,6 +146,11 @@ enum class script_verify_flag_name : uint8_t {
+     // Making unknown public key versions (in BIP 342 scripts) non-standard
+     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
+ 
++    // RESEARCH STAND-IN (PQ migration study): give tapscript opcode 0xbb (an OP_SUCCESS) the
++    // semantics of a post-quantum CHECKSIGVERIFY over the BIP342 signature hash. Never set in
++    // consensus or policy; only the classifyinput RPC uses it.
++    SCRIPT_VERIFY_PQ_STANDIN,
++
+     // Constants to point to the highest flag in use. Add new flags above this line.
+     //
+     SCRIPT_VERIFY_END_MARKER
+@@ -285,6 +290,11 @@ public:
+         return false;
+     }
+ 
++    virtual bool CheckPQStandinSignature(const std::vector<std::vector<unsigned char>>& sig_parts, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata) const
++    {
++        return false;
++    }
++
+     virtual bool CheckLockTime(const CScriptNum& nLockTime) const
+     {
+          return false;
+@@ -330,6 +340,7 @@ public:
+     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
+     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
+     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
++    bool CheckPQStandinSignature(const std::vector<std::vector<unsigned char>>& sig_parts, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata) const override;
+     bool CheckLockTime(const CScriptNum& nLockTime) const override;
+     bool CheckSequence(const CScriptNum& nSequence) const override;
+ };
+@@ -374,6 +385,13 @@ uint256 ComputeTapbranchHash(std::span<const unsigned char> a, std::span<const u
+  *  Requires control block to have valid length (33 + k*32, with k in {0,1,..,128}). */
+ uint256 ComputeTaprootMerkleRoot(std::span<const unsigned char> control, const uint256& tapleaf_hash);
+ 
++/** RESEARCH (PQ migration study): which signature checks actually ran during one VerifyScript.
++ *  ec_verified counts successful ECDSA/Schnorr verifications; pq_authorizing counts stand-in PQ
++ *  checks whose key was pushed by the script immediately before the opcode; pq_other counts
++ *  stand-in PQ checks that passed with a key from anywhere else. Set only by classifyinput. */
++struct ScriptClassTrace { int ec_verified{0}; int pq_authorizing{0}; int pq_other{0}; };
++extern thread_local ScriptClassTrace* g_script_class_trace;
++
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* error = nullptr);
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* error = nullptr);
+ bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, const CScriptWitness* witness, script_verify_flags flags, const BaseSignatureChecker& checker, ScriptError* serror = nullptr);
+diff --git a/src/validation.cpp b/src/validation.cpp
+index c85a3af..d5660db 100644
+--- a/src/validation.cpp
++++ b/src/validation.cpp
+@@ -20,6 +20,13 @@
+ #include <cuckoocache.h>
+ #include <flatfile.h>
+ #include <hash.h>
++#include <dbwrapper.h>
++#include <fstream>
++#include <streams.h>
++#include <crypto/common.h>
++#include <pubkey.h>
++#include <crypto/sha256.h>
++#include <common/args.h>
+ #include <kernel/chainparams.h>
+ #include <kernel/coinstats.h>
+ #include <kernel/disconnected_transactions.h>
+@@ -175,6 +182,16 @@ bool CheckFinalTxAtTip(const CBlockIndex& active_chain_tip, const CTransaction&
+     return IsFinalTx(tx, nBlockHeight, nBlockTime);
+ }
+ 
++namespace pqrules {
++bool SnapshotRuleMismatch();
++std::string LoadSnapshotState(AutoFile& f, const uint256& base);
++void SnapshotCommitted(int base_height);
++void SnapshotAbandoned();
++bool Active();
++bool SpendsEscrow(const CTransaction& tx, const CCoinsViewCache& view);
++std::string MempoolCheck(const CTransaction& tx, const CCoinsViewCache& view, const CBlockIndex* tip, std::string& debug);
++} // namespace pqrules
++
+ namespace {
+ /**
+  * A helper which calculates heights of inputs of a given transaction.
+@@ -890,7 +907,16 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
+         return false; // state filled in by CheckTxInputs
+     }
+ 
+-    if (m_pool.m_opts.require_standard) {
++    // RESEARCH (PQ migration study): the rules apply to the mempool as to the next block, and escrow
++    // resolutions (spends of witness-v3 escrow outputs) are standard on upgraded nodes.
++    const bool pq_escrow_spend = pqrules::Active() && pqrules::SpendsEscrow(tx, m_view);
++    if (pqrules::Active()) {
++        std::string pq_debug;
++        const std::string pq_reason = pqrules::MempoolCheck(tx, m_view, m_active_chainstate.m_chain.Tip(), pq_debug);
++        if (!pq_reason.empty()) return state.Invalid(TxValidationResult::TX_CONSENSUS, pq_reason, pq_debug);
++    }
++
++    if (m_pool.m_opts.require_standard && !pq_escrow_spend) {
+         state = ValidateInputsStandardness(tx, m_view);
+         if (state.IsInvalid()) {
+             return false;
+@@ -898,7 +924,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
+     }
+ 
+     // Check for non-standard witnesses.
+-    if (tx.HasWitness() && m_pool.m_opts.require_standard && !IsWitnessStandard(tx, m_view)) {
++    if (tx.HasWitness() && m_pool.m_opts.require_standard && !pq_escrow_spend && !IsWitnessStandard(tx, m_view)) {
+         return state.Invalid(TxValidationResult::TX_WITNESS_MUTATED, "bad-witness-nonstandard");
+     }
+ 
+@@ -1133,7 +1159,10 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
+     const CTransaction& tx = *ws.m_ptx;
+     TxValidationState& state = ws.m_state;
+ 
+-    constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
++    script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
++    if (pqrules::Active() && pqrules::SpendsEscrow(tx, m_view)) {
++        scriptVerifyFlags = scriptVerifyFlags & ~SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM;   // RESEARCH
++    }
+ 
+     // Check input scripts and signatures.
+     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
+@@ -2291,6 +2320,1756 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
+ /** Apply the effects of this block (with given index) on the UTXO set represented by coins.
+  *  Validity checks that depend on the UTXO set are also done; ConnectBlock()
+  *  can fail if those validity checks fail (among other reasons). */
++// ============================================================================================
++// RESEARCH (PQ migration study, stage 1): consensus enforcement of the escrow-creation rules
++// R0-R3 and the escrow age rule, ported from the Python byte-level validator (worked_block.py).
++// Active from -pqactivation=<height> (regtest research only). Every check here is a function of
++// the block, its ancestors on disk and the UTXO view, so it needs no new state and no undo data:
++// a reorg simply re-runs it. NOT implemented here (stage 3): claims, resolution destinations
++// (R4), PACT backing (R6) and the sunset (R7). An escrow output may be spent once it is W blocks
++// old, to any destination.
++// ============================================================================================
++namespace pqrules {
++
++struct Params { int activation{-1}; int k{6}; int r0{50}; int w{100}; int trigger{-1}; int e{400}; };
++
++static Params Get()
++{
++    Params p;
++    p.activation = gArgs.GetIntArg("-pqactivation", -1);
++    p.k = gArgs.GetIntArg("-pqk", 6);
++    p.r0 = gArgs.GetIntArg("-pqr0", 50);
++    p.w = gArgs.GetIntArg("-pqw", 100);
++    p.trigger = gArgs.GetIntArg("-pqtrigger", p.activation);
++    p.e = gArgs.GetIntArg("-pqe", 400);
++    return p;
++}
++
++using Bytes = std::vector<unsigned char>;
++
++static uint256 Tagged(const std::string& tag, std::span<const unsigned char> msg)
++{
++    HashWriter hw{TaggedHash(tag)};
++    hw.write(std::as_bytes(msg));
++    return hw.GetSHA256();
++}
++
++static Bytes Ser(std::span<const unsigned char> b)          // compact-size length prefix
++{
++    DataStream ds;
++    WriteCompactSize(ds, b.size());
++    Bytes out(UCharCast(ds.data()), UCharCast(ds.data()) + ds.size());
++    out.insert(out.end(), b.begin(), b.end());
++    return out;
++}
++
++static Bytes Sha(std::span<const unsigned char> b)
++{
++    uint256 h;
++    CSHA256().Write(b.data(), b.size()).Finalize(h.begin());
++    return Bytes(h.begin(), h.end());
++}
++
++static bool IsEscrowSpk(const CScript& s) { return s.size() == 34 && s[0] == 0x53 && s[1] == 0x20; }
++
++static std::optional<Bytes> OpReturnData(const CScript& s)   // first push after OP_RETURN
++{
++    if (s.empty() || s[0] != OP_RETURN) return std::nullopt;
++    CScript::const_iterator pc = s.begin() + 1;
++    opcodetype op;
++    Bytes data;
++    if (pc == s.end()) return Bytes{};
++    if (!s.GetOp(pc, op, data) || op > OP_PUSHDATA4) return std::nullopt;
++    return data;
++}
++
++static bool HasTag(const Bytes& d, const char* tag) { return d.size() >= 4 && std::memcmp(d.data(), tag, 4) == 0; }
++
++static std::optional<std::vector<Bytes>> Pushes(const CScript& s)   // push-only, else nullopt
++{
++    std::vector<Bytes> out;
++    CScript::const_iterator pc = s.begin();
++    while (pc < s.end()) {
++        opcodetype op;
++        Bytes data;
++        if (!s.GetOp(pc, op, data) || op > OP_PUSHDATA4) return std::nullopt;
++        out.push_back(std::move(data));
++    }
++    return out;
++}
++
++static bool H160Eq(std::span<const unsigned char> data, std::span<const unsigned char> prog)
++{
++    const uint160 h = Hash160(data);
++    return prog.size() == 20 && std::equal(h.begin(), h.end(), prog.begin());
++}
++
++static bool ShaEq(std::span<const unsigned char> data, std::span<const unsigned char> prog)
++{
++    const Bytes h = Sha(data);
++    return prog.size() == 32 && std::equal(h.begin(), h.end(), prog.begin());
++}
++
++/** The general revealed-data rule (commit_walkthrough.revealed_general). */
++static std::optional<Bytes> Revealed(const CScript& spk, const CScript& script_sig, const CScriptWitness& wit)
++{
++    const Bytes d(spk.begin(), spk.end());
++    const auto& w = wit.stack;
++    if (d.size() == 25 && d[0] == 0x76 && d[1] == 0xa9 && d[2] == 0x14 && d[23] == 0x88 && d[24] == 0xac) {   // P2PKH
++        auto ps = Pushes(script_sig);
++        if (!ps || ps->empty() || !H160Eq(ps->back(), std::span{d}.subspan(3, 20))) return std::nullopt;
++        return ps->back();
++    }
++    if (d.size() == 23 && d[0] == 0xa9 && d[1] == 0x14 && d[22] == 0x87) {                                     // P2SH
++        auto ps = Pushes(script_sig);
++        if (!ps || ps->empty() || !H160Eq(ps->back(), std::span{d}.subspan(2, 20))) return std::nullopt;
++        const Bytes& rs = ps->back();
++        if (rs.size() == 22 && rs[0] == 0x00 && rs[1] == 0x14) {                                                // P2SH-P2WPKH
++            if (w.size() != 2 || !H160Eq(w[1], std::span{rs}.subspan(2))) return std::nullopt;
++            Bytes out = rs; out.insert(out.end(), w[1].begin(), w[1].end()); return out;
++        }
++        if (rs.size() == 34 && rs[0] == 0x00 && rs[1] == 0x20) {                                                // P2SH-P2WSH
++            if (w.empty() || !ShaEq(w.back(), std::span{rs}.subspan(2))) return std::nullopt;
++            Bytes out = rs; out.insert(out.end(), w.back().begin(), w.back().end()); return out;
++        }
++        return rs;
++    }
++    if (d.size() == 22 && d[0] == 0x00 && d[1] == 0x14) {                                                       // P2WPKH
++        if (w.size() != 2 || !H160Eq(w[1], std::span{d}.subspan(2))) return std::nullopt;
++        return w[1];
++    }
++    if (d.size() == 34 && d[0] == 0x00 && d[1] == 0x20) {                                                       // P2WSH
++        if (w.empty() || !ShaEq(w.back(), std::span{d}.subspan(2))) return std::nullopt;
++        return w.back();
++    }
++    if (d.size() == 34 && d[0] == 0x51 && d[1] == 0x20) {                                                       // P2TR
++        size_t n = w.size();
++        if (n >= 2 && !w.back().empty() && w.back()[0] == 0x50) --n;                                            // annex
++        if (n == 1) return Bytes(d.begin() + 2, d.end());                                                       // key path
++        if (n < 2) return std::nullopt;
++        const Bytes& leaf = w[n - 2];
++        const Bytes& ctrl = w[n - 1];
++        if (ctrl.size() < 33 || (ctrl.size() - 33) % 32 != 0 || ctrl.size() > 33 + 128 * 32) return std::nullopt;
++        const uint256 lh = ComputeTapleafHash(ctrl[0] & 0xfe, leaf);
++        const uint256 root = ComputeTaprootMerkleRoot(ctrl, lh);
++        const XOnlyPubKey internal{std::span{ctrl}.subspan(1, 32)};
++        const XOnlyPubKey output{std::span{d}.subspan(2, 32)};
++        if (!output.CheckTapTweak(internal, root, ctrl[0] & 1)) return std::nullopt;
++        Bytes out = leaf; out.insert(out.end(), ctrl.begin(), ctrl.end()); return out;
++    }
++    return d;                                                                                                   // hides nothing
++}
++
++// ---------------------------------------------------------------- rule state (round 17)
++// Everything R0-R7 need is kept as node state, built while blocks connect and restored on
++// disconnect, like the UTXO set. Nothing is re-read from old blocks, so a pruned node validates
++// exactly as an archival one. On disk (round 22): a full copy every -pqcheckpoint blocks (default 144) and,
++// for every other block, only the changes from its parent (see "Durable history" below).
++
++struct CommitRec {
++    int height{0}; uint256 stripped; uint256 sdp;
++    SERIALIZE_METHODS(CommitRec, obj) { READWRITE(obj.height, obj.stripped, obj.sdp); }
++    friend bool operator==(const CommitRec&, const CommitRec&) = default;
++};
++struct Reg {                                   // a registered PACT claim on a script
++    int height{0}; uint32_t anchor_h{0}; Bytes pact;
++    SERIALIZE_METHODS(Reg, obj) { READWRITE(obj.height, obj.anchor_h, obj.pact); }
++    friend bool operator==(const Reg&, const Reg&) = default;
++};
++struct PactMeta {                              // a disclosed PACT's opening, verified once
++    uint32_t anchor_h{0}; Bytes origin; Bytes rk;
++    SERIALIZE_METHODS(PactMeta, obj) { READWRITE(obj.anchor_h, obj.origin, obj.rk); }
++    friend bool operator==(const PactMeta&, const PactMeta&) = default;
++};
++struct Evidence {
++    COutPoint op; int height{0}; uint256 stripped; uint256 sdp;
++    SERIALIZE_METHODS(Evidence, obj) { READWRITE(obj.op, obj.height, obj.stripped, obj.sdp); }
++    friend bool operator==(const Evidence&, const Evidence&) = default;
++};
++struct CClaim {
++    int height{0}; int ch{0}; Bytes settle;
++    SERIALIZE_METHODS(CClaim, obj) { READWRITE(obj.height, obj.ch, obj.settle); }
++    friend bool operator==(const CClaim&, const CClaim&) = default;
++};
++struct Group {
++    int created{0}, coins_created{0}, commit_h{0};
++    Bytes origin;
++    std::vector<COutPoint> spent;
++    std::vector<CTxOut> spent_coins;
++    std::vector<Evidence> ev;                  // commitments younger than R0 when the group formed
++    std::vector<CClaim> cclaims;
++    bool backed{false}; uint32_t anchor{0}; Bytes backing_pact;
++    bool fixed{false}; bool has_winner{false}; Bytes winner;
++    int open{0};                               // escrow and fee-escrow outputs not yet resolved
++    SERIALIZE_METHODS(Group, obj) {
++        READWRITE(obj.created, obj.coins_created, obj.commit_h, obj.origin, obj.spent, obj.spent_coins, obj.ev,
++                  obj.cclaims, obj.backed, obj.anchor, obj.backing_pact, obj.fixed, obj.has_winner, obj.winner, obj.open);
++    }
++    friend bool operator==(const Group&, const Group&) = default;
++};
++// ---------------------------------------------------------------- rule state on disk (round 26)
++// The rule state lives in a LevelDB database (pqstate/db), one per chainstate role: "db" for the active chain,
++// "db_bg" for a background chainstate validating up to a snapshot. Each map is a key prefix. Two derived
++// indices are stored beside them: commitments by the height they were recorded at, and groups by the height
++// their window closes. Every block's changes are applied in one atomic batch that also moves the stored tip and
++// a rolling state hash; the block's old and new values are written first to pqstate/<hash>.dlt, which is what
++// undo (disconnect), crash recovery and replay forward use. Nothing is held in memory beyond one block's view.
++
++enum : uint8_t { P_COMMIT = 'c', P_REG = 'r', P_BIND = 'b', P_PACT = 'p', P_GROUP = 'g',
++                 P_BYH = 'h', P_BYC = 'k', P_TIP = 'T', P_ROLL = 'R', P_HASH = 'S' };
++
++struct BE32 {                                    // big-endian height, so keys sort by height
++    uint32_t v{0};
++    template <typename S> void Serialize(S& s) const
++    {
++        const unsigned char b[4] = {uint8_t(v >> 24), uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v)};
++        s.write(std::as_bytes(std::span{b}));
++    }
++    template <typename S> void Unserialize(S& s)
++    {
++        unsigned char b[4];
++        s.read(std::as_writable_bytes(std::span{b}));
++        v = (uint32_t{b[0]} << 24) | (uint32_t{b[1]} << 16) | (uint32_t{b[2]} << 8) | b[3];
++    }
++};
++
++using GroupKey = std::pair<uint256, Bytes>;    // (creating txid, origin script)
++
++/** One rule-state database. tip = the block the stored state is after (null = before any block). */
++class Store {
++public:
++    std::unique_ptr<CDBWrapper> db;
++    uint256 tip;
++    arith_uint256 roll;                          // sum of SHA256(prefix || key || value) over all entries, mod 2^256
++    fs::path path;
++    bool Open(const fs::path& p, bool wipe)
++    {
++        path = p;
++        db.reset();
++        db = std::make_unique<CDBWrapper>(DBParams{.path = p, .cache_bytes = size_t(gArgs.GetIntArg("-pqdbcache", 256)) << 20,
++                                                   .memory_only = false, .wipe_data = wipe, .obfuscate = false});
++        uint256 t, r;
++        tip = db->Read(P_TIP, t) ? t : uint256{};
++        roll = db->Read(P_ROLL, r) ? UintToArith256(r) : arith_uint256{};
++        return true;
++    }
++    template <typename K, typename V> std::optional<V> Get(uint8_t pfx, const K& k) const
++    {
++        V v;
++        if (db->Read(std::make_pair(pfx, k), v)) return v;
++        return std::nullopt;
++    }
++    /** Calls f(key, value) for every entry under pfx, in key order; f returns false to stop. */
++    template <typename K, typename V, typename F> void Scan(uint8_t pfx, F f) const
++    {
++        std::unique_ptr<CDBIterator> it{db->NewIterator()};
++        for (it->Seek(pfx); it->Valid(); it->Next()) {
++            std::pair<uint8_t, K> key;
++            if (!it->GetKey(key) || key.first != pfx) break;
++            V v;
++            if (!it->GetValue(v)) break;
++            if (!f(key.second, v)) break;
++        }
++    }
++    bool Any(uint8_t pfx) const
++    {
++        std::unique_ptr<CDBIterator> it{db->NewIterator()};
++        it->Seek(pfx);
++        if (!it->Valid()) return false;
++        uint8_t k{0};
++        return it->GetKey(k) && k == pfx;
++    }
++};
++
++static Store g_main, g_bg;                     // active chain; background chainstate (snapshot validation)
++static void RecoverSwaps();
++static bool g_stores_open{false};
++static fs::path StateDir() { return gArgs.GetDataDirNet() / "pqstate"; }
++static void OpenStores()
++{
++    if (g_stores_open) return;
++    std::error_code ec;
++    fs::create_directories(StateDir(), ec);
++    RecoverSwaps();
++    g_main.Open(StateDir() / "db", false);
++    g_bg.Open(StateDir() / "db_bg", false);
++    g_stores_open = true;
++}
++static Store& StoreFor(bool background) { OpenStores(); return background ? g_bg : g_main; }
++
++template <typename K, typename V>
++static uint256 EntryHash(uint8_t pfx, const K& k, const V& v)
++{
++    HashWriter hw{};
++    hw << pfx << k << v;
++    return hw.GetSHA256();
++}
++
++// A block is validated against a View: the stored state plus only the entries the block changes. Reads go to
++// the database once and are cached for the block.
++template <typename K, typename V>
++struct Layer {
++    Store* st{nullptr};
++    uint8_t pfx{0};
++    std::map<K, std::optional<V>> chg;
++    mutable std::map<K, std::optional<V>> cache;
++    bool cleared{false};                       // R7: every stored entry counts as erased
++    const Layer* under{nullptr};               // a view below this one (the mempool's begun block), read first
++    const std::optional<V>& Stored(const K& k) const
++    {
++        auto c = cache.find(k);
++        if (c != cache.end()) return c->second;
++        return cache.emplace(k, st->Get<K, V>(pfx, k)).first->second;
++    }
++    const V* Find(const K& k) const
++    {
++        auto c = chg.find(k);
++        if (c != chg.end()) return c->second ? &*c->second : nullptr;
++        if (cleared) return nullptr;
++        if (under) return under->Find(k);
++        const auto& s = Stored(k);
++        return s ? &*s : nullptr;
++    }
++    V& Mut(const K& k)
++    {
++        auto c = chg.find(k);
++        if (c != chg.end()) { if (!c->second) c->second.emplace(); return *c->second; }
++        const V* b = Find(k);
++        auto& slot = chg[k];
++        slot = b ? *b : V{};
++        return *slot;
++    }
++    void Erase(const K& k) { chg[k] = std::nullopt; }
++    void Clear() { cleared = true; chg.clear(); }
++    bool Empty() const { return chg.empty() && (cleared || !st->Any(pfx)); }
++};
++
++struct View {
++    Store* store{nullptr};
++    Layer<COutPoint, std::vector<CommitRec>> commits;
++    Layer<Bytes, std::vector<Reg>> regs;
++    Layer<Bytes, Bytes> bindings;
++    Layer<Bytes, PactMeta> pacts;
++    Layer<GroupKey, Group> groups;
++    explicit View(Store& s) : store{&s}
++    {
++        commits.st = regs.st = bindings.st = pacts.st = groups.st = &s;
++        commits.pfx = P_COMMIT; regs.pfx = P_REG; bindings.pfx = P_BIND; pacts.pfx = P_PACT; groups.pfx = P_GROUP;
++    }
++    /** A view on top of another (read-only below): changes go here, reads fall through to `below`. */
++    View(Store& s, const View& below) : View(s)
++    {
++        commits.under = &below.commits; regs.under = &below.regs; bindings.under = &below.bindings;
++        pacts.under = &below.pacts; groups.under = &below.groups;
++    }
++};
++
++static std::optional<std::pair<uint256, View>> g_pending;   // computed by ConnectBlock, committed by ConnectTip
++static bool g_snapshot_rule_mismatch{false};                 // background validation disagreed with a snapshot
++
++template <typename K, typename V>
++struct Change {                                // one entry's value before and after a block
++    K k{}; bool had{false}; V oldv{}; bool has{false}; V newv{};
++    SERIALIZE_METHODS(Change, obj) { READWRITE(obj.k, obj.had, obj.oldv, obj.has, obj.newv); }
++};
++
++struct StateDelta {
++    uint256 parent, tip;
++    uint256 roll_before, roll_after;           // rolling state hash before and after the block (round 27): a record
++                                               // applies only to the state it was made from
++    std::vector<Change<COutPoint, std::vector<CommitRec>>> commits;
++    std::vector<Change<Bytes, std::vector<Reg>>> regs;
++    std::vector<Change<Bytes, Bytes>> bindings;
++    std::vector<Change<Bytes, PactMeta>> pacts;
++    std::vector<Change<GroupKey, Group>> groups;
++    SERIALIZE_METHODS(StateDelta, obj) { READWRITE(obj.parent, obj.tip, obj.roll_before, obj.roll_after, obj.commits, obj.regs, obj.bindings, obj.pacts, obj.groups); }
++};
++
++/** Moves a layer's changes into a batch, recording old and new values and adjusting the rolling hash. */
++template <typename K, typename V>
++static std::vector<Change<K, V>> Commit(Layer<K, V>& L, CDBBatch& batch, arith_uint256& roll)
++{
++    std::vector<Change<K, V>> out;
++    if (L.cleared)
++        L.st->template Scan<K, V>(L.pfx, [&](const K& k, const V& v) {
++            if (!L.chg.count(k)) out.push_back(Change<K, V>{k, true, v, false, V{}});
++            return true;
++        });
++    for (auto& [k, opt] : L.chg) {
++        Change<K, V> c; c.k = k;
++        if (const auto& s = L.Stored(k)) { c.had = true; c.oldv = *s; }
++        if (opt) { c.has = true; c.newv = std::move(*opt); }
++        out.push_back(std::move(c));
++    }
++    for (const auto& c : out) {
++        if (c.had) roll -= UintToArith256(EntryHash(L.pfx, c.k, c.oldv));
++        if (c.has) { roll += UintToArith256(EntryHash(L.pfx, c.k, c.newv)); batch.Write(std::make_pair(L.pfx, c.k), c.newv); }
++        else batch.Erase(std::make_pair(L.pfx, c.k));
++    }
++    return out;
++}
++
++/** Applies recorded changes forward (new values) or backward (old values) to a store's batch. */
++template <typename K, typename V>
++static void Replay(Store& st, uint8_t pfx, const std::vector<Change<K, V>>& cs, bool forward, CDBBatch& batch)
++{
++    auto put = [&](const Change<K, V>& c, bool present, const V& v, bool was, const V& wv) {
++        if (was) st.roll -= UintToArith256(EntryHash(pfx, c.k, wv));
++        if (present) { st.roll += UintToArith256(EntryHash(pfx, c.k, v)); batch.Write(std::make_pair(pfx, c.k), v); }
++        else batch.Erase(std::make_pair(pfx, c.k));
++    };
++    if (forward) for (const auto& c : cs) put(c, c.has, c.newv, c.had, c.oldv);
++    else for (auto it = cs.rbegin(); it != cs.rend(); ++it) put(*it, it->had, it->oldv, it->has, it->newv);
++}
++
++static fs::path DeltaFile(const uint256& h) { return StateDir() / fs::u8path(h.GetHex() + ".dlt"); }
++static size_t g_last_write_bytes{0};
++
++static bool WriteDeltaFile(const StateDelta& d)
++{
++    std::error_code ec;
++    fs::create_directories(StateDir(), ec);
++    const fs::path tmp = StateDir() / fs::u8path(d.tip.GetHex() + ".tmp");
++    AutoFile file{fsbridge::fopen(tmp, "wb")};
++    if (file.IsNull()) return false;
++    try { file << d; } catch (const std::exception&) { (void)file.fclose(); return false; }
++    const int64_t size = file.size();
++    if (!file.Commit() || file.fclose() != 0) return false;
++    g_last_write_bytes = size;
++    if (!RenameOver(tmp, DeltaFile(d.tip))) return false;
++    DirectoryCommit(StateDir());
++    return true;
++}
++
++static std::optional<StateDelta> ReadDeltaFile(const uint256& h)
++{
++    AutoFile file{fsbridge::fopen(DeltaFile(h), "rb")};
++    if (file.IsNull()) return std::nullopt;
++    try { StateDelta d; file >> d; if (d.tip != h) return std::nullopt; return d; }
++    catch (const std::exception&) { return std::nullopt; }
++}
++
++/** Index entries for values a block put back (undo) or added: commitments by height, groups by window close. */
++static void IndexValues(CDBBatch& batch, const StateDelta& d, bool forward, int h, int w)
++{
++    for (const auto& c : d.commits) {
++        const bool present = forward ? c.has : c.had;
++        const auto& v = forward ? c.newv : c.oldv;
++        if (present) for (const auto& r : v) if (!forward || r.height == h) batch.Write(std::make_pair(P_BYH, std::make_pair(BE32{uint32_t(r.height)}, c.k)), uint8_t{0});
++    }
++    for (const auto& c : d.groups) {
++        const bool present = forward ? (c.has && !c.had) : c.had;
++        const auto& g = forward ? c.newv : c.oldv;
++        if (present) batch.Write(std::make_pair(P_BYC, std::make_pair(BE32{uint32_t(g.created + w)}, c.k)), uint8_t{0});
++    }
++}
++
++/** Erases the index buckets a block processed (commitments recorded at h - R0, groups closing at h). */
++static void EraseProcessed(Store& st, CDBBatch& batch, int h, const Params& p)
++{
++    if (h - p.r0 >= 0) {
++        std::unique_ptr<CDBIterator> it{st.db->NewIterator()};
++        for (it->Seek(std::make_pair(P_BYH, BE32{uint32_t(h - p.r0)})); it->Valid(); it->Next()) {
++            std::pair<uint8_t, std::pair<BE32, COutPoint>> k;
++            if (!it->GetKey(k) || k.first != P_BYH || k.second.first.v != uint32_t(h - p.r0)) break;
++            batch.Erase(k);
++        }
++    }
++    std::unique_ptr<CDBIterator> it{st.db->NewIterator()};
++    for (it->Seek(std::make_pair(P_BYC, BE32{uint32_t(h)})); it->Valid(); it->Next()) {
++        std::pair<uint8_t, std::pair<BE32, GroupKey>> k;
++        if (!it->GetKey(k) || k.first != P_BYC || k.second.first.v != uint32_t(h)) break;
++        batch.Erase(k);
++    }
++}
++
++static void FinishBatch(Store& st, CDBBatch& batch, const uint256& new_tip)
++{
++    st.tip = new_tip;
++    batch.Write(P_TIP, new_tip);
++    batch.Write(P_ROLL, ArithToUint256(st.roll));
++    batch.Write(std::make_pair(P_HASH, new_tip), ArithToUint256(st.roll));
++}
++
++/** Moves a store one block back (undo) or forward (replay) using that block's recorded changes. */
++static bool Step(Store& st, const StateDelta& d, bool forward, int h, const Params& p)
++{
++    if (st.roll != UintToArith256(forward ? d.roll_before : d.roll_after)) {
++        LogInfo("pqrules: record for block %s does not apply to the stored state (%s); refusing", d.tip.ToString(),
++                forward ? "replay" : "undo");
++        return false;
++    }
++    CDBBatch batch{*st.db};
++    Replay(st, P_COMMIT, d.commits, forward, batch); Replay(st, P_REG, d.regs, forward, batch);
++    Replay(st, P_BIND, d.bindings, forward, batch); Replay(st, P_PACT, d.pacts, forward, batch);
++    Replay(st, P_GROUP, d.groups, forward, batch);
++    IndexValues(batch, d, forward, h, p.w);
++    if (forward) EraseProcessed(st, batch, h, p);
++    FinishBatch(st, batch, forward ? d.tip : d.parent);
++    st.db->WriteBatch(batch, /*fSync=*/true);
++    return true;
++}
++
++static void CrashPoint(const char* point, int height)
++{
++    static const std::string spec = gArgs.GetArg("-pqcrash", "");
++    if (!spec.empty() && spec == strprintf("%s:%d", point, height)) {
++        LogInfo("pqrules: crash injection at %s:%d", point, height);
++        std::_Exit(1);                                          // like kill -9: no flush, no cleanup
++    }
++}
++
++static void BeginBlock(View& v, const Params& p, int h)
++{
++    Store& st = *v.store;
++    if (h - p.r0 >= 0) {                                               // R0: commitments live R0 blocks
++        std::vector<COutPoint> ops;
++        std::unique_ptr<CDBIterator> it{st.db->NewIterator()};
++        for (it->Seek(std::make_pair(P_BYH, BE32{uint32_t(h - p.r0)})); it->Valid(); it->Next()) {
++            std::pair<uint8_t, std::pair<BE32, COutPoint>> k;
++            if (!it->GetKey(k) || k.first != P_BYH || k.second.first.v != uint32_t(h - p.r0)) break;
++            ops.push_back(k.second.second);
++        }
++        for (const auto& op : ops) {
++            const auto* recs = v.commits.Find(op);
++            if (!recs) continue;
++            std::vector<CommitRec> keep;
++            for (const auto& r : *recs) if (h - r.height < p.r0) keep.push_back(r);
++            if (keep.size() == recs->size()) continue;
++            if (keep.empty()) v.commits.Erase(op); else v.commits.Mut(op) = std::move(keep);
++        }
++    }
++    std::vector<GroupKey> closing;                                     // R4: fix winners at window close
++    {
++        std::unique_ptr<CDBIterator> it{st.db->NewIterator()};
++        for (it->Seek(std::make_pair(P_BYC, BE32{uint32_t(h)})); it->Valid(); it->Next()) {
++            std::pair<uint8_t, std::pair<BE32, GroupKey>> k;
++            if (!it->GetKey(k) || k.first != P_BYC || k.second.first.v != uint32_t(h)) break;
++            closing.push_back(k.second.second);
++        }
++    }
++    for (const auto& key : closing) {
++        const Group* gp = v.groups.Find(key);
++        if (!gp || gp->fixed || gp->created + p.w > h) continue;
++        Group g = *gp;
++        const int limit = g.created + p.w;
++        const int64_t own = g.backed ? int64_t{g.anchor} : std::numeric_limits<int64_t>::max();
++        const Reg* best = nullptr;
++        const auto* regs = v.regs.Find(g.origin);
++        if (g.created < p.trigger + p.e && regs) {
++            for (const auto& r : *regs) {
++                if (!(r.height < limit && int64_t{r.anchor_h} < own && g.coins_created < r.height)) continue;
++                if (!best || std::tie(r.anchor_h, r.pact) < std::tie(best->anchor_h, best->pact)) best = &r;
++            }
++        }
++        g.fixed = true;
++        if (best) {
++            const Bytes* b = v.bindings.Find(best->pact);
++            g.has_winner = true; g.winner = b ? *b : v.bindings.Mut(best->pact);
++        } else if (!g.backed) {                                        // backed: settles to its destination
++            const CClaim* cb = nullptr;
++            for (const auto& c : g.cclaims) if (c.height < limit && (!cb || c.ch < cb->ch)) cb = &c;
++            if (cb) { g.has_winner = true; g.winner = cb->settle; }
++        }
++        v.groups.Mut(key) = std::move(g);
++    }
++    if (p.trigger >= 0 && h >= p.trigger + p.e + p.w) {                // R7: delete PACT state
++        if (!v.regs.Empty()) v.regs.Clear();
++        if (!v.bindings.Empty()) v.bindings.Clear();
++        if (!v.pacts.Empty()) v.pacts.Clear();
++    }
++}
++
++static void RecordCommitments(View& v, const CTransaction& tx, int h)
++{
++    for (const auto& out : tx.vout) {
++        auto data = OpReturnData(out.scriptPubKey);
++        if (!data || !HasTag(*data, "PQC0") || data->size() < 5) continue;
++        const size_t n = (*data)[4];
++        if (data->size() != 5 + 100 * n) continue;                      // malformed records count for nothing
++        for (size_t e = 0; e < n; ++e) {
++            const unsigned char* r = data->data() + 5 + 100 * e;
++            Bytes txid_le(r, r + 32);
++            std::reverse(txid_le.begin(), txid_le.end());                // records carry display byte order
++            v.commits.Mut(COutPoint{Txid::FromUint256(uint256{txid_le}), ReadLE32(r + 32)}).push_back(
++                CommitRec{h, uint256{std::span{r + 36, 32}}, uint256{std::span{r + 68, 32}}});
++        }
++    }
++}
++
++// ---------------------------------------------------------------- record formats (proposed)
++//  PACT claim     "PQK1" || ser(origin_spk) || ser(origin_pub) || ser(control) || salt:32 || rk:32
++//                 || anchor_height:u32 || ser(path) || ser(branch) || ser(dest_spk) || statement:2144
++//                 path: OpenTimestamps ops on the PACT commitment (0xf0 n b = append, 0xf1 n b = prepend,
++//                 0x08 = SHA256) giving a txid; branch: index:u32 || n x 32-byte siblings from that txid to
++//                 the merkle root in the header at anchor_height (headers are never pruned), below T.
++//  commit claim   "PQK2" || group_height:u32 || group_txid:32 (display) || outpoint txid:32 (display)
++//                 || vout:u32 || ser(settle_spk) || n:u16 || n x (value:u64 || ser(spk)) || committed tx
++//                 n is 0, or the committed transaction's full list of spent outputs (needed for Taproot).
++//  PACT backing   "PQA1" record (r6_v2.py): n:u8 || n x (in:u16 || pact:32 || rk:32 || ser(dest) ||
++//                 statement:2144 || spend signature:2244); the PACT must already be disclosed.
++//  resolution     escrow input witness [origin_spk, settle_spk]; fee escrow [txid (display), origin_spk,
++//                 miner_spk]; output j pays the fixed winner, or the revealed script, the full value.
++
++static const Bytes NET_REGTEST{0xfa, 0xbf, 0xb5, 0xda};
++
++struct Reader {
++    const Bytes& d; size_t p;
++    bool ok{true};
++    bool Need(size_t n) { if (p + n > d.size()) ok = false; return ok; }
++    Bytes Take(size_t n) { if (!Need(n)) return {}; Bytes r(d.begin() + p, d.begin() + p + n); p += n; return r; }
++    uint32_t U32() { if (!Need(4)) return 0; uint32_t v = ReadLE32(d.data() + p); p += 4; return v; }
++    uint16_t U16() { if (!Need(2)) return 0; uint16_t v = ReadLE16(d.data() + p); p += 2; return v; }
++    uint64_t U64() { if (!Need(8)) return 0; uint64_t v = ReadLE64(d.data() + p); p += 8; return v; }
++    Bytes SerBytes() {
++        if (!Need(1)) return {};
++        uint64_t n = d[p];
++        if (n < 253) { p += 1; }
++        else if (n == 253) { if (!Need(3)) return {}; n = ReadLE16(d.data() + p + 1); p += 3; }
++        else { ok = false; return {}; }
++        return Take(n);
++    }
++    bool End() const { return ok && p == d.size(); }
++};
++
++struct PactClaim { Bytes origin, pub, control, salt, rk, path, branch, dest, stmt, pact; uint32_t anchor_h{0}; };
++
++static Bytes PactCommitment(const Bytes& origin, const Bytes& control, const Bytes& salt, const Bytes& rk)
++{
++    Bytes msg = NET_REGTEST;
++    Bytes so = Ser(origin); msg.insert(msg.end(), so.begin(), so.end());
++    Bytes hc = Sha(control); msg.insert(msg.end(), hc.begin(), hc.end());
++    msg.insert(msg.end(), salt.begin(), salt.end());
++    msg.insert(msg.end(), rk.begin(), rk.end());
++    const uint256 pact = Tagged("PACT/v2", msg);
++    return Bytes(pact.begin(), pact.end());
++}
++
++static std::optional<PactClaim> ParsePQK1(const Bytes& d)
++{
++    Reader r{d, 4};
++    PactClaim c;
++    c.origin = r.SerBytes(); c.pub = r.SerBytes(); c.control = r.SerBytes();
++    c.salt = r.Take(32); c.rk = r.Take(32); c.anchor_h = r.U32(); c.path = r.SerBytes(); c.branch = r.SerBytes();
++    c.dest = r.SerBytes(); c.stmt = r.Take(67 * 32);
++    if (!r.End()) return std::nullopt;
++    c.pact = PactCommitment(c.origin, c.control, c.salt, c.rk);
++    return c;
++}
++
++struct CommitClaimRec {
++    uint32_t group_h{0};
++    Bytes group_txid_display, op_txid_display, settle;
++    uint32_t vout{0};
++    std::vector<CTxOut> prevouts;
++    CMutableTransaction committed;
++};
++
++static std::optional<CommitClaimRec> ParsePQK2(const Bytes& d)
++{
++    Reader r{d, 4};
++    CommitClaimRec c;
++    c.group_h = r.U32(); c.group_txid_display = r.Take(32); c.op_txid_display = r.Take(32); c.vout = r.U32();
++    c.settle = r.SerBytes();
++    const uint16_t n = r.U16();
++    for (uint16_t i = 0; i < n && r.ok; ++i) {
++        const CAmount v = r.U64();
++        const Bytes spk = r.SerBytes();
++        c.prevouts.emplace_back(v, CScript(spk.begin(), spk.end()));
++    }
++    if (!r.ok || r.p >= d.size()) return std::nullopt;
++    try {
++        DataStream ds{std::span{d}.subspan(r.p)};
++        ds >> TX_WITH_WITNESS(c.committed);
++        if (!ds.empty()) return std::nullopt;
++    } catch (const std::exception&) {
++        return std::nullopt;
++    }
++    return c;
++}
++
++static uint256 FromDisplay(const Bytes& b) { Bytes x = b; std::reverse(x.begin(), x.end()); return uint256{x}; }
++
++static Bytes WotsPk(std::span<const unsigned char> sig, const uint256& msg)
++{
++    int digits[67]; int csum = 0;
++    for (int i = 0; i < 32; ++i) { digits[2 * i] = msg.data()[i] >> 4; digits[2 * i + 1] = msg.data()[i] & 15; }
++    for (int i = 0; i < 64; ++i) csum += 15 - digits[i];
++    digits[64] = (csum >> 8) & 15; digits[65] = (csum >> 4) & 15; digits[66] = csum & 15;
++    CSHA256 outer;
++    for (int i = 0; i < 67; ++i) {
++        unsigned char x[32];
++        std::copy(sig.begin() + 32 * i, sig.begin() + 32 * (i + 1), x);
++        for (int j = digits[i]; j < 15; ++j) CSHA256().Write(x, 32).Finalize(x);
++        outer.Write(x, 32);
++    }
++    Bytes pk(32);
++    outer.Finalize(pk.data());
++    return pk;
++}
++
++/** Merkle tree of Winternitz keys, height 3 (r6_manytime.py): the root the signature implies. */
++static std::optional<Bytes> MerkleWotsRoot(std::span<const unsigned char> sig, const uint256& msg)
++{
++    if (sig.size() != 4 + 67 * 32 + 3 * 32) return std::nullopt;
++    const uint32_t i = ReadBE32(sig.data());
++    if (i >= 8) return std::nullopt;
++    Bytes node{0x00};
++    const Bytes pk = WotsPk(sig.subspan(4, 67 * 32), msg);
++    node.insert(node.end(), pk.begin(), pk.end());
++    node = Sha(node);
++    for (int lvl = 0; lvl < 3; ++lvl) {
++        std::span<const unsigned char> sib = sig.subspan(4 + 67 * 32 + 32 * lvl, 32);
++        Bytes m{0x01};
++        if (((i >> lvl) & 1) == 0) { m.insert(m.end(), node.begin(), node.end()); m.insert(m.end(), sib.begin(), sib.end()); }
++        else { m.insert(m.end(), sib.begin(), sib.end()); m.insert(m.end(), node.begin(), node.end()); }
++        node = Sha(m);
++    }
++    return node;
++}
++
++/** BIP-322 "full" proof (round 19): proof = ser(scriptSig) || n || n x ser(witness item), a spend of the
++ *  origin script by the virtual to_sign transaction over tagged_hash("BIP0322-signed-message", msg). Any
++ *  script Core can verify is supported, so control proofs cover every script form. */
++static bool VerifyBip322(const Bytes& spk_bytes, const Bytes& proof, const uint256& msg)
++{
++    Reader r{proof, 0};
++    const Bytes ss = r.SerBytes();
++    if (!r.Need(1)) return false;
++    const size_t n = proof[r.p++];
++    CScriptWitness wit;
++    for (size_t i = 0; i < n && r.ok; ++i) wit.stack.push_back(r.SerBytes());
++    if (!r.End()) return false;
++    const CScript spk(spk_bytes.begin(), spk_bytes.end());
++    const uint256 mh = Tagged("BIP0322-signed-message", std::span{msg.begin(), msg.end()});
++    CMutableTransaction to_spend;
++    to_spend.version = 0; to_spend.nLockTime = 0;
++    to_spend.vin.emplace_back(COutPoint{Txid{}, 0xFFFFFFFF}, CScript() << OP_0 << std::vector<unsigned char>(mh.begin(), mh.end()), 0);
++    to_spend.vout.emplace_back(0, spk);
++    CMutableTransaction to_sign;
++    to_sign.version = 0; to_sign.nLockTime = 0;
++    to_sign.vin.emplace_back(COutPoint{to_spend.GetHash(), 0}, CScript(ss.begin(), ss.end()), 0);
++    to_sign.vin[0].scriptWitness = wit;
++    to_sign.vout.emplace_back(0, CScript() << OP_RETURN);
++    PrecomputedTransactionData txd;
++    txd.Init(to_sign, std::vector<CTxOut>{to_spend.vout[0]}, /*force=*/true);
++    MutableTransactionSignatureChecker checker(&to_sign, 0, 0, txd, MissingDataBehavior::FAIL);
++    return VerifyScript(to_sign.vin[0].scriptSig, spk, &to_sign.vin[0].scriptWitness,
++                        SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT | SCRIPT_VERIFY_NULLDUMMY, checker);
++}
++
++static bool OriginPubMatches(const Bytes& spk, const Bytes& pub)
++{
++    if (pub.size() != 33 && pub.size() != 65) return false;
++    Bytes p2pk; p2pk.push_back(pub.size()); p2pk.insert(p2pk.end(), pub.begin(), pub.end()); p2pk.push_back(OP_CHECKSIG);
++    if (spk == p2pk) return true;
++    if (spk.size() == 22 && spk[0] == 0x00 && spk[1] == 0x14) return H160Eq(pub, std::span{spk}.subspan(2));
++    if (spk.size() == 25 && spk[0] == 0x76 && spk[1] == 0xa9 && spk[2] == 0x14) return H160Eq(pub, std::span{spk}.subspan(3, 20));
++    return false;
++}
++
++static uint256 StrippedHash(const CTransaction& tx, bool drop_pqa1 = false)
++{
++    CMutableTransaction m{tx};
++    for (auto& in : m.vin) { in.scriptSig.clear(); in.scriptWitness.SetNull(); }
++    if (drop_pqa1) {
++        std::erase_if(m.vout, [](const CTxOut& o) { auto d = OpReturnData(o.scriptPubKey); return d && HasTag(*d, "PQA1"); });
++    }
++    return m.GetHash().ToUint256();
++}
++
++static std::optional<uint256> SdpFor(const CScript& spk, const CTxIn& in, const uint256& st)
++{
++    auto rev = Revealed(spk, in.scriptSig, in.scriptWitness);
++    if (!rev) return std::nullopt;
++    Bytes msg = *rev; msg.insert(msg.end(), st.begin(), st.end());
++    return Tagged("PQ/SDP", msg);
++}
++
++static std::string CheckPactClaim(const View& vw, const PactClaim& c, const CBlockIndex* pindex, const Params& p, std::string& debug)
++{
++    const int h = pindex->nHeight;
++    if (h < p.activation || h >= p.trigger + p.e) { debug = "PACT claim outside [activation, T+E)"; return "bad-pq-claim-time"; }
++    Bytes cm = NET_REGTEST;
++    Bytes so = Ser(c.origin); cm.insert(cm.end(), so.begin(), so.end());
++    cm.insert(cm.end(), c.salt.begin(), c.salt.end()); cm.insert(cm.end(), c.rk.begin(), c.rk.end());
++    const uint256 cmsg = Tagged("PACT/v2/control", cm);
++    if (c.pub.empty()) {                                       // BIP-322 proof: any script form
++        if (!VerifyBip322(c.origin, c.control, cmsg)) { debug = "BIP-322 control proof does not verify"; return "bad-pq-claim-control"; }
++    } else {                                                   // legacy key-based proof
++        if (!OriginPubMatches(c.origin, c.pub)) { debug = "origin public key does not match the origin script"; return "bad-pq-claim-origin"; }
++        if (!CPubKey(c.pub).Verify(cmsg, c.control)) { debug = "control proof does not verify"; return "bad-pq-claim-control"; }
++    }
++    Bytes v = c.pact;
++    for (size_t i = 0; i < c.path.size();) {
++        const unsigned char op = c.path[i++];
++        if (op == 0x08) { v = Sha(v); continue; }
++        if ((op != 0xf0 && op != 0xf1) || i >= c.path.size()) { debug = "malformed anchor path"; return "bad-pq-claim-anchor"; }
++        const size_t n = c.path[i++];
++        if (i + n > c.path.size()) { debug = "malformed anchor path"; return "bad-pq-claim-anchor"; }
++        Bytes arg(c.path.begin() + i, c.path.begin() + i + n); i += n;
++        if (op == 0xf0) v.insert(v.end(), arg.begin(), arg.end()); else v.insert(v.begin(), arg.begin(), arg.end());
++    }
++    if (v.size() != 32 || (int)c.anchor_h >= p.trigger || c.branch.size() < 4 || (c.branch.size() - 4) % 32 != 0) {
++        debug = "anchor not before the trigger, or malformed"; return "bad-pq-claim-anchor";
++    }
++    uint256 node{v};                              // txid -> merkle root in the anchor block's header
++    uint32_t idx = ReadLE32(c.branch.data());
++    for (size_t k = 4; k < c.branch.size(); k += 32, idx >>= 1) {
++        const uint256 sib{std::span{c.branch}.subspan(k, 32)};
++        node = (idx & 1) ? Hash(sib, node) : Hash(node, sib);
++    }
++    const CBlockIndex* a = pindex->GetAncestor(c.anchor_h);
++    if (!a || a->hashMerkleRoot != node) { debug = "anchor path does not reach the anchor block's merkle root"; return "bad-pq-claim-anchor"; }
++    Bytes bm = c.pact; Bytes sd = Ser(c.dest); bm.insert(bm.end(), sd.begin(), sd.end());
++    if (WotsPk(c.stmt, Tagged("PACT/v2/bind", bm)) != c.rk) { debug = "binding statement does not verify under rk"; return "bad-pq-claim-statement"; }
++    const Bytes* b = vw.bindings.Find(c.pact);
++    if (b && *b != c.dest) { debug = "second destination for a bound PACT"; return "bad-pq-claim-binding"; }
++    return "";
++}
++
++static std::optional<GroupKey> FindGroupSpending(View& v, const uint256& gtxid, const COutPoint& op, size_t* idx)
++{
++    std::vector<GroupKey> keys;
++    {
++        std::unique_ptr<CDBIterator> it{v.store->db->NewIterator()};
++        for (it->Seek(std::make_pair(P_GROUP, gtxid)); it->Valid(); it->Next()) {
++            std::pair<uint8_t, GroupKey> k;
++            if (!it->GetKey(k) || k.first != P_GROUP || k.second.first != gtxid) break;
++            keys.push_back(k.second);
++        }
++    }
++    for (auto it = v.groups.chg.lower_bound(GroupKey{gtxid, Bytes{}}); it != v.groups.chg.end() && it->first.first == gtxid; ++it) keys.push_back(it->first);
++    for (const auto& k : keys) {
++        const Group* g = v.groups.Find(k);
++        if (!g) continue;
++        for (size_t j = 0; j < g->spent.size(); ++j)
++            if (g->spent[j] == op) { *idx = j; return k; }
++    }
++    return std::nullopt;
++}
++
++static std::string CheckCommitClaim(View& v, const CommitClaimRec& c, int h, const Params& p, std::string& debug)
++{
++    const COutPoint op{Txid::FromUint256(FromDisplay(c.op_txid_display)), c.vout};
++    size_t gi = 0;
++    const auto gkey = FindGroupSpending(v, FromDisplay(c.group_txid_display), op, &gi);
++    const Group* g = gkey ? v.groups.Find(*gkey) : nullptr;
++    if (!g || g->created != (int)c.group_h) { debug = "no open group spent that outpoint"; return "bad-pq-cclaim-group"; }
++    if (h <= g->created || h >= g->created + p.w) { debug = "commitment claim outside the group's window"; return "bad-pq-cclaim-time"; }
++    const CTxOut& coin = g->spent_coins[gi];
++    const CTransaction ctx{c.committed};
++    size_t ci = ctx.vin.size();
++    for (size_t j = 0; j < ctx.vin.size(); ++j) if (ctx.vin[j].prevout == op) ci = j;
++    if (ci == ctx.vin.size()) { debug = "committed transaction does not spend the outpoint"; return "bad-pq-cclaim-tx"; }
++    PrecomputedTransactionData txdata;
++    if (!c.prevouts.empty()) {
++        if (c.prevouts.size() != ctx.vin.size() || c.prevouts[ci] != coin) { debug = "spent outputs do not match"; return "bad-pq-cclaim-tx"; }
++        txdata.Init(ctx, std::vector<CTxOut>(c.prevouts), /*force=*/true);
++    } else {
++        txdata.Init(ctx, {});
++    }
++    TransactionSignatureChecker checker(&ctx, ci, coin.nValue, txdata, MissingDataBehavior::FAIL);
++    ScriptError err;
++    if (!VerifyScript(ctx.vin[ci].scriptSig, coin.scriptPubKey, &ctx.vin[ci].scriptWitness,
++                      SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT, checker, &err)) {
++        debug = strprintf("committed transaction does not verify: %s", ScriptErrorString(err)); return "bad-pq-cclaim-sig";
++    }
++    bool settle_ok = false;
++    const Bytes sh = Sha(c.settle);
++    for (const auto& out : ctx.vout) {
++        auto d = OpReturnData(out.scriptPubKey);
++        if (!d || !HasTag(*d, "PQE0") || d->size() < 5 || d->size() != 5 + 36 * size_t{(*d)[4]}) continue;
++        for (size_t e = 0; e < (*d)[4]; ++e) {
++            const unsigned char* r = d->data() + 5 + 36 * e;
++            if (ReadLE16(r + 2) == ci && std::equal(sh.begin(), sh.end(), r + 4)) settle_ok = true;
++        }
++    }
++    if (!settle_ok) { debug = "destination is not the committed transaction's settlement destination"; return "bad-pq-cclaim-dest"; }
++    const uint256 st = StrippedHash(ctx);
++    auto sdp = SdpFor(coin.scriptPubKey, ctx.vin[ci], st);
++    int best = std::numeric_limits<int>::max();
++    if (sdp) for (const auto& e : g->ev) if (e.op == op && e.stripped == st && e.sdp == *sdp) best = std::min(best, e.height);
++    if (best >= g->commit_h) { debug = "no commitment to that transaction earlier than the group's own and younger than R0"; return "bad-pq-cclaim-evidence"; }
++    v.groups.Mut(*gkey).cclaims.push_back(CClaim{h, best, c.settle});
++    return "";
++}
++
++static std::string CheckResolution(View& v, const CTransaction& tx, size_t j, const CTxOut& coin, std::string& debug)
++{
++    const auto& w = tx.vin[j].scriptWitness.stack;
++    const Bytes prog(coin.scriptPubKey.begin() + 2, coin.scriptPubKey.end());
++    Bytes origin, fallback; uint256 gtxid;
++    if (w.size() == 2) {
++        origin = w[0]; fallback = w[1];
++        Bytes msg = Ser(origin); Bytes sh = Sha(fallback); msg.insert(msg.end(), sh.begin(), sh.end());
++        const uint256 want = Tagged("PQ/escrow", msg);
++        if (!std::equal(want.begin(), want.end(), prog.begin())) { debug = "revealed scripts do not match the escrow program"; return "bad-pq-r4-reveal"; }
++        gtxid = tx.vin[j].prevout.hash.ToUint256();
++    } else if (w.size() == 3 && w[0].size() == 32) {
++        origin = w[1]; fallback = w[2];
++        Bytes msg = w[0]; Bytes a = Sha(origin), b = Sha(fallback);
++        msg.insert(msg.end(), a.begin(), a.end()); msg.insert(msg.end(), b.begin(), b.end());
++        const uint256 want = Tagged("PQ/fee", msg);
++        if (!std::equal(want.begin(), want.end(), prog.begin())) { debug = "revealed data do not match the fee-escrow program"; return "bad-pq-r4-reveal"; }
++        gtxid = FromDisplay(w[0]);
++    } else {
++        debug = "resolution witness must reveal the escrow's scripts"; return "bad-pq-r4-reveal";
++    }
++    const GroupKey gk{gtxid, origin};
++    const Group* gp = v.groups.Find(gk);
++    if (!gp || !gp->fixed) { debug = "no group with a fixed winner for this escrow"; return "bad-pq-r4-group"; }
++    const Group& g = *gp;
++    const Bytes dest = g.has_winner ? g.winner : fallback;
++    if (j >= tx.vout.size() || tx.vout[j].nValue != coin.nValue ||
++        Bytes(tx.vout[j].scriptPubKey.begin(), tx.vout[j].scriptPubKey.end()) != dest) {
++        debug = strprintf("output %u must pay %s the escrowed %d", j, g.has_winner ? "the winning claim" : "the settlement script", coin.nValue);
++        return "bad-pq-r4-dest";
++    }
++    Group& gm = v.groups.Mut(gk);
++    if (--gm.open <= 0) v.groups.Erase(gk);
++    return "";
++}
++
++struct FeeEntry { Bytes txid_display; Bytes origin; CAmount value; };
++
++/** Per-transaction rules against the working state s. Returns empty string if valid. */
++static std::string CheckTx(View& v, const CTransaction& tx, const CCoinsViewCache& view, const CBlockIndex* pindex,
++                           const Params& p, script_verify_flags flags, CAmount& immediate, std::vector<FeeEntry>& fees,
++                           std::string& debug)
++{
++    const int h = pindex->nHeight;
++    std::vector<CTxOut> spent;
++    std::vector<int> heights;
++    for (const auto& in : tx.vin) {
++        const Coin& c = view.AccessCoin(in.prevout);
++        spent.push_back(c.out);
++        heights.push_back(c.nHeight);
++    }
++    for (size_t j = 0; j < tx.vin.size(); ++j) {                        // escrow age, then R4
++        if (!IsEscrowSpk(spent[j].scriptPubKey)) continue;
++        if (h - heights[j] < p.w) {
++            debug = strprintf("input %u spends an escrow %d blocks old (W=%d)", j, h - heights[j], p.w);
++            return "bad-pq-escrow-early";
++        }
++        if (heights[j] >= p.activation) {
++            const std::string r = CheckResolution(v, tx, j, spent[j], debug);
++            if (!r.empty()) return r;
++        }
++    }
++    PrecomputedTransactionData txdata;                                  // classification by execution
++    txdata.Init(tx, std::vector<CTxOut>(spent), /*force=*/true);
++    std::vector<bool> is_ec(tx.vin.size(), false);
++    for (size_t j = 0; j < tx.vin.size(); ++j) {
++        TransactionSignatureChecker checker(&tx, j, spent[j].nValue, txdata, MissingDataBehavior::FAIL);
++        ScriptClassTrace trace;
++        g_script_class_trace = &trace;
++        ScriptError err;
++        const bool ok = VerifyScript(tx.vin[j].scriptSig, spent[j].scriptPubKey, &tx.vin[j].scriptWitness,
++                                     flags | SCRIPT_VERIFY_PQ_STANDIN, checker, &err);
++        g_script_class_trace = nullptr;
++        if (!ok) { debug = strprintf("input %u: %s", j, ScriptErrorString(err)); return "bad-pq-script"; }
++        is_ec[j] = trace.ec_verified > 0 && trace.pq_authorizing == 0;
++    }
++    const bool any_ec = std::find(is_ec.begin(), is_ec.end(), true) != is_ec.end();
++    const uint256 st = StrippedHash(tx);
++    std::map<Bytes, int> commit_h;                                      // R0
++    for (size_t j = 0; j < tx.vin.size(); ++j) {
++        if (!is_ec[j]) continue;
++        auto sdp = SdpFor(spent[j].scriptPubKey, tx.vin[j], st);
++        if (!sdp) { debug = strprintf("input %u: revealed data does not match its scriptPubKey", j); return "bad-pq-r0-revealed"; }
++        int found = std::numeric_limits<int>::max();
++        if (const auto* recs = v.commits.Find(tx.vin[j].prevout))
++            for (const auto& r : *recs)
++                if (r.stripped == st && r.sdp == *sdp && p.k <= h - r.height && h - r.height < p.r0) found = std::min(found, r.height);
++        if (found == std::numeric_limits<int>::max()) {
++            debug = strprintf("input %u has no commitment aged %d..%d with a valid SDP", j, p.k, p.r0 - 1); return "bad-pq-r0-commitment";
++        }
++        const Bytes o(spent[j].scriptPubKey.begin(), spent[j].scriptPubKey.end());
++        commit_h[o] = commit_h.count(o) ? std::min(commit_h[o], found) : found;
++    }
++    std::vector<size_t> esc_idx;                                        // R2
++    std::vector<Bytes> maps, pqa1;
++    for (size_t o = 0; o < tx.vout.size(); ++o) {
++        if (IsEscrowSpk(tx.vout[o].scriptPubKey)) esc_idx.push_back(o);
++        auto d = OpReturnData(tx.vout[o].scriptPubKey);
++        if (d && HasTag(*d, "PQE0")) maps.push_back(*d);
++        if (d && HasTag(*d, "PQA1")) pqa1.push_back(*d);
++    }
++    std::map<Bytes, CAmount> esc_by;
++    std::map<Bytes, int> esc_count;
++    if (any_ec || !esc_idx.empty()) {
++        if (maps.size() != 1) { debug = "needs exactly one PQE0 escrow map"; return "bad-pq-r2-map"; }
++        const Bytes& m = maps[0];
++        if (m.size() < 5 || m.size() != 5 + 36 * size_t{m[4]}) { debug = "malformed map length"; return "bad-pq-r2-map"; }
++        std::vector<size_t> outs;
++        for (size_t e = 0; e < m[4]; ++e) {
++            const unsigned char* r = m.data() + 5 + 36 * e;
++            const size_t o = ReadLE16(r), i = ReadLE16(r + 2);
++            outs.push_back(o);
++            if (i >= tx.vin.size() || !is_ec[i]) { debug = strprintf("map entry %u points at a non-EC input", e); return "bad-pq-r2-input"; }
++            if (o >= tx.vout.size()) { debug = "map entry names a missing output"; return "bad-pq-r2-map"; }
++            const Bytes origin(spent[i].scriptPubKey.begin(), spent[i].scriptPubKey.end());
++            Bytes msg = Ser(origin);
++            msg.insert(msg.end(), r + 4, r + 36);
++            const uint256 prog = Tagged("PQ/escrow", msg);
++            const CScript& out = tx.vout[o].scriptPubKey;
++            if (!IsEscrowSpk(out) || !std::equal(prog.begin(), prog.end(), out.begin() + 2)) {
++                debug = strprintf("output %u: escrow program does not match its origin", o); return "bad-pq-r2-program";
++            }
++            esc_by[origin] += tx.vout[o].nValue;
++            esc_count[origin] += 1;
++        }
++        for (size_t e = 1; e < outs.size(); ++e)
++            if (outs[e] <= outs[e - 1]) { debug = "map entries duplicated or out of order"; return "bad-pq-r2-map"; }
++        if (outs != esc_idx) { debug = "map does not cover exactly the escrow outputs"; return "bad-pq-r2-map"; }
++    }
++    CAmount nonec_in = 0, ordinary = 0;                                 // R1
++    std::map<Bytes, CAmount> in_by;
++    std::map<Bytes, int> created_by;
++    std::map<Bytes, std::vector<size_t>> inputs_by;
++    for (size_t j = 0; j < tx.vin.size(); ++j) {
++        if (is_ec[j]) {
++            const Bytes o(spent[j].scriptPubKey.begin(), spent[j].scriptPubKey.end());
++            in_by[o] += spent[j].nValue;
++            created_by[o] = created_by.count(o) ? std::min(created_by[o], heights[j]) : heights[j];
++            inputs_by[o].push_back(j);
++        } else {
++            nonec_in += spent[j].nValue;
++        }
++    }
++    for (size_t o = 0; o < tx.vout.size(); ++o)
++        if (!IsEscrowSpk(tx.vout[o].scriptPubKey)) ordinary += tx.vout[o].nValue;
++    if (ordinary > nonec_in) { debug = strprintf("ordinary outputs %d exceed non-EC inputs %d", ordinary, nonec_in); return "bad-pq-r1"; }
++    immediate += nonec_in - ordinary;
++    // R6: PACT backing (one PQA1 record; each entry names an EC input; the PACT must be disclosed)
++    std::map<Bytes, std::pair<Bytes, bool>> backing;                    // origin -> (pact, spend signature valid)
++    std::map<Bytes, Bytes> new_bindings;
++    std::map<Bytes, PactMeta> new_pacts;
++    if (!pqa1.empty()) {
++        if (pqa1.size() != 1) { debug = "more than one PQA1 record"; return "bad-pq-r6-format"; }
++        Reader r{pqa1[0], 5};
++        if (pqa1[0].size() < 5) { debug = "malformed PQA1"; return "bad-pq-r6-format"; }
++        const uint256 st6 = StrippedHash(tx, /*drop_pqa1=*/true);
++        Bytes last;
++        for (size_t e = 0; e < pqa1[0][4]; ++e) {
++            const uint16_t i = r.U16(); const Bytes pact = r.Take(32), rk = r.Take(32), dest = r.SerBytes();
++            const Bytes stmt = r.Take(67 * 32), sig = r.Take(4 + 67 * 32 + 96);
++            const Bytes opening = r.SerBytes();
++            if (!r.ok) { debug = "malformed PQA1"; return "bad-pq-r6-format"; }
++            if (h >= p.trigger + p.e) { debug = "PACT backing after the sunset"; return "bad-pq-r6-time"; }
++            if (!last.empty() && pact <= last) { debug = "PACT entries duplicated or out of order"; return "bad-pq-r6-format"; }
++            last = pact;
++            if (i >= tx.vin.size() || !is_ec[i]) { debug = "entry does not name an elliptic-curve input"; return "bad-pq-r6-input"; }
++            const Bytes origin(spent[i].scriptPubKey.begin(), spent[i].scriptPubKey.end());
++            if (!opening.empty() && !v.pacts.Find(pact) && !new_pacts.count(pact)) {   // first use: disclose here
++                Reader o{opening, 0};
++                PactClaim c;
++                c.origin = origin; c.pub = o.SerBytes(); c.control = o.SerBytes(); c.salt = o.Take(32); c.rk = rk;
++                c.anchor_h = o.U32(); c.path = o.SerBytes(); c.branch = o.SerBytes(); c.dest = dest; c.stmt = stmt;
++                c.pact = PactCommitment(c.origin, c.control, c.salt, c.rk);
++                if (!o.End() || c.pact != pact) { debug = "opening does not rebuild the PACT"; return "bad-pq-r6-opening"; }
++                const std::string rr = CheckPactClaim(v, c, pindex, p, debug);   // same checks as a claim's opening
++                if (!rr.empty()) return rr == "bad-pq-claim-time" ? "bad-pq-r6-time" : "bad-pq-r6-opening";
++                new_pacts[pact] = PactMeta{c.anchor_h, origin, rk};
++            }
++            const PactMeta* pm = v.pacts.Find(pact);
++            if (!pm) {
++                auto np = new_pacts.find(pact);
++                if (np != new_pacts.end()) pm = &(v.pacts.Mut(pact) = np->second);
++            }
++            if (!pm || pm->origin != origin || pm->rk != rk) {
++                debug = "PACT not disclosed, or not for this input's script and recovery key"; return "bad-pq-r6-pact";
++            }
++            if (backing.count(origin)) { debug = "two PACTs for one origin"; return "bad-pq-r6-input"; }
++            if (!(dest.size() == 34 && dest[0] == 0x52 && dest[1] == 0x20)) { debug = "destination is not a single-key post-quantum output"; return "bad-pq-r6-dest"; }
++            Bytes bm = pact; Bytes sd = Ser(dest); bm.insert(bm.end(), sd.begin(), sd.end());
++            if (WotsPk(stmt, Tagged("PACT/v2/bind", bm)) != rk) { debug = "binding statement not signed by the recovery key"; return "bad-pq-r6-statement"; }
++            const Bytes* bnd = v.bindings.Find(pact);
++            if (bnd && *bnd != dest) { debug = "PACT already bound to another destination"; return "bad-pq-r6-binding"; }
++            new_bindings[pact] = dest;
++            Bytes sm(st6.begin(), st6.end()); sm.insert(sm.end(), pact.begin(), pact.end());
++            auto root = MerkleWotsRoot(sig, Tagged("PQ/R6v2", sm));
++            backing[origin] = {pact, root && *root == Bytes(dest.begin() + 2, dest.end())};
++        }
++        if (!r.End()) { debug = "malformed PQA1 length"; return "bad-pq-r6-format"; }
++    }
++    // claim records
++    std::vector<PactClaim> new_claims;
++    for (const auto& out : tx.vout) {
++        auto d = OpReturnData(out.scriptPubKey);
++        if (!d) continue;
++        if (HasTag(*d, "PQK1")) {
++            auto c = ParsePQK1(*d);
++            if (!c) { debug = "malformed PQK1"; return "bad-pq-claim-format"; }
++            const std::string rr = CheckPactClaim(v, *c, pindex, p, debug);
++            if (!rr.empty()) return rr;
++            new_claims.push_back(*c);
++        } else if (HasTag(*d, "PQK2")) {
++            auto c = ParsePQK2(*d);
++            if (!c) { debug = "malformed PQK2"; return "bad-pq-cclaim-format"; }
++            const std::string rr = CheckCommitClaim(v, *c, h, p, debug);
++            if (!rr.empty()) return rr;
++        }
++    }
++    // R3: per origin (scriptPubKey bytes ascending), the fee becomes a coinbase fee escrow
++    const uint256 txid = tx.GetHash().ToUint256();
++    Bytes txid_display(txid.begin(), txid.end());
++    std::reverse(txid_display.begin(), txid_display.end());
++    std::map<Bytes, int> fee_count;
++    for (const auto& [origin, v] : in_by) {
++        const CAmount f = v - esc_by[origin];
++        if (f < 0) { debug = "escrow exceeds inputs for an origin"; return "bad-pq-r3"; }
++        if (f > 0) { fees.push_back(FeeEntry{txid_display, origin, f}); fee_count[origin] = 1; }
++    }
++    // the transaction is valid: update the state
++    for (const auto& [pact, dest] : new_bindings) v.bindings.Mut(pact) = dest;
++    for (const auto& c : new_claims) {
++        v.regs.Mut(c.origin).push_back(Reg{h, c.anchor_h, c.pact});
++        v.bindings.Mut(c.pact) = c.dest;
++        v.pacts.Mut(c.pact) = PactMeta{c.anchor_h, c.origin, c.rk};
++    }
++    for (const auto& [origin, ins] : inputs_by) {                       // new escrow groups
++        Group g;
++        g.created = h; g.coins_created = created_by[origin]; g.commit_h = commit_h[origin]; g.origin = origin;
++        for (size_t j : ins) {
++            g.spent.push_back(tx.vin[j].prevout);
++            g.spent_coins.push_back(spent[j]);
++            if (const auto* recs = v.commits.Find(tx.vin[j].prevout))
++                for (const auto& r : *recs)
++                    if (h - r.height < p.r0) g.ev.push_back(Evidence{tx.vin[j].prevout, r.height, r.stripped, r.sdp});
++        }
++        auto b = backing.find(origin);
++        if (b != backing.end() && b->second.second) {
++            const PactMeta* m = v.pacts.Find(b->second.first);
++            g.backed = true; g.backing_pact = b->second.first; g.anchor = m ? m->anchor_h : 0;
++        }
++        g.open = esc_count[origin] + fee_count[origin];
++        if (g.open > 0) v.groups.Mut(GroupKey{txid, origin}) = g;
++    }
++    RecordCommitments(v, tx, h);
++    return "";
++}
++
++/** Coinbase rules (R3): one PQF0 record, the fee escrows in canonical order, reward limit. */
++static std::string CheckCoinbase(const CTransaction& cb, const std::vector<FeeEntry>& fees, CAmount subsidy,
++                                 CAmount immediate, std::string& debug)
++{
++    std::vector<Bytes> recs;
++    for (const auto& o : cb.vout) {
++        auto d = OpReturnData(o.scriptPubKey);
++        if (d && HasTag(*d, "PQF0")) recs.push_back(*d);
++    }
++    if (!fees.empty() && recs.size() != 1) { debug = "needs exactly one PQF0 record"; return "bad-pq-r3-cbmap"; }
++    Bytes mh;
++    if (!recs.empty()) {
++        if (recs[0].size() != 36) { debug = "malformed PQF0"; return "bad-pq-r3-cbmap"; }
++        mh.assign(recs[0].begin() + 4, recs[0].end());
++    }
++    if (cb.vout.size() < 1 + fees.size()) { debug = "missing fee escrow outputs"; return "bad-pq-r3-fee"; }
++    for (size_t e = 0; e < fees.size(); ++e) {
++        Bytes msg = fees[e].txid_display;
++        const Bytes oh = Sha(fees[e].origin);
++        msg.insert(msg.end(), oh.begin(), oh.end());
++        msg.insert(msg.end(), mh.begin(), mh.end());
++        const uint256 prog = Tagged("PQ/fee", msg);
++        const CTxOut& out = cb.vout[1 + e];
++        if (out.nValue != fees[e].value || !IsEscrowSpk(out.scriptPubKey) ||
++            !std::equal(prog.begin(), prog.end(), out.scriptPubKey.begin() + 2)) {
++            debug = strprintf("fee escrow %u has the wrong value, order or program", e); return "bad-pq-r3-fee";
++        }
++    }
++    for (size_t o = 1 + fees.size(); o < cb.vout.size(); ++o)
++        if (IsEscrowSpk(cb.vout[o].scriptPubKey)) { debug = "unexpected extra escrow output"; return "bad-pq-r3-extra"; }
++    if (cb.vout[0].nValue > subsidy + immediate) {
++        debug = strprintf("reward %d exceeds subsidy plus immediate fees %d", cb.vout[0].nValue, subsidy + immediate);
++        return "bad-pq-reward";
++    }
++    return "";
++}
++
++/** RESEARCH benchmark only (-pqbenchfill=<groups>:<registrations>): synthetic escrow groups and PACT registrations
++ *  written into an empty store, so memory and per-block cost can be compared with validated creation. */
++static void BenchFill(Store& st, CDBBatch& batch)
++{
++    const auto v = util::SplitString(gArgs.GetArg("-pqbenchfill", ""), ':');
++    if (v.size() != 2) return;
++    const int64_t ng = std::max<int64_t>(0, std::atoll(v[0].c_str())), nr = std::max<int64_t>(0, std::atoll(v[1].c_str()));
++    const Params p = Get();
++    for (int64_t i = 0; i < std::max(ng, nr); ++i) {
++        uint256 seed; CSHA256().Write(reinterpret_cast<const unsigned char*>(&i), sizeof(i)).Finalize(seed.begin());
++        Bytes origin{0x00, 0x14}; origin.insert(origin.end(), seed.begin(), seed.begin() + 20);
++        if (i < ng) {
++            Group g;
++            g.created = 1 + int(i % std::max(1, p.w)); g.coins_created = 1; g.commit_h = 1; g.origin = origin;
++            g.spent.push_back(COutPoint{Txid::FromUint256(seed), 0});
++            g.spent_coins.push_back(CTxOut{100000, CScript(origin.begin(), origin.end())});
++            g.open = 1;
++            const GroupKey k{seed, origin};
++            batch.Write(std::make_pair(P_GROUP, k), g); st.roll += UintToArith256(EntryHash(P_GROUP, k, g));
++            batch.Write(std::make_pair(P_BYC, std::make_pair(BE32{uint32_t(g.created + p.w)}, k)), uint8_t{0});
++        }
++        if (i < nr) {
++            Bytes pact(seed.begin(), seed.end()); pact[0] ^= 0xff;
++            const std::vector<Reg> regs{Reg{2, 0, pact}};
++            Bytes dest{0x52, 0x20}; dest.insert(dest.end(), seed.begin(), seed.end());
++            const PactMeta pm{0, origin, Bytes(seed.begin(), seed.end())};
++            batch.Write(std::make_pair(P_REG, origin), regs); st.roll += UintToArith256(EntryHash(P_REG, origin, regs));
++            batch.Write(std::make_pair(P_BIND, pact), dest); st.roll += UintToArith256(EntryHash(P_BIND, pact, dest));
++            batch.Write(std::make_pair(P_PACT, pact), pm); st.roll += UintToArith256(EntryHash(P_PACT, pact, pm));
++        }
++    }
++    LogInfo("pqbench: synthetic state with %d groups and %d registrations", ng, nr);
++}
++
++using Lookup = std::function<const CBlockIndex*(const uint256&)>;
++
++/** Brings a store to the state after `target`: undo back to the fork with the old values recorded for each
++ *  block, then replay forward with the new values. Fails, changing nothing further, if a record is missing. */
++static bool MoveTo(Store& st, const CBlockIndex* target, const Lookup& lookup)
++{
++    if (st.tip == target->GetBlockHash()) return true;
++    const Params p = Get();
++    if (target->nHeight == 0 && !st.tip.IsNull()) {             // Core is at genesis (e.g. -reindex): the state after
++        LogInfo("pqrules: chain is at genesis; rule state reset");    // genesis is known, so start again from it (round 27)
++        st.Open(st.path, /*wipe=*/true);
++    }
++    if (st.tip.IsNull()) {                                      // empty store: the state after genesis
++        CDBBatch batch{*st.db};
++        BenchFill(st, batch);
++        FinishBatch(st, batch, target->GetAncestor(0)->GetBlockHash());
++        st.db->WriteBatch(batch, /*fSync=*/true);
++        if (st.tip == target->GetBlockHash()) return true;
++    }
++    const CBlockIndex* cur = lookup(st.tip);
++    int unknown = 0;
++    while (!cur) {                                              // e.g. Core lost the block in a crash after we stored it
++        auto d = ReadDeltaFile(st.tip);
++        if (!d) { LogInfo("pqrules: stored rule state is after an unknown block %s with no record", st.tip.ToString()); return false; }
++        const CBlockIndex* parent = lookup(d->parent);
++        if (!Step(st, *d, false, parent ? parent->nHeight + 1 : 0, p)) return false;
++        CrashPoint("move-step", parent ? parent->nHeight + 1 : 0);
++        cur = parent; ++unknown;
++        if (!cur && st.tip.IsNull()) return false;
++    }
++    if (unknown) LogInfo("pqrules: undid %d stored blocks unknown to the block index", unknown);
++    const CBlockIndex* fork = LastCommonAncestor(cur, target);
++    int back = 0, fwd = 0;
++    while (cur != fork) {
++        auto d = ReadDeltaFile(cur->GetBlockHash());
++        if (!d || d->parent != cur->pprev->GetBlockHash()) { LogInfo("pqrules: no undo record for block %d", cur->nHeight); return false; }
++        if (!Step(st, *d, false, cur->nHeight, p)) return false;
++        CrashPoint("move-step", cur->nHeight);
++        cur = cur->pprev; ++back;
++    }
++    std::vector<const CBlockIndex*> path;
++    for (const CBlockIndex* x = target; x != fork; x = x->pprev) path.push_back(x);
++    for (auto it = path.rbegin(); it != path.rend(); ++it) {
++        auto d = ReadDeltaFile((*it)->GetBlockHash());
++        if (!d || d->parent != (*it)->pprev->GetBlockHash()) { LogInfo("pqrules: no record to replay block %d", (*it)->nHeight); return false; }
++        if (!Step(st, *d, true, (*it)->nHeight, p)) return false;
++        CrashPoint("move-step", (*it)->nHeight);
++        ++fwd;
++    }
++    LogInfo("pqrules: rule state moved to block %d (%d blocks undone, %d replayed)", target->nHeight, back, fwd);
++    return true;
++}
++
++/** Makes the chosen store the state after pindex's parent. */
++static bool PrepareBase(const CBlockIndex* pindex, bool background, const Lookup& lookup)
++{
++    if (!pindex->pprev) return false;
++    return MoveTo(StoreFor(background), pindex->pprev, lookup);
++}
++
++// ---------------------------------------------------------------- snapshot rule state, streamed (round 27)
++// Format: "PQS2" || block hash || records in database key order || 0x00, where a record is
++// prefix (1 byte) || compact size || key || compact size || value, and key and value are the database's own
++// serialized bytes. Nothing is materialised in memory except the records of blocks rolled back to reach the
++// snapshot block. The rule-state hash a snapshot commits to is SHA256 over exactly these bytes.
++
++static bool IsDataPrefix(uint8_t b) { return b == P_COMMIT || b == P_REG || b == P_BIND || b == P_PACT || b == P_GROUP; }
++using Overlay = std::map<std::string, std::optional<std::string>>;   // prefix||key -> value at the snapshot block
++
++template <typename K, typename V>
++static void AddOverlay(Overlay& ov, uint8_t pfx, const std::vector<Change<K, V>>& cs)
++{
++    for (const auto& c : cs) {
++        DataStream k; k << pfx << c.k;
++        std::optional<std::string> v;
++        if (c.had) { DataStream vs; vs << c.oldv; v = std::string(reinterpret_cast<const char*>(vs.data()), vs.size()); }
++        ov[std::string(reinterpret_cast<const char*>(k.data()), k.size())] = std::move(v);
++    }
++}
++
++/** Streams the rule state after block h to out(bytes); st must be at h or ahead of it along recorded blocks. */
++template <typename Out>
++static bool StreamState(const Store& st, const uint256& h, Out&& out)
++{
++    Overlay ov;
++    uint256 cur = st.tip, roll = ArithToUint256(st.roll);
++    for (int guard = 0; cur != h; ++guard) {                    // roll back with recorded old values
++        if (guard > 1000000) return false;
++        auto d = ReadDeltaFile(cur);
++        if (!d || d->roll_after != roll) return false;
++        AddOverlay(ov, P_COMMIT, d->commits); AddOverlay(ov, P_REG, d->regs); AddOverlay(ov, P_BIND, d->bindings);
++        AddOverlay(ov, P_PACT, d->pacts); AddOverlay(ov, P_GROUP, d->groups);
++        roll = d->roll_before; cur = d->parent;
++    }
++    DataStream hdr; hdr.write(std::as_bytes(std::span{"PQS2", 4})); hdr << h;
++    out(std::span<const std::byte>{hdr.data(), hdr.size()});
++    auto emit = [&](std::span<const std::byte> key, std::span<const std::byte> val) {
++        DataStream r;
++        r.write(key.first(1));
++        WriteCompactSize(r, key.size() - 1); r.write(key.subspan(1));
++        WriteCompactSize(r, val.size()); r.write(val);
++        out(std::span<const std::byte>{r.data(), r.size()});
++    };
++    std::unique_ptr<CDBIterator> it{st.db->NewIterator()};
++    it->SeekToFirst();
++    auto oi = ov.begin();
++    while (true) {
++        while (it->Valid() && (it->RawKey().empty() || !IsDataPrefix(uint8_t(it->RawKey()[0])))) it->Next();
++        const bool dbv = it->Valid(), ovv = oi != ov.end();
++        if (!dbv && !ovv) break;
++        int cmp;
++        if (!dbv) cmp = 1;
++        else if (!ovv) cmp = -1;
++        else {
++            const auto k = it->RawKey();
++            const std::string_view a{reinterpret_cast<const char*>(k.data()), k.size()};
++            cmp = a.compare(oi->first);                        // bytewise, as LevelDB orders keys
++        }
++        if (cmp < 0) { emit(it->RawKey(), it->RawValue()); it->Next(); continue; }
++        if (oi->second) emit(std::as_bytes(std::span{oi->first}), std::as_bytes(std::span{*oi->second}));
++        if (cmp == 0) it->Next();
++        ++oi;
++    }
++    const std::byte end{0};
++    out(std::span<const std::byte>{&end, 1});
++    return true;
++}
++
++static std::optional<uint256> StreamHash(const Store& st, const uint256& h)
++{
++    CSHA256 hasher;
++    if (!StreamState(st, h, [&](std::span<const std::byte> b) { hasher.Write(UCharCast(b.data()), b.size()); })) return std::nullopt;
++    uint256 got;
++    hasher.Finalize(got.begin());
++    return got;
++}
++
++// ---------------------------------------------------------------- directory swaps, crash-safe (round 27)
++// Two swaps replace the main database: promoting a loaded snapshot state (db -> db_bg, db_load -> db, when Core
++// commits the snapshot) and promoting the background state when it disagrees with a snapshot (db -> db_old,
++// db_bg -> db). Each writes a marker first; on start-up a marked swap is always completed, never undone.
++static fs::path MarkerFile() { return StateDir() / "swap"; }
++static int g_swap_h{0};
++
++static void WriteMarker(const std::string& kind)
++{
++    {
++        AutoFile f{fsbridge::fopen(MarkerFile(), "wb")};
++        f.write(std::as_bytes(std::span{kind}));
++        (void)f.Commit();
++        (void)f.fclose();
++    }
++    DirectoryCommit(StateDir());
++}
++
++static void SwapCrash(const char* point) { CrashPoint(point, g_swap_h); }
++
++/** Completes a swap whose marker is present (or does all of it); stores must be closed. */
++static void RunSwap(const std::string& kind, bool with_crash_points)
++{
++    const fs::path db = StateDir() / "db", bg = StateDir() / "db_bg", old = StateDir() / "db_old", load = StateDir() / "db_load";
++    std::error_code ec;
++    if (kind == "load") {
++        if (fs::exists(load)) {
++            if (fs::exists(db)) { fs::remove_all(bg, ec); fs::rename(db, bg, ec); DirectoryCommit(StateDir()); }
++            if (with_crash_points) SwapCrash("swap-old-moved");
++            fs::rename(load, db, ec); DirectoryCommit(StateDir());
++        }
++    } else if (kind == "bg") {
++        if (fs::exists(bg)) {
++            if (fs::exists(db)) { fs::remove_all(old, ec); fs::rename(db, old, ec); DirectoryCommit(StateDir()); }
++            if (with_crash_points) SwapCrash("swap-old-moved");
++            fs::rename(bg, db, ec); DirectoryCommit(StateDir());
++        }
++    }
++    if (with_crash_points) SwapCrash("swap-new-in-place");
++    fs::remove(MarkerFile(), ec); DirectoryCommit(StateDir());
++    if (with_crash_points) SwapCrash("swap-unmarked");
++    fs::remove_all(old, ec);
++}
++
++/** Start-up: finish an interrupted swap; keep a loaded snapshot state only if Core committed that snapshot. */
++static void RecoverSwaps()
++{
++    std::error_code ec;
++    if (fs::exists(MarkerFile())) {
++        std::string kind;
++        {
++            AutoFile f{fsbridge::fopen(MarkerFile(), "rb")};
++            char buf[8]{};
++            size_t n = f.IsNull() ? 0 : f.detail_fread(std::as_writable_bytes(std::span{buf}));
++            kind.assign(buf, n);
++        }
++        LogInfo("pqrules: completing an interrupted rule-state swap (%s)", kind);
++        RunSwap(kind, false);
++    }
++    const fs::path load = StateDir() / "db_load";
++    if (fs::exists(load)) {
++        std::optional<uint256> base;
++        if (auto dir = node::FindAssumeutxoChainstateDir(gArgs.GetDataDirNet())) base = node::ReadSnapshotBaseBlockhash(*dir);
++        Store tmp; tmp.Open(load, false);
++        const bool keep = base && tmp.tip == *base;
++        tmp.db.reset();
++        if (keep) {
++            LogInfo("pqrules: Core committed snapshot %s; promoting its loaded rule state", base->ToString());
++            WriteMarker("load"); RunSwap("load", false);
++        } else {
++            LogInfo("pqrules: discarding a loaded rule state for a snapshot Core did not commit");
++            fs::remove_all(load, ec);
++        }
++    }
++    fs::remove_all(StateDir() / "db_old", ec);
++}
++
++bool OnConnectTip(const CBlockIndex* pindex, bool prune_mode)
++{
++    if (!g_pending || g_pending->first != pindex->GetBlockHash()) return true;
++    View pv = std::move(g_pending->second);
++    g_pending.reset();
++    Store& st = *pv.store;
++    if (!pindex->pprev || st.tip != pindex->pprev->GetBlockHash()) return false;
++    CrashPoint("connect-before-save", pindex->nHeight);
++    static const bool bench = gArgs.GetBoolArg("-pqbench", false);
++    const auto t0 = SteadyClock::now();
++    const Params p = Get();
++    const int h = pindex->nHeight;
++    const arith_uint256 roll_before = st.roll;
++    CDBBatch batch{*st.db};
++    StateDelta d;
++    d.parent = st.tip; d.tip = pindex->GetBlockHash();
++    d.commits = Commit(pv.commits, batch, st.roll); d.regs = Commit(pv.regs, batch, st.roll);
++    d.bindings = Commit(pv.bindings, batch, st.roll); d.pacts = Commit(pv.pacts, batch, st.roll);
++    d.groups = Commit(pv.groups, batch, st.roll);
++    d.roll_before = ArithToUint256(roll_before); d.roll_after = ArithToUint256(st.roll);
++    IndexValues(batch, d, true, h, p.w);
++    EraseProcessed(st, batch, h, p);
++    const auto t_apply = SteadyClock::now();
++    if (!WriteDeltaFile(d)) { st.roll = roll_before; return false; }   // the undo record is durable first
++    const size_t bytes = g_last_write_bytes;
++    const auto t_file = SteadyClock::now();
++    CrashPoint("connect-after-record", h);
++    FinishBatch(st, batch, d.tip);
++    st.db->WriteBatch(batch, /*fSync=*/true);
++    if (&st == &g_bg) {                                         // background validation reached the snapshot block?
++        const auto v = util::SplitString(gArgs.GetArg("-pqassumeutxo", ""), ':');
++        if (v.size() == 5 && uint256::FromHex(v[1]) == d.tip) {
++            const std::optional<uint256> got = StreamHash(st, d.tip);
++            const bool same = got && uint256::FromHex(v[4]) == *got;
++            LogInfo("pqrules: recomputed rule state for block %s %s the snapshot's", d.tip.ToString(), same ? "matches" : "DIFFERS FROM");
++            if (!same) {
++                // The snapshot's state was wrong: the background store becomes the node's rule state, as the
++                // background chainstate becomes the node's chainstate through Core's invalid-snapshot path.
++                g_snapshot_rule_mismatch = true;
++                g_swap_h = h;
++                WriteMarker("bg");
++                SwapCrash("swap-marked");
++                g_main.db.reset(); g_bg.db.reset();
++                RunSwap("bg", true);
++                g_main.Open(StateDir() / "db", false);
++                g_bg.Open(StateDir() / "db_bg", true);
++                LogInfo("pqrules: snapshot rule state discarded; the background rule state is now the node's");
++            }
++        }
++    }
++    if (bench) {
++        LogInfo("pqbench: height=%d write=delta bytes=%u apply_us=%d file_us=%d db_us=%d changes=%u", h, bytes,
++                Ticks<std::chrono::microseconds>(t_apply - t0), Ticks<std::chrono::microseconds>(t_file - t_apply),
++                Ticks<std::chrono::microseconds>(SteadyClock::now() - t_file),
++                d.commits.size() + d.regs.size() + d.bindings.size() + d.pacts.size() + d.groups.size());
++    }
++    CrashPoint("connect-after-save", h);
++    if (prune_mode) {                                           // undo records kept exactly as far as block undo data
++        static int low = 1;
++        while (low < h - 1) {
++            const CBlockIndex* child = pindex->GetAncestor(low + 1);
++            if (child->nStatus & BLOCK_HAVE_UNDO) break;
++            std::error_code ec;
++            fs::remove(DeltaFile(pindex->GetAncestor(low)->GetBlockHash()), ec);
++            ++low;
++        }
++    }
++    return true;
++}
++
++bool OnDisconnectTip(const CBlockIndex* pindex, bool background)
++{
++    if (Get().activation < 0) return true;
++    CrashPoint("disconnect", pindex->nHeight);
++    Store& st = StoreFor(background);
++    if (st.tip != pindex->GetBlockHash()) {
++        LogInfo("pqrules: disconnect %d: rule state is elsewhere; it is moved on the next connect", pindex->nHeight);
++        return true;
++    }
++    auto d = ReadDeltaFile(pindex->GetBlockHash());
++    if (!d || !pindex->pprev || d->parent != pindex->pprev->GetBlockHash()) {
++        LogInfo("pqrules: disconnect %d: no undo record for the rule state; refusing to disconnect", pindex->nHeight);
++        return false;
++    }
++    if (!Step(st, *d, false, pindex->nHeight, Get())) return false;
++    LogInfo("pqrules: disconnect %d: rule state undone in place", pindex->nHeight);
++    return true;
++}
++
++/** Snapshot support: streams the rule state after block h to the snapshot file; returns its hash. */
++std::optional<uint256> WriteSnapshotState(AutoFile& file, const uint256& h)
++{
++    CSHA256 hasher;
++    std::vector<std::byte> buf;
++    auto flush = [&] { if (!buf.empty()) { file.write(buf); buf.clear(); } };
++    const bool ok = StreamState(StoreFor(false), h, [&](std::span<const std::byte> b) {
++        hasher.Write(UCharCast(b.data()), b.size());
++        buf.insert(buf.end(), b.begin(), b.end());
++        if (buf.size() >= (1 << 20)) flush();
++    });
++    if (!ok) return std::nullopt;
++    flush();
++    uint256 got;
++    hasher.Finalize(got.begin());
++    return got;
++}
++
++template <typename K, typename V>
++static bool LoadRecord(CDBBatch& batch, uint8_t pfx, std::span<const std::byte> kb, std::span<const std::byte> vb, K& k, V& v)
++{
++    try {
++        SpanReader kr{kb}; kr >> k; if (!kr.empty()) return false;
++        SpanReader vr{vb}; vr >> v; if (!vr.empty()) return false;
++    } catch (const std::exception&) { return false; }
++    DataStream rk; rk << k; DataStream rv; rv << v;                 // canonical encodings only
++    if (rk.size() != kb.size() || !std::equal(kb.begin(), kb.end(), rk.begin())) return false;
++    if (rv.size() != vb.size() || !std::equal(vb.begin(), vb.end(), rv.begin())) return false;
++    batch.Write(std::make_pair(pfx, k), v);
++    return true;
++}
++
++/** Snapshot load, streamed: the rule state is written to pqstate/db_load and checked against the committed hash
++ *  and the base block. It replaces the node's rule state only when Core commits the snapshot (SnapshotCommitted). */
++std::string LoadSnapshotState(AutoFile& f, const uint256& base)
++{
++    const auto v = util::SplitString(gArgs.GetArg("-pqassumeutxo", ""), ':');
++    if (v.size() != 5) return "no committed rule-state hash for this snapshot";
++    CSHA256 hasher;
++    auto take = [&](std::span<std::byte> dst) { f.read(dst); hasher.Write(UCharCast(dst.data()), dst.size()); };
++    std::array<std::byte, 4> magic;
++    uint256 tip;
++    try { take(magic); take(std::as_writable_bytes(std::span{tip.begin(), tip.size()})); }
++    catch (const std::ios_base::failure&) { return "rule state missing"; }
++    if (std::memcmp(magic.data(), "PQS2", 4) != 0) return "malformed rule state";
++    if (tip != base) return "rule state is not the state after the snapshot's base block";
++    OpenStores();
++    Store load;
++    load.Open(StateDir() / "db_load", /*wipe=*/true);
++    const int w = Get().w;
++    auto fail = [&](std::string why) { load.db.reset(); std::error_code ec; fs::remove_all(StateDir() / "db_load", ec); return why; };
++    try {
++        CDBBatch batch{*load.db};
++        std::string prev;
++        std::vector<std::byte> kb, vb;
++        auto compact = [&]() {
++            const uint64_t n = ReadCompactSize(f);
++            DataStream c; WriteCompactSize(c, n); hasher.Write(UCharCast(c.data()), c.size());
++            return n;
++        };
++        while (true) {
++            std::byte pb; take(std::span{&pb, 1});
++            const uint8_t pfx = uint8_t(pb);
++            if (pfx == 0) break;
++            if (!IsDataPrefix(pfx)) return fail("malformed rule state");
++            const uint64_t kn = compact(); if (kn > (1 << 20)) return fail("malformed rule state");
++            kb.resize(kn); take(kb);
++            const uint64_t vn = compact(); if (vn > (64 << 20)) return fail("malformed rule state");
++            vb.resize(vn); take(vb);
++            std::string full(1, char(pfx)); full.append(reinterpret_cast<const char*>(kb.data()), kb.size());
++            if (!prev.empty() && full <= prev) return fail("rule state records out of order");
++            prev = std::move(full);
++            HashWriter eh{}; eh << pfx; eh.write(kb); eh.write(vb);
++            load.roll += UintToArith256(eh.GetSHA256());
++            bool ok = false;
++            if (pfx == P_COMMIT) {
++                COutPoint k; std::vector<CommitRec> val;
++                ok = LoadRecord(batch, pfx, kb, vb, k, val);
++                if (ok) for (const auto& r : val) batch.Write(std::make_pair(P_BYH, std::make_pair(BE32{uint32_t(r.height)}, k)), uint8_t{0});
++            } else if (pfx == P_REG) { Bytes k; std::vector<Reg> val; ok = LoadRecord(batch, pfx, kb, vb, k, val);
++            } else if (pfx == P_BIND) { Bytes k; Bytes val; ok = LoadRecord(batch, pfx, kb, vb, k, val);
++            } else if (pfx == P_PACT) { Bytes k; PactMeta val; ok = LoadRecord(batch, pfx, kb, vb, k, val);
++            } else if (pfx == P_GROUP) {
++                GroupKey k; Group val;
++                ok = LoadRecord(batch, pfx, kb, vb, k, val);
++                if (ok) batch.Write(std::make_pair(P_BYC, std::make_pair(BE32{uint32_t(val.created + w)}, k)), uint8_t{0});
++            }
++            if (!ok) return fail("malformed rule state");
++            if (batch.ApproximateSize() > (16 << 20)) { load.db->WriteBatch(batch); batch.Clear(); }
++        }
++        uint256 got;
++        hasher.Finalize(got.begin());
++        if (uint256::FromHex(v[4]) != got) return fail("rule state does not match the committed hash");
++        FinishBatch(load, batch, base);
++        load.db->WriteBatch(batch, /*fSync=*/true);
++        CrashPoint("load-written", 0);                             // loaded, but Core has not committed the snapshot
++    } catch (const std::ios_base::failure&) {
++        return fail("truncated rule state");
++    }
++    load.db.reset();
++    return "";
++}
++
++/** Core committed the snapshot (its base block hash is on disk): the loaded state becomes the node's, and the
++ *  node's previous state becomes the background chainstate's. */
++void SnapshotCommitted(int base_height)
++{
++    if (Get().activation < 0) return;
++    OpenStores();
++    g_swap_h = base_height;
++    SwapCrash("swap-before");
++    WriteMarker("load");
++    SwapCrash("swap-marked");
++    g_main.db.reset(); g_bg.db.reset();
++    RunSwap("load", true);
++    g_main.Open(StateDir() / "db", false);
++    g_bg.Open(StateDir() / "db_bg", false);
++    LogInfo("pqrules: snapshot rule state is now the node's; the previous rule state continues in the background");
++}
++
++/** Core refused the snapshot after its rule state was loaded. */
++void SnapshotAbandoned()
++{
++    std::error_code ec;
++    fs::remove_all(StateDir() / "db_load", ec);
++}
++
++/** The active store, if it is the state after tip (an empty store is the state after genesis). */
++static Store* ActiveAt(const CBlockIndex* tip)
++{
++    Store& st = StoreFor(false);
++    if (tip->nHeight == 0 && !st.tip.IsNull() && st.tip != tip->GetBlockHash()) st.Open(st.path, /*wipe=*/true);
++    if (st.tip.IsNull() && tip->nHeight == 0) {
++        CDBBatch batch{*st.db};
++        BenchFill(st, batch);
++        FinishBatch(st, batch, tip->GetBlockHash());
++        st.db->WriteBatch(batch, /*fSync=*/true);
++    }
++    if (st.tip != tip->GetBlockHash() && !st.tip.IsNull()) {   // store ahead of the tip (e.g. after a crash)? undo to it
++        std::vector<StateDelta> path;
++        uint256 cur = st.tip;
++        for (int i = 0; i < 2000 && cur != tip->GetBlockHash(); ++i) {
++            auto d = ReadDeltaFile(cur);
++            if (!d) break;
++            cur = d->parent;
++            path.push_back(std::move(*d));
++        }
++        if (cur == tip->GetBlockHash()) {
++            int undone = 0;
++            for (const auto& d : path) {
++                if (!Step(st, d, false, 0, Get())) break;
++                ++undone;
++                CrashPoint("move-step", tip->nHeight + int(path.size()) - undone + 1);
++            }
++            LogInfo("pqrules: rule state undone %d blocks to the tip", undone);
++        }
++    }
++    return st.tip == tip->GetBlockHash() ? &st : nullptr;
++}
++
++static const script_verify_flags RULE_FLAGS = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT |
++    SCRIPT_VERIFY_DERSIG | SCRIPT_VERIFY_NULLDUMMY | SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY;
++
++bool Active() { return Get().activation >= 0; }
++
++/** Mempool policy (round 20): the rules, against the state at the tip, as if tx were in the next block. */
++std::string MempoolCheck(const CTransaction& tx, const CCoinsViewCache& view, const CBlockIndex* tip, std::string& debug)
++{
++    const Params p = Get();
++    if (p.activation < 0 || tip->nHeight + 1 < p.activation) return "";
++    Store* st = ActiveAt(tip);
++    if (!st) { debug = "rule state is not at the tip"; return "pq-state-unavailable"; }
++    // The next block's start (expiry, window closes) is computed once per tip and shared by every mempool check
++    // (round 26: re-running it per transaction made re-admitting a disconnected block's transactions slow).
++    static std::unique_ptr<View> begun;
++    static uint256 begun_tip;
++    if (!begun || begun_tip != tip->GetBlockHash() || begun->store != st) {
++        begun = std::make_unique<View>(*st);
++        BeginBlock(*begun, p, tip->nHeight + 1);
++        begun_tip = tip->GetBlockHash();
++    }
++    View vw{*st, *begun};
++    CBlockIndex next;
++    next.pprev = const_cast<CBlockIndex*>(tip);
++    next.nHeight = tip->nHeight + 1;
++    CAmount immediate = 0;
++    std::vector<FeeEntry> fees;
++    return CheckTx(vw, tx, view, &next, p, RULE_FLAGS, immediate, fees, debug);
++}
++
++/** Block templates (round 20): the immediate fees and the fee escrows the coinbase must carry. */
++std::string TemplateFees(const std::vector<CTransactionRef>& txs, CCoinsView* base, const CBlockIndex* prev,
++                         CAmount& immediate, std::vector<std::tuple<Bytes, Bytes, CAmount>>& out, std::string& debug,
++                         size_t* bad_index)
++{
++    const Params p = Get();
++    Store* st = ActiveAt(prev);
++    if (!st) { debug = "rule state is not at the template's parent"; return "pq-state-unavailable"; }
++    View vw{*st};
++    const int h = prev->nHeight + 1;
++    BeginBlock(vw, p, h);
++    CBlockIndex next;
++    next.pprev = const_cast<CBlockIndex*>(prev);
++    next.nHeight = h;
++    CCoinsViewCache view(base);
++    std::vector<FeeEntry> fees;
++    for (size_t i = 0; i < txs.size(); ++i) {
++        const auto& tx = txs[i];
++        const std::string r = CheckTx(vw, *tx, view, &next, p, RULE_FLAGS, immediate, fees, debug);
++        if (!r.empty()) { debug = r + ": " + debug + " in " + tx->GetHash().ToString(); if (bad_index) *bad_index = i; return r; }
++        CTxUndo undo;
++        UpdateCoins(*tx, view, undo, h);
++    }
++    for (const auto& f : fees) out.emplace_back(f.txid_display, f.origin, f.value);
++    return "";
++}
++
++bool SpendsEscrow(const CTransaction& tx, const CCoinsViewCache& view)
++{
++    for (const auto& in : tx.vin) if (IsEscrowSpk(view.AccessCoin(in.prevout).out.scriptPubKey)) return true;
++    return false;
++}
++
++bool SnapshotRuleMismatch() { return g_snapshot_rule_mismatch; }
++
++/** RESEARCH: the rolling hash of the rule state after block h, for cross-node comparison (not authentication). */
++std::optional<uint256> StateHash(const uint256& h)
++{
++    for (bool bg : {false, true}) {
++        uint256 r;
++        if (StoreFor(bg).db->Read(std::make_pair(P_HASH, h), r)) return r;
++    }
++    return std::nullopt;
++}
++
++} // namespace pqrules
++
++// RESEARCH: exposes the general revealed-data rule to the pqrevealed RPC (cross-check with Python).
++std::optional<uint256> PQStateHashForRPC(const uint256& h) { return pqrules::StateHash(h); }
++
++std::optional<std::vector<unsigned char>> PQRevealedForRPC(const CScript& spk, const CScript& script_sig, const CScriptWitness& wit)
++{
++    return pqrules::Revealed(spk, script_sig, wit);
++}
++
+ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, CBlockIndex* pindex,
+                                CCoinsViewCache& view, bool fJustCheck)
+ {
+@@ -2514,6 +4293,26 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
+     std::optional<CCheckQueueControl<CScriptCheck>> control;
+     if (auto& queue = m_chainman.GetCheckQueue(); queue.HasThreads() && fScriptChecks) control.emplace(queue);
+ 
++    const pqrules::Params pq_params = pqrules::Get();
++    const bool pq_on = pq_params.activation >= 0;
++    const bool pq_active = pq_on && pindex->nHeight >= pq_params.activation;
++    std::optional<pqrules::View> pq_state;
++    const auto pq_t0{SteadyClock::now()};
++    SteadyClock::duration pq_tx_time{0};
++    if (pq_on) {
++        const bool pq_bg = TargetBlockHash().has_value();      // background chainstate validating up to a snapshot
++        const pqrules::Lookup lookup = [this](const uint256& h) { return m_blockman.LookupBlockIndex(h); };
++        if (pqrules::PrepareBase(pindex, pq_bg, lookup)) pq_state.emplace(pqrules::StoreFor(pq_bg));
++        if (!pq_state) {
++            LogInfo("pqrules: rule state is not at the parent of block %s", pindex->GetBlockHash().ToString());
++            // A local storage problem, not a property of the block: never mark the block invalid for it (round 27).
++            return state.Error("pq-state-unavailable");
++        }
++        pqrules::BeginBlock(*pq_state, pq_params, pindex->nHeight);
++    }
++    const auto pq_load_time{SteadyClock::now() - pq_t0};
++    CAmount pq_immediate = 0;
++    std::vector<pqrules::FeeEntry> pq_fees;
+     std::vector<int> prevheights;
+     CAmount nFees = 0;
+     int nInputs = 0;
+@@ -2591,6 +4390,20 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
+             }
+         }
+ 
++        const auto pq_t1{SteadyClock::now()};
++        if (pq_on && !pq_active) pqrules::RecordCommitments(*pq_state, tx, pindex->nHeight);
++        if (pq_active && !tx.IsCoinBase()) {
++            std::string pq_debug;
++            const std::string pq_reason = pqrules::CheckTx(*pq_state, tx, view, pindex, pq_params, flags,
++                                                           pq_immediate, pq_fees, pq_debug);
++            if (!pq_reason.empty()) {
++                state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, pq_reason,
++                              pq_debug + " in transaction " + tx.GetHash().ToString());
++                break;
++            }
++        }
++        pq_tx_time += SteadyClock::now() - pq_t1;
++
+         CTxUndo undoDummy;
+         if (i > 0) {
+             blockundo.vtxundo.emplace_back();
+@@ -2605,6 +4418,13 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
+              Ticks<SecondsDouble>(m_chainman.time_connect),
+              Ticks<MillisecondsDouble>(m_chainman.time_connect) / m_chainman.num_blocks_total);
+ 
++    if (pq_active && state.IsValid()) {
++        std::string pq_debug;
++        const std::string pq_reason = pqrules::CheckCoinbase(*block.vtx[0], pq_fees,
++                                                             GetBlockSubsidy(pindex->nHeight, params.GetConsensus()),
++                                                             pq_immediate, pq_debug);
++        if (!pq_reason.empty()) state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, pq_reason, pq_debug);
++    }
+     CAmount blockReward = nFees + GetBlockSubsidy(pindex->nHeight, params.GetConsensus());
+     if (block.vtx[0]->GetValueOut() > blockReward && state.IsValid()) {
+         state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-amount",
+@@ -2620,6 +4440,11 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
+         LogInfo("Block validation error: %s", state.ToString());
+         return false;
+     }
++    if (pq_on && gArgs.GetBoolArg("-pqbench", false)) {
++        LogInfo("pqbench: height=%d %s load_us=%d rules_us=%d", pindex->nHeight, fJustCheck ? "check=1" : "check=0",
++                Ticks<std::chrono::microseconds>(pq_load_time), Ticks<std::chrono::microseconds>(pq_tx_time));
++    }
++    if (pq_on && !fJustCheck) pqrules::g_pending.emplace(pindex->GetBlockHash(), std::move(*pq_state));
+     const auto time_4{SteadyClock::now()};
+     m_chainman.time_verify += time_4 - time_2;
+     LogDebug(BCLog::BENCH, "    - Verify %u txins: %.2fms (%.3fms/txin) [%.2fs (%.2fms/blk)]\n", nInputs - 1,
+@@ -2957,6 +4782,10 @@ bool Chainstate::DisconnectTip(BlockValidationState& state, DisconnectedBlockTra
+             LogError("DisconnectTip(): DisconnectBlock %s failed\n", pindexDelete->GetBlockHash().ToString());
+             return false;
+         }
++        if (!pqrules::OnDisconnectTip(pindexDelete, TargetBlockHash().has_value())) {
++            LogError("DisconnectTip(): no undo record for the PQ rule state of %s\n", pindexDelete->GetBlockHash().ToString());
++            return false;
++        }
+         view.Flush(/*reallocate_cache=*/false); // local CCoinsViewCache goes out of scope
+     }
+     LogDebug(BCLog::BENCH, "- Disconnect block: %.2fms\n",
+@@ -3045,6 +4874,10 @@ bool Chainstate::ConnectTip(
+         if (m_chainman.m_options.signals) {
+             m_chainman.m_options.signals->BlockChecked(block_to_connect, state);
+         }
++        if (rv && !pqrules::OnConnectTip(pindexNew, m_blockman.IsPruneMode())) {
++            LogError("pqrules: cannot write rule state for block %s", pindexNew->GetBlockHash().ToString());
++            return state.Error("pq-state-write-failed");
++        }
+         if (!rv) {
+             if (state.IsInvalid())
+                 InvalidBlockFound(pindexNew, state);
+@@ -5693,6 +7526,7 @@ util::Result<CBlockIndex*> ChainstateManager::ActivateSnapshot(
+     }
+ 
+     auto cleanup_bad_snapshot = [&](bilingual_str reason) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
++        pqrules::SnapshotAbandoned();                                  // RESEARCH: drop a loaded rule state
+         this->MaybeRebalanceCaches();
+ 
+         // PopulateAndValidateSnapshot can return (in error) before the leveldb datadir
+@@ -5742,6 +7576,8 @@ util::Result<CBlockIndex*> ChainstateManager::ActivateSnapshot(
+               chainstate.CoinsTip().DynamicMemoryUsage() / (1000 * 1000));
+ 
+     this->MaybeRebalanceCaches();
++    // RESEARCH: Core has committed the snapshot and flushed (above); the loaded rule state now replaces the node's.
++    pqrules::SnapshotCommitted(*m_blockman.m_snapshot_height);
+     return snapshot_start_block;
+ }
+ 
+@@ -5887,6 +7723,10 @@ util::Result<void> ChainstateManager::PopulateAndValidateSnapshot(
+     // method.
+     coins_cache.SetBestBlock(base_blockhash);
+ 
++    if (gArgs.GetIntArg("-pqactivation", -1) >= 0) {          // RESEARCH: the rule state follows the coins
++        const std::string err = pqrules::LoadSnapshotState(coins_file, base_blockhash);   // streamed (round 27)
++        if (!err.empty()) return util::Error{Untranslated(strprintf("Bad snapshot - PQ %s", err))};
++    }
+     bool out_of_coins{false};
+     try {
+         std::byte left_over_byte;
+@@ -6083,6 +7923,11 @@ SnapshotCompletionResult ChainstateManager::MaybeValidateSnapshot(Chainstate& va
+         handle_invalid_snapshot();
+         return SnapshotCompletionResult::HASH_MISMATCH;
+     }
++    if (pqrules::SnapshotRuleMismatch()) {                          // RESEARCH: the rule state is consensus state too
++        LogWarning("[snapshot] PQ rule state mismatch: the state recomputed at the snapshot block differs from the snapshot's");
++        handle_invalid_snapshot();
++        return SnapshotCompletionResult::HASH_MISMATCH;
++    }
+ 
+     LogInfo("[snapshot] snapshot beginning at %s has been fully validated",
+         unvalidated_cs.m_from_snapshot_blockhash->ToString());

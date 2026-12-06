@@ -1,0 +1,1415 @@
+"""Tests for the ES8 revision 8 prototype (es8.py): evidence in a carrier input, so every block
+remains valid under the rules of nodes without the fork."""
+import json
+import pathlib
+from dataclasses import replace
+
+import pytest
+from secp import PrivateKey
+
+from es8 import (CLASS_E3, CLASS_E5, EV_CHALLENGE, EV_COMMIT, EV_NONE, EV_RESCUE, EV_SETTLE,
+                 EV_TAG, AnchorProof, Block, Chain, Descriptor, Invalid, Params, SoftForkViolation,
+                 Tx, TxIn, TxOut, bip143_sighash, bip341_sighash, bundle, challenge_payload,
+                 commit_leaf, e0_standin, e1_payload, e3_payload, e5_payload, escrow_ev,
+                 legacy_consensus_accepts, legacy_sighash, p2pkh, p2tr, p2wpkh, p2wsh, parse_tx,
+                 sign_e0, sign_p2pkh, sign_p2tr, sign_p2wpkh, sign_p2wsh_sig, taproot_tweak,
+                 varbytes, u32, is_e0, check_change)
+import es8
+
+HERE = pathlib.Path(__file__).parent
+P = Params(T=100, W=20, k=20)
+ALICE = PrivateKey(bytes.fromhex("11" * 32))      # U's key; a thief who broke it holds it too
+CAR_A = PrivateKey(bytes.fromhex("aa" * 32))      # owner's post-quantum (stand-in) carrier key
+CAR_B = PrivateKey(bytes.fromhex("bb" * 32))      # thief's carrier key
+DEST_A = p2wpkh(PrivateKey(bytes.fromhex("22" * 32)).public_key.format())
+DEST_B = p2wpkh(PrivateKey(bytes.fromhex("33" * 32)).public_key.format())
+SPK = p2wpkh(ALICE.public_key.format())
+AMT, CAR_AMT = 100_000, 10_000
+U = (b"\x01" * 32, 0)
+U2 = (b"\x02" * 32, 0)
+
+
+def car_op(key, i):
+    return (bytes([key.to_int() % 256]) * 31 + bytes([i]), 0)
+
+
+class Carriers:
+    def __init__(self):
+        self.used = {}
+
+    def next(self, key):
+        i = self.used.get(key.to_int(), 0)
+        self.used[key.to_int()] = i + 1
+        return car_op(key, i)
+
+
+CARS = Carriers()
+
+
+REG, CUR = {}, [None]
+
+
+def chain(coins=((U, AMT, SPK),), p=P, carriers=16):
+    CARS.used = {}                       # carrier coins are numbered per chain
+    fund = list(coins)
+    for k in (CAR_A, CAR_B):
+        fund += [(car_op(k, i), CAR_AMT, e0_standin(k)) for i in range(carriers)]
+    REG.clear()
+    REG.update({op: (amt, spk) for op, amt, spk in fund})
+    CUR[0] = Chain(p, fund)
+    return CUR[0]
+
+
+def prevs(tx):
+    """The prevouts an honest wallet declares: the coins the transaction actually spends."""
+    out = []
+    for i in tx.vin:
+        op = (i.txid, i.vout)
+        if op in REG:
+            out.append(REG[op])
+        else:
+            c = CUR[0].node.utxos[op]
+            out.append((c.amount, c.spk))
+    return out
+
+
+def dchange(tx):
+    """An honest wallet's change list: the outputs it pays back to its own carriers."""
+    spks = {s for _, s in prevs(tx) if is_e0(s)}
+    return tuple(k for k, o in enumerate(tx.vout) if o.spk in spks)
+
+
+def leaf(tx, change=None):
+    return commit_leaf(tx, prevs(tx), dchange(tx) if change is None else tuple(change))
+
+
+
+
+def sign_all(tx, coins, u_keys, car_key):
+    """coins: [(amount, spk)] for each input; u_keys: {index: key} for EC inputs."""
+    for j, key in u_keys.items():
+        spk = coins[j][1]
+        if spk[:2] == b"\x00\x14":
+            sign_p2wpkh(tx, j, key, coins[j][0])
+        elif spk[:1] == b"\x76":
+            sign_p2pkh(tx, j, key)
+        elif spk[:2] == b"\x51\x20":
+            sign_p2tr(tx, j, key, coins)
+    for j, (a, s) in enumerate(coins):
+        if s == e0_standin(car_key):
+            sign_e0(tx, j, car_key, coins)
+
+
+def escrowing(u, cls, dest, bound=0, car_key=CAR_B, u_spk=SPK, u_key=ALICE, amt=AMT, fee=500):
+    """A spend of U creating an escrow, with a carrier input paying the fee. Unsigned bundle."""
+    d = Descriptor(u[0], u[1], amt, u_spk, cls, dest, bound)
+    c = CARS.next(car_key)
+    tx = Tx([TxIn(*u), TxIn(*c)], [TxOut(amt, d.spk()), TxOut(CAR_AMT - fee, e0_standin(car_key))])
+    sign_all(tx, [(amt, u_spk), (CAR_AMT, e0_standin(car_key))], {0: u_key}, car_key)
+    return tx, d
+
+
+def with_bundle(tx, entries):
+    t = tx.copy()
+    t.vin[1].witness = t.vin[1].witness[:1] + [bundle(entries)]
+    return t
+
+
+def e5_theft(ch, u=U, dest=DEST_B, **kw):
+    tx, d = escrowing(u, CLASS_E5, dest, **kw)
+    return with_bundle(tx, [(0, EV_NONE, e5_payload(0, dest))]), d
+
+
+def commit_e3(ch, u=U, dest=DEST_A, car_key=CAR_A, margin=0, bound=None, **kw):
+    bound = ch.h + 1 + margin if bound is None else bound
+    tx, d = escrowing(u, CLASS_E3, dest, bound, car_key=car_key, **kw)
+    a = ch.anchor([leaf(tx)])[0]
+    return tx, d, a
+
+
+def e3_spend(tx, d, a):
+    return with_bundle(tx, [(0, EV_COMMIT, e3_payload(0, d.dest_spk, d.commit_h, a, dchange(tx)))])
+
+
+def challenge(esc_tx, d, committed, cdesc, a, outs, car_key, extra_ins=(), extra_coins=()):
+    other = [(CAR_AMT, e0_standin(car_key))]
+    w = escrow_ev(EV_CHALLENGE, challenge_payload(d, committed, cdesc, other, a, dchange(committed)))
+    return Tx([TxIn(esc_tx.txid, 0, witness=[w])] + list(extra_ins), outs)
+
+
+def settle(esc_tx, d):
+    return Tx([TxIn(esc_tx.txid, 0, witness=[escrow_ev(EV_SETTLE, varbytes(d.ser()))])],
+              [TxOut(d.amount, d.dest_spk)])
+
+
+def deep(ch, a):
+    ch.mine_to(a.height + P.k - 1)
+
+
+# ================================================================== standard primitives
+
+def test_bip143_native_p2wpkh_official_vector():
+    raw = bytes.fromhex(
+        "0100000002fff7f7881a8099afa6940d42d1e7f6362bec38171ea3edf433541db4e4ad969f0000000000eeff"
+        "ffffef51e1b804cc89d182d279655c3aa89e815b1b309fe287d9b2b55d57b90ec68a0100000000ffffffff02"
+        "202cb206000000001976a9148280b37df378db99f66f85c95a783a76ac7a6d5988ac9093510d000000001976"
+        "a9143bde42dbee7e4dbe6a21b2d50ce2f0167faa815988ac11000000")
+    h = bip143_sighash(parse_tx(raw), 1, bytes.fromhex("1d0f172a0ecb48aee1be1f2687d2963ae33f71a1"),
+                       600000000)
+    assert h.hex() == "c37af31116d1b27caf68aae9e3ac82f1477929014d5b917657d0eb49478cb670"
+
+
+def test_bip341_official_wallet_vectors_key_path():
+    v = json.loads((HERE / "vectors" / "bip341_wallet_test_vectors.json").read_text())
+    kp = v["keyPathSpending"][0]
+    tx = parse_tx(bytes.fromhex(kp["given"]["rawUnsignedTx"]))
+    pre = [(u["amountSats"], bytes.fromhex(u["scriptPubKey"])) for u in kp["given"]["utxosSpent"]]
+    for case in kp["inputSpending"]:
+        g = case["given"]
+        assert bip341_sighash(tx, g["txinIndex"], pre, g["hashType"]).hex() == case["intermediary"]["sigHash"]
+    assert len(kp["inputSpending"]) == 7
+
+
+def test_legacy_sighash_matches_core_sighash_json():
+    """Every vector in Bitcoin Core's src/test/data/sighash.json (all hash types)."""
+    v = json.loads((HERE / "vectors" / "core_sighash.json").read_text())
+    n = 0
+    for row in v:
+        if len(row) != 5:
+            continue
+        raw, script, idx, ht, want = row
+        got = legacy_sighash(parse_tx(bytes.fromhex(raw)), idx, bytes.fromhex(script), ht & 0xffffffff)
+        assert got[::-1].hex() == want, row
+        n += 1
+    assert n >= 500
+
+
+# ================================================================== soft-fork compatibility
+
+def test_revision5_layout_would_split_the_chain():
+    """Evidence appended to a P2WPKH witness is rejected by pre-fork rules (BIP141: exactly
+    two witness items); that is why revision 6 moves it to a carrier input."""
+    tx, d = escrowing(U, CLASS_E5, DEST_B)
+    tx.vin[0].witness = tx.vin[0].witness + [EV_TAG + b"\x01\x00" + e5_payload(0, DEST_B)]
+    with pytest.raises(Invalid, match="p2wpkh: witness must be"):
+        legacy_consensus_accepts(tx, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B))])
+
+
+def test_carrier_layout_passes_pre_fork_rules():
+    t, _ = e5_theft(None)
+    legacy_consensus_accepts(t, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B))])
+
+
+# every block applied in this file is also checked against pre-fork rules (Node.check_legacy);
+# a violation raises SoftForkViolation, which no test expects.
+
+
+# ================================================================== E5, settlement, carrier rules
+
+def test_e5_theft_escrows_and_settles_after_w():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch)
+    ch.mine([t])
+    e = ch.h
+    ch.mine_to(e + P.W - 2)
+    with pytest.raises(Invalid, match="before W"):
+        ch.mine([settle(t, d)])
+    ch.mine()
+    ch.mine([settle(t, d)])
+    assert any(c.spk == DEST_B for c in ch.node.utxos.values())
+
+
+def test_post_trigger_ec_input_without_bundle_is_invalid():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, _ = escrowing(U, CLASS_E5, DEST_B)
+    with pytest.raises(Invalid, match="without evidence bundle"):
+        ch.mine([tx])
+
+
+def test_bundle_must_cover_exactly_the_ec_inputs():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, _ = escrowing(U, CLASS_E5, DEST_B)
+    with pytest.raises(Invalid, match="one entry per elliptic-curve input"):
+        ch.mine([with_bundle(tx, [(1, EV_NONE, e5_payload(0, DEST_B))])])     # names the carrier
+    with pytest.raises(Invalid, match="one entry per elliptic-curve input"):
+        ch.mine([with_bundle(tx, [])])
+
+
+def test_bundle_entries_must_be_strictly_ordered():
+    ch = chain(coins=((U, AMT, SPK), (U2, AMT, SPK)))
+    ch.mine_to(P.T - 1)
+    d1 = Descriptor(U[0], 0, AMT, SPK, CLASS_E5, DEST_B, 0)
+    d2 = Descriptor(U2[0], 0, AMT, SPK, CLASS_E5, DEST_B, 0)
+    c = CARS.next(CAR_B)
+    tx = Tx([TxIn(*U), TxIn(*U2), TxIn(*c)],
+            [TxOut(AMT, d1.spk()), TxOut(AMT, d2.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_B))])
+    coins = [(AMT, SPK), (AMT, SPK), (CAR_AMT, e0_standin(CAR_B))]
+    sign_all(tx, coins, {0: ALICE, 1: ALICE}, CAR_B)
+    good = [(0, EV_NONE, e5_payload(0, DEST_B)), (1, EV_NONE, e5_payload(1, DEST_B))]
+    bad = tx.copy()
+    bad.vin[2].witness = bad.vin[2].witness[:1] + [bundle(good[::-1])]
+    with pytest.raises(Invalid, match="strictly increasing"):
+        ch.mine([bad])
+    ok = tx.copy()
+    ok.vin[2].witness = ok.vin[2].witness[:1] + [bundle(good)]
+    ch.mine([ok])
+    assert sum(1 for c in ch.node.utxos.values() if c.spk[:2] == b"\x53\x20") == 2
+
+
+def test_two_bundles_are_invalid():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    t, _ = e5_theft(ch)
+    c2 = CARS.next(CAR_B)
+    t2 = Tx(t.vin + [TxIn(*c2)], t.vout + [TxOut(CAR_AMT, e0_standin(CAR_B))])
+    coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B)), (CAR_AMT, e0_standin(CAR_B))]
+    sign_all(t2, coins, {0: ALICE}, CAR_B)
+    b = bundle([(0, EV_NONE, e5_payload(0, DEST_B))])
+    t2.vin[1].witness.append(b)
+    t2.vin[2].witness.append(b)
+    with pytest.raises(Invalid, match="lowest-index carrier"):
+        ch.mine([t2])
+
+
+def test_bundle_before_the_trigger_is_invalid():
+    ch = chain()
+    t, _ = e5_theft(ch)
+    with pytest.raises(Invalid, match="not allowed before the trigger"):
+        ch.mine([t])
+
+
+def test_carrier_signature_is_checked():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    t, _ = e5_theft(ch)
+    s = bytearray(t.vin[1].witness[0])
+    s[5] ^= 1
+    t.vin[1].witness[0] = bytes(s)
+    with pytest.raises(Invalid, match="carrier: bad signature"):
+        ch.mine([t])
+
+
+def test_fee_cannot_come_from_an_escrowed_input():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    d = Descriptor(U[0], 0, AMT, SPK, CLASS_E5, DEST_B, 0)
+    c = CARS.next(CAR_B)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(AMT - 500, d.spk()), TxOut(CAR_AMT, e0_standin(CAR_B))])
+    sign_all(tx, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B))], {0: ALICE}, CAR_B)
+    with pytest.raises(Invalid, match="ES3"):
+        ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+@pytest.mark.parametrize("mutate,match", [
+    (lambda b: b"XSEV" + b[4:], "tag"),
+    (lambda b: b[:4] + b"\x03" + b[5:], "version"),
+    (lambda b: b[:7] + b"\x7f" + b[8:], "unknown kind"),
+    (lambda b: b + b"\x00", "trailing"),
+    (lambda b: b[:-1], "truncated"),
+])
+def test_malformed_bundle_is_invalid(mutate, match):
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    t, _ = e5_theft(ch)
+    t.vin[1].witness[1] = mutate(t.vin[1].witness[1])
+    with pytest.raises(Invalid, match=match):
+        ch.mine([t])
+
+
+# ================================================================== E3, declared bound, U and E
+
+def e3_race(ch=None):
+    ch = ch or chain()
+    ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch, dest=DEST_A, car_key=CAR_A)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    deep(ch, a_b)
+    sb = e3_spend(tx_b, d_b, a_b)
+    ch.mine([sb])
+    return ch, tx_a, d_a, a_a, sb, d_b
+
+
+def test_older_bound_reclaims_a_newer_e3_escrow_u_versus_e():
+    ch, tx_a, d_a, a_a, sb, d_b = e3_race()
+    assert (tx_a.vin[0].txid, tx_a.vin[0].vout) == U == (d_b.txid, d_b.vout)
+    ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(AMT, DEST_A)], CAR_A)])
+    assert any(c.spk == DEST_A and c.amount == AMT for c in ch.node.utxos.values())
+
+
+def test_newer_e3_cannot_challenge_an_older_one():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch, dest=DEST_A, car_key=CAR_A)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    deep(ch, a_b)
+    sa = e3_spend(tx_a, d_a, a_a)
+    ch.mine([sa])
+    with pytest.raises(Invalid, match="strictly older"):
+        ch.mine([challenge(sa, d_a, tx_b, d_b, a_b, [TxOut(AMT, DEST_B)], CAR_B)])
+
+
+def test_committed_tx_spending_e_instead_of_u_is_rejected():
+    ch, tx_a, d_a, a_a, sb, d_b = e3_race()
+    c = CARS.next(CAR_A)
+    wrong = Tx([TxIn(sb.txid, 0), TxIn(*c)], [TxOut(AMT, DEST_A)])
+    a = ch.anchor([leaf(wrong)])[0]
+    with pytest.raises(Invalid, match="original outpoint U"):
+        ch.mine([challenge(sb, d_b, wrong, None, a, [TxOut(AMT, DEST_A)], CAR_A)])
+
+
+def test_commitment_for_another_coin_cannot_challenge_this_escrow():
+    ch = chain(coins=((U, AMT, SPK), (U2, AMT, SPK)))
+    ch.mine_to(P.T - 1)
+    tx_w, d_w, a_w = commit_e3(ch, u=U2, dest=DEST_A, car_key=CAR_A)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    deep(ch, a_b)
+    sb = e3_spend(tx_b, d_b, a_b)
+    ch.mine([sb])
+    with pytest.raises(Invalid, match="original outpoint U"):
+        ch.mine([challenge(sb, d_b, tx_w, d_w, a_w, [TxOut(AMT, DEST_A)], CAR_A)])
+
+
+def test_declared_bound_priority_is_not_chronological():
+    ch = chain()
+    ch.mine_to(104)
+    tx_a, d_a = escrowing(U, CLASS_E3, DEST_A, 110, car_key=CAR_A)
+    tx_b, d_b = escrowing(U, CLASS_E3, DEST_B, 108, car_key=CAR_B)
+    ch.mine_to(107)
+    a_b = ch.anchor([leaf(tx_b)])[0]                  # 108
+    a_a = ch.anchor([leaf(tx_a)])[0]                  # 109
+    assert (a_b.height, a_a.height) == (108, 109)
+    deep(ch, a_a)
+    sa = e3_spend(tx_a, d_a, a_a)
+    ch.mine([sa])
+    ch.mine([challenge(sa, d_a, tx_b, d_b, a_b, [TxOut(AMT, DEST_B)], CAR_B)])
+    assert any(c.spk == DEST_B for c in ch.node.utxos.values())
+
+
+def test_anchor_above_declared_bound_is_invalid():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, d = escrowing(U, CLASS_E3, DEST_A, ch.h + 1, car_key=CAR_A)
+    ch.mine()
+    a = ch.anchor([leaf(tx)])[0]
+    deep(ch, a)
+    with pytest.raises(Invalid, match="above the declared bound"):
+        ch.mine([e3_spend(tx, d, a)])
+
+
+def test_changed_signature_breaks_the_commitment():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, d, a = commit_e3(ch)
+    deep(ch, a)
+    other = tx.copy()
+    sign_p2wpkh(other, 0, ALICE, AMT, nonce=b"\x42" * 32)
+    assert other.vin[0].witness[0] != tx.vin[0].witness[0]
+    with pytest.raises(Invalid, match="anchor"):
+        ch.mine([e3_spend(other, d, a)])
+    ch.mine([e3_spend(tx, d, a)])
+
+
+def test_e3_spend_before_k_deep_is_invalid():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, d, a = commit_e3(ch)
+    with pytest.raises(Invalid, match="younger than k"):
+        ch.mine([e3_spend(tx, d, a)])
+
+
+# ================================================================== batched anchors
+
+def test_one_op_return_anchors_many_commitments():
+    coins = tuple(((bytes([0x30 + i]) * 32, 0), AMT, SPK) for i in range(5))
+    ch = chain(coins=coins, carriers=6)
+    ch.mine_to(P.T - 1)
+    bound = ch.h + 1
+    txs = [escrowing(op, CLASS_E3, DEST_A, bound, car_key=CAR_A) for op, _, _ in coins]
+    proofs = ch.anchor([leaf(t) for t, _ in txs])
+    assert len({p.commit_tx for p in proofs}) == 1 and all(len(p.inner) == 3 for p in proofs)
+    deep(ch, proofs[0])
+    ch.mine([e3_spend(t, d, a) for (t, d), a in zip(txs, proofs)])
+    assert sum(1 for c in ch.node.utxos.values() if c.spk[:2] == b"\x53\x20") == 5
+
+
+def test_batched_proof_with_wrong_inner_position_fails():
+    coins = tuple(((bytes([0x30 + i]) * 32, 0), AMT, SPK) for i in range(2))
+    ch = chain(coins=coins)
+    ch.mine_to(P.T - 1)
+    bound = ch.h + 1
+    txs = [escrowing(op, CLASS_E3, DEST_A, bound, car_key=CAR_A) for op, _, _ in coins]
+    proofs = ch.anchor([leaf(t) for t, _ in txs])
+    deep(ch, proofs[0])
+    swapped = replace(proofs[0], inner_position=1)
+    with pytest.raises(Invalid, match="anchor"):
+        ch.mine([e3_spend(txs[0][0], txs[0][1], swapped)])
+
+
+# ================================================================== E1 rescue, with a fee, and its walkthrough
+
+def rescue(ch, dest_amt=60_000, change=39_000, u=U):
+    """Pre-trigger rescue: U pays the owner's destination and change; the carrier pays its
+    own change. U's 100,000 leaves a 1,000 fee from U."""
+    c = CARS.next(CAR_A)
+    tx = Tx([TxIn(*u), TxIn(*c)],
+            [TxOut(dest_amt, DEST_A), TxOut(change, SPK), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+    sign_all(tx, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_A))], {0: ALICE}, CAR_A)
+    a = ch.anchor([leaf(tx)])[0]
+    return tx, a
+
+
+def test_rescue_settles_immediately_after_the_trigger():
+    ch = chain()
+    ch.mine_to(10)
+    tx, a = rescue(ch)
+    ch.mine_to(P.T - 1)
+    ch.mine([with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, dchange(tx)))])])
+    assert any(c.spk == DEST_A and c.amount == 60_000 for c in ch.node.utxos.values())
+
+
+def test_rescue_challenge_reproduces_u_funded_outputs_and_drops_carrier_change():
+    ch = chain()
+    ch.mine_to(10)
+    tx, a = rescue(ch)
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch)
+    ch.mine([t])
+    outs = [TxOut(60_000, DEST_A), TxOut(39_000, SPK)]        # carrier change not reproduced
+    fee = ch.node.validate(challenge(t, d, tx, None, a, outs, CAR_A), ch.h + 1)
+    assert fee == 1_000
+    ch.mine([challenge(t, d, tx, None, a, outs, CAR_A)])
+
+
+def test_rescue_challenge_missing_an_output_is_invalid():
+    ch = chain()
+    ch.mine_to(10)
+    tx, a = rescue(ch)
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch)
+    ch.mine([t])
+    with pytest.raises(Invalid, match="fixed by evidence"):
+        ch.mine([challenge(t, d, tx, None, a, [TxOut(60_000, DEST_A)], CAR_A)])
+
+
+# ================================================================== several escrows and a sponsor
+
+def two_thefts():
+    ch = chain(coins=((U, AMT, SPK), (U2, AMT, SPK)))
+    ch.mine_to(10)
+    r1, a1 = rescue(ch, u=U)                                 # rescue for U
+    ch.mine_to(P.T - 1)
+    tx2, d2, a2 = commit_e3(ch, u=U2, dest=DEST_A, car_key=CAR_A)   # E3 for U2
+    deep(ch, a2)
+    t1, e1 = e5_theft(ch, u=U)
+    t2, e2 = e5_theft(ch, u=U2)
+    ch.mine([t1, t2])                                        # escrows k blocks after U2's bound
+    return ch, (r1, a1, t1, e1), (tx2, d2, a2, t2, e2)
+
+
+def double_challenge(ch, x, y, outs, break_second=False):
+    r1, a1, t1, e1 = x
+    tx2, d2, a2, t2, e2 = y
+    w1 = escrow_ev(EV_CHALLENGE, challenge_payload(e1, r1, None, [(CAR_AMT, e0_standin(CAR_A))], a1, dchange(r1)))
+    d2c = replace(d2, dest_spk=DEST_B) if break_second else d2
+    w2 = escrow_ev(EV_CHALLENGE, challenge_payload(e2, tx2, d2c, [(CAR_AMT, e0_standin(CAR_A))], a2, dchange(tx2)))
+    sp = CARS.next(CAR_A)
+    tx = Tx([TxIn(t1.txid, 0, witness=[w1]), TxIn(t2.txid, 0, witness=[w2]), TxIn(*sp)], outs)
+    sign_e0(tx, 2, CAR_A, [(AMT, e1.spk()), (AMT, e2.spk()), (CAR_AMT, e0_standin(CAR_A))])
+    return tx
+
+
+def test_two_escrows_and_a_sponsor_every_satoshi_once():
+    ch, x, y = two_thefts()
+    outs = [TxOut(60_000, DEST_A), TxOut(39_000, SPK), TxOut(AMT, DEST_A),
+            TxOut(CAR_AMT - 2_000, e0_standin(CAR_A))]
+    tx = double_challenge(ch, x, y, outs)
+    assert ch.node.validate(tx, ch.h + 1) == 1_000 + 2_000   # E1 surplus + sponsor
+    ch.mine([tx])
+
+
+def test_one_invalid_evidence_package_invalidates_the_whole_transaction():
+    ch, x, y = two_thefts()
+    outs = [TxOut(60_000, DEST_A), TxOut(39_000, SPK), TxOut(AMT, DEST_A),
+            TxOut(CAR_AMT - 2_000, e0_standin(CAR_A))]
+    with pytest.raises(Invalid):
+        ch.mine([double_challenge(ch, x, y, outs, break_second=True)])
+
+
+@pytest.mark.parametrize("outs,match", [
+    # an output counted for both escrows: only one 100,000-to-DEST_A output for two needs
+    ([TxOut(60_000, DEST_A), TxOut(39_000, SPK), TxOut(CAR_AMT - 2_000, e0_standin(CAR_A))],
+     "fixed by evidence"),
+    # the sponsor's change takes the E1 surplus
+    ([TxOut(60_000, DEST_A), TxOut(39_000, SPK), TxOut(AMT, DEST_A),
+      TxOut(CAR_AMT + 1_000, e0_standin(CAR_A))], "ES4"),
+    # value moved between committed outputs, sponsor covering the gap
+    ([TxOut(59_000, DEST_A), TxOut(40_000, SPK), TxOut(AMT, DEST_A),
+      TxOut(CAR_AMT - 2_000, e0_standin(CAR_A))], "fixed by evidence"),
+])
+def test_every_other_allocation_is_rejected(outs, match):
+    ch, x, y = two_thefts()
+    with pytest.raises(Invalid, match=match):
+        ch.mine([double_challenge(ch, x, y, outs)])
+
+
+# ================================================================== script families spending U
+
+def test_legacy_p2pkh_u_with_untouched_scriptsig():
+    pk = p2pkh(ALICE.public_key.format())
+    ch = chain(coins=((U, AMT, pk),))
+    ch.mine_to(P.T - 1)
+    tx, d = escrowing(U, CLASS_E5, DEST_B, u_spk=pk)
+    assert tx.vin[0].witness == [] and tx.vin[0].script_sig
+    ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+def test_legacy_p2pkh_e3_commitment_and_challenge():
+    pk = p2pkh(ALICE.public_key.format())
+    ch = chain(coins=((U, AMT, pk),))
+    ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch, dest=DEST_A, car_key=CAR_A, u_spk=pk)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B, u_spk=pk)
+    deep(ch, a_b)
+    sb = e3_spend(tx_b, d_b, a_b)
+    ch.mine([sb])
+    ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(AMT, DEST_A)], CAR_A)])
+
+
+TR_TWEAKED, TR_KEY = taproot_tweak(ALICE)
+TR_SPK = p2tr(TR_KEY)
+
+
+def test_taproot_u_with_annex_untouched():
+    ch = chain(coins=((U, AMT, TR_SPK),))
+    ch.mine_to(P.T - 1)
+    d = Descriptor(U[0], 0, AMT, TR_SPK, CLASS_E5, DEST_B, 0)
+    c = CARS.next(CAR_B)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(AMT, d.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_B))])
+    coins = [(AMT, TR_SPK), (CAR_AMT, e0_standin(CAR_B))]
+    sign_p2tr(tx, 0, TR_TWEAKED, coins, 0, annex=b"\x50annex")
+    sign_e0(tx, 1, CAR_B, coins)
+    ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+def test_taproot_u_other_hash_type():
+    ch = chain(coins=((U, AMT, TR_SPK),))
+    ch.mine_to(P.T - 1)
+    d = Descriptor(U[0], 0, AMT, TR_SPK, CLASS_E5, DEST_B, 0)
+    c = CARS.next(CAR_B)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(AMT, d.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_B))])
+    coins = [(AMT, TR_SPK), (CAR_AMT, e0_standin(CAR_B))]
+    sign_p2tr(tx, 0, TR_TWEAKED, coins, 0x81)
+    sign_e0(tx, 1, CAR_B, coins)
+    ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+K1, K2 = PrivateKey(bytes.fromhex("44" * 32)), PrivateKey(bytes.fromhex("55" * 32))
+MS = (b"\x74\x53\x88" + b"\x52" + b"\x21" + K1.public_key.format() + b"\x21"
+      + K2.public_key.format() + b"\x52\xae")
+WSH = p2wsh(MS)
+
+
+def test_p2wsh_multisig_u_counts_its_own_stack():
+    ch = chain(coins=((U, AMT, WSH),))
+    ch.mine_to(P.T - 1)
+    d = Descriptor(U[0], 0, AMT, WSH, CLASS_E5, DEST_B, 0)
+    c = CARS.next(CAR_B)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(AMT, d.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_B))])
+    tx.vin[0].witness = [b""] + [sign_p2wsh_sig(tx, 0, k, MS, AMT) for k in (K1, K2)] + [MS]
+    sign_e0(tx, 1, CAR_B, [(AMT, WSH), (CAR_AMT, e0_standin(CAR_B))])
+    ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+# ================================================================== descriptor invariants
+
+def settled_case():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch)
+    ch.mine([t])
+    ch.mine_to(ch.h + P.W - 1)
+    return ch, t, d
+
+
+def test_settlement_descriptor_naming_another_u_fails():
+    ch, t, d = settled_case()
+    with pytest.raises(Invalid, match="descriptor does not match"):
+        ch.mine([settle(t, replace(d, txid=b"\x09" * 32))])
+
+
+def test_settlement_descriptor_amount_mismatch_fails():
+    ch, t, d = settled_case()
+    with pytest.raises(Invalid, match="descriptor does not match"):
+        ch.mine([settle(t, replace(d, amount=AMT - 1))])
+
+
+@pytest.mark.parametrize("field", ["prev_spk", "dest_spk"])
+def test_non_canonical_size_in_a_descriptor_field_is_invalid(field):
+    ch, t, d = settled_case()
+    ser, val = d.ser(), getattr(d, field)
+    s = ser.index(bytes([len(val)]) + val)
+    bad = ser[:s] + b"\xfd" + len(val).to_bytes(2, "little") + ser[s + 1:]
+    w = escrow_ev(EV_SETTLE, varbytes(bad))
+    with pytest.raises(Invalid, match="non-canonical"):
+        ch.mine([Tx([TxIn(t.txid, 0, witness=[w])], [TxOut(AMT, DEST_B)])])
+
+
+# ================================================================== reorgs on serialized transactions
+
+def test_reorg_removing_the_commitment_anchor():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, d, a = commit_e3(ch)
+    deep(ch, a)
+    n = len(ch.blocks)
+    rebuilt = [Block() if i == a.height else ch.blocks[i] for i in range(a.height, n)]
+    ch.reorg(n - a.height, rebuilt)
+    with pytest.raises(Invalid, match="anchor"):
+        ch.mine([e3_spend(tx, d, a)])
+
+
+def test_reorg_moving_an_anchor_above_its_bound():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, d, a = commit_e3(ch)                        # bound = a.height
+    ch.reorg(1, [Block(), ch.blocks[a.height]])     # same commitment one block later
+    moved = replace(a, height=a.height + 1)
+    deep(ch, moved)
+    with pytest.raises(Invalid, match="above the declared bound"):
+        ch.mine([e3_spend(tx, d, moved)])
+
+
+def test_reorg_moving_the_canary_changes_t():
+    pc = Params(T=None, W=20, k=20, d=0)
+    ch = chain(p=pc)
+    ch.mine_to(109)
+    t, _ = e5_theft(ch)
+    with pytest.raises(Invalid, match="not allowed before the trigger"):
+        ch.mine([t])                                # no canary: a bundle is not allowed
+    ch.reorg(10, [Block() for _ in range(5)] + [Block(canary=True)] + [Block() for _ in range(4)])
+    ch.mine([t])                                    # canary at 105: escrowed
+    assert any(c.spk[:2] == b"\x53\x20" for c in ch.node.utxos.values())
+
+
+def test_reorg_removing_e_creation_block():
+    ch, tx_a, d_a, a_a, sb, d_b = e3_race()
+    ch.reorg(1, [Block()])                          # Bob's spend reorged out: E does not exist
+    with pytest.raises(Invalid, match="missing or spent"):
+        ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(AMT, DEST_A)], CAR_A)])
+
+
+def test_reorg_changing_which_commitment_has_the_stronger_bound():
+    """Bob's bound 100 beats Alice's 101 on the first chain; a reorg re-mines Bob's commitment
+    above his bound, so on the active chain only Alice's evidence is eligible."""
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)        # 100, bound 100
+    tx_a, d_a, a_a = commit_e3(ch, dest=DEST_A, car_key=CAR_A)        # 101, bound 101
+    ch.reorg(2, [Block(), ch.blocks[a_a.height], ch.blocks[a_b.height]])
+    a_b2 = replace(a_b, height=a_b.height + 2)       # Bob's commitment now at 102 > bound 100
+    deep(ch, a_b2)
+    with pytest.raises(Invalid, match="above the declared bound"):
+        ch.mine([e3_spend(tx_b, d_b, a_b2)])
+    ch.mine([e3_spend(tx_a, d_a, a_a)])              # Alice's stays at 101 = her bound
+
+
+# ================================================================== checks found unguarded by mutation
+
+def flip(b, i=10):
+    x = bytearray(b)
+    x[i] ^= 1
+    return bytes(x)
+
+
+def test_bad_p2wpkh_signature_on_u_is_invalid():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    t, _ = e5_theft(ch)
+    t.vin[0].witness[0] = flip(t.vin[0].witness[0])
+    with pytest.raises(Invalid, match="p2wpkh"):
+        ch.mine([t])
+
+
+def test_bad_p2pkh_signature_on_u_is_invalid():
+    pk = p2pkh(ALICE.public_key.format())
+    ch = chain(coins=((U, AMT, pk),))
+    ch.mine_to(P.T - 1)
+    tx, _ = escrowing(U, CLASS_E5, DEST_B, u_spk=pk)
+    tx.vin[0].script_sig = flip(tx.vin[0].script_sig, 12)
+    with pytest.raises(Invalid, match="p2pkh"):
+        ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+def test_bad_taproot_signature_on_u_is_invalid():
+    ch = chain(coins=((U, AMT, TR_SPK),))
+    ch.mine_to(P.T - 1)
+    d = Descriptor(U[0], 0, AMT, TR_SPK, CLASS_E5, DEST_B, 0)
+    c = CARS.next(CAR_B)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(AMT, d.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_B))])
+    coins = [(AMT, TR_SPK), (CAR_AMT, e0_standin(CAR_B))]
+    sign_p2tr(tx, 0, TR_TWEAKED, coins)
+    sign_e0(tx, 1, CAR_B, coins)
+    tx.vin[0].witness[0] = flip(tx.vin[0].witness[0], 3)
+    with pytest.raises(Invalid, match="taproot"):
+        ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+def test_wrong_p2wsh_witness_script_is_invalid():
+    ch = chain(coins=((U, AMT, WSH),))
+    ch.mine_to(P.T - 1)
+    d = Descriptor(U[0], 0, AMT, WSH, CLASS_E5, DEST_B, 0)
+    c = CARS.next(CAR_B)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(AMT, d.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_B))])
+    tx.vin[0].witness = [b"\x51"]                          # script OP_1: would pass, wrong hash
+    sign_e0(tx, 1, CAR_B, [(AMT, WSH), (CAR_AMT, e0_standin(CAR_B))])
+    with pytest.raises(Invalid, match="p2wsh"):
+        ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+def test_trailing_bytes_inside_an_entry_payload_are_invalid():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, _ = escrowing(U, CLASS_E5, DEST_B)
+    with pytest.raises(Invalid, match="trailing"):
+        ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B) + b"\x00")])])
+
+
+def test_rescue_anchored_after_the_trigger_is_not_e1():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, a = rescue(ch)                                       # anchored at T
+    with pytest.raises(Invalid, match="rescue anchored after the trigger"):
+        ch.mine([with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, dchange(tx)))])])
+
+
+def test_e3_challenge_of_an_e5_escrow_needs_a_bound_k_before_it():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch)
+    t, d = e5_theft(ch)
+    ch.mine([t])                                             # theft right after her commitment
+    with pytest.raises(Invalid, match="k blocks older"):
+        ch.mine([challenge(t, d, tx_a, d_a, a_a, [TxOut(AMT, DEST_A)], CAR_A)])
+
+
+def test_challenge_with_committed_tx_anchored_above_its_bound_fails():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx_a, d_a = escrowing(U, CLASS_E3, DEST_A, ch.h + 1, car_key=CAR_A)
+    ch.mine()                                                # misses its bound
+    a_a = ch.anchor([leaf(tx_a)])[0]
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B, bound=ch.h + 5)
+    deep(ch, a_b)
+    sb = e3_spend(tx_b, d_b, a_b)
+    ch.mine([sb])
+    with pytest.raises(Invalid, match="above its declared bound"):
+        ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(AMT, DEST_A)], CAR_A)])
+
+
+def test_committed_tx_with_a_second_ec_input_is_invalid_evidence():
+    ch = chain(coins=((U, AMT, SPK), (U2, AMT, SPK)))
+    ch.mine_to(10)
+    two = Tx([TxIn(*U), TxIn(*U2)], [TxOut(2 * AMT - 1000, DEST_A)])
+    sign_p2wpkh(two, 0, ALICE, AMT)
+    sign_p2wpkh(two, 1, ALICE, AMT)
+    a = ch.anchor([leaf(two)])[0]
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch)
+    ch.mine([t])
+    w = escrow_ev(EV_CHALLENGE, challenge_payload(d, two, None, [(AMT, SPK)], a, dchange(two)))
+    with pytest.raises(Invalid, match="only elliptic-curve input must be U"):
+        ch.mine([Tx([TxIn(t.txid, 0, witness=[w])], [TxOut(2 * AMT - 1000, DEST_A)])])
+
+
+def test_committed_tx_with_a_bad_u_signature_is_invalid_evidence():
+    ch = chain()
+    ch.mine_to(10)
+    c = CARS.next(CAR_A)
+    bad = Tx([TxIn(*U), TxIn(*c)], [TxOut(99_000, DEST_A), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+    sign_all(bad, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_A))], {0: ALICE}, CAR_A)
+    bad.vin[0].witness[0] = flip(bad.vin[0].witness[0])
+    a = ch.anchor([leaf(bad)])[0]                     # the corrupted tx is what was anchored
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch)
+    ch.mine([t])
+    with pytest.raises(Invalid, match="p2wpkh"):
+        ch.mine([challenge(t, d, bad, None, a, [TxOut(99_000, DEST_A)], CAR_A)])
+
+
+def test_extra_escrow_output_not_named_by_any_input_is_invalid():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    fake = Descriptor(b"\x07" * 32, 0, 5_000, SPK, CLASS_E5, DEST_B, 0)
+    d = Descriptor(U[0], 0, AMT, SPK, CLASS_E5, DEST_B, 0)
+    c = CARS.next(CAR_B)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(AMT, d.spk()), TxOut(5_000, fake.spk()),
+                                   TxOut(CAR_AMT - 5_500, e0_standin(CAR_B))])
+    sign_all(tx, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B))], {0: ALICE}, CAR_B)
+    with pytest.raises(Invalid, match="without an escrowed input"):
+        ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+def test_two_inputs_cannot_name_the_same_escrow_output():
+    ch = chain(coins=((U, AMT, SPK), (U2, AMT, SPK)))
+    ch.mine_to(P.T - 1)
+    d1 = Descriptor(U[0], 0, AMT, SPK, CLASS_E5, DEST_B, 0)
+    c = CARS.next(CAR_B)
+    tx = Tx([TxIn(*U), TxIn(*U2), TxIn(*c)], [TxOut(AMT, d1.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_B))])
+    coins = [(AMT, SPK), (AMT, SPK), (CAR_AMT, e0_standin(CAR_B))]
+    sign_all(tx, coins, {0: ALICE, 1: ALICE}, CAR_B)
+    tx.vin[2].witness.append(bundle([(0, EV_NONE, e5_payload(0, DEST_B)),
+                                     (1, EV_NONE, e5_payload(0, DEST_B))]))
+    with pytest.raises(Invalid, match="same escrow output"):
+        ch.mine([tx])
+
+
+def test_challenge_after_the_window_is_invalid():
+    ch, tx_a, d_a, a_a, sb, d_b = e3_race()
+    ch.mine_to(ch.h + P.W - 1)
+    with pytest.raises(Invalid, match="after the window"):
+        ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(AMT, DEST_A)], CAR_A)])
+
+
+
+# ================================================================== revision 7
+
+from es8 import agg_branch, agg_climb, agg_root  # noqa: E402
+
+
+def test_bundle_on_a_higher_index_carrier_is_invalid():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    t, _ = e5_theft(ch)
+    c0 = CARS.next(CAR_B)
+    t2 = Tx([t.vin[0], TxIn(*c0), t.vin[1]], t.vout + [TxOut(CAR_AMT, e0_standin(CAR_B))])
+    coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B)), (CAR_AMT, e0_standin(CAR_B))]
+    t2.vin = [TxIn(i.txid, i.vout) for i in t2.vin]
+    sign_all(t2, coins, {0: ALICE}, CAR_B)
+    t2.vin[2].witness.append(bundle([(0, EV_NONE, e5_payload(0, DEST_B))]))   # not the lowest
+    with pytest.raises(Invalid, match="lowest-index carrier"):
+        ch.mine([t2])
+    ok = t2.copy()
+    ok.vin[2].witness = ok.vin[2].witness[:1]
+    ok.vin[1].witness.append(bundle([(0, EV_NONE, e5_payload(0, DEST_B))]))
+    ch.mine([ok])
+
+
+def rescue_two_carriers(ch, dest=DEST_A, change=None):
+    """Rescue with two carrier inputs and two carrier-change outputs."""
+    c1, c2 = CARS.next(CAR_A), CARS.next(CAR_A)
+    tx = Tx([TxIn(*U), TxIn(*c1), TxIn(*c2)],
+            [TxOut(99_000, dest), TxOut(CAR_AMT - 100, e0_standin(CAR_A)),
+             TxOut(CAR_AMT - 200, e0_standin(CAR_A))])
+    coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_A)), (CAR_AMT, e0_standin(CAR_A))]
+    sign_all(tx, coins, {0: ALICE}, CAR_A)
+    return tx, ch.anchor([leaf(tx, change)])[0], (c1, c2)
+
+
+def test_historical_carriers_need_not_exist_and_a_different_sponsor_pays():
+    """The committed rescue had two carriers and two change outputs. One of its carriers is
+    spent elsewhere before the challenge; the challenge spends only E, plus a new sponsor."""
+    ch = chain()
+    ch.mine_to(10)
+    r, a, (c1, c2) = rescue_two_carriers(ch)
+    spend_c1 = Tx([TxIn(*c1)], [TxOut(CAR_AMT - 50, e0_standin(CAR_A))])
+    sign_e0(spend_c1, 0, CAR_A, [(CAR_AMT, e0_standin(CAR_A))])
+    ch.mine([spend_c1])                                     # historical carrier now spent
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch)
+    ch.mine([t])
+    other = [(CAR_AMT, e0_standin(CAR_A)), (CAR_AMT, e0_standin(CAR_A))]
+    w = escrow_ev(EV_CHALLENGE, challenge_payload(d, r, None, other, a, dchange(r)))
+    sp = CARS.next(CAR_B)                                   # a different sponsor
+    tx = Tx([TxIn(t.txid, 0, witness=[w]), TxIn(*sp)],
+            [TxOut(99_000, DEST_A), TxOut(CAR_AMT - 1_500, e0_standin(CAR_B))])
+    sign_e0(tx, 1, CAR_B, [(AMT, d.spk()), (CAR_AMT, e0_standin(CAR_B))])
+    assert ch.node.validate(tx, ch.h + 1) == 1_000 + 1_500
+    ch.mine([tx])
+
+
+PQ_DEST = e0_standin(PrivateKey(bytes.fromhex("cc" * 32)))   # the owner's new post-quantum address
+
+
+def pq_rescue(ch, change=(2,)):
+    """Pre-trigger rescue paying 60,000 to the owner's post-quantum address, 39,000 change to
+    U's script, and carrier change at output 2."""
+    c = CARS.next(CAR_A)
+    tx = Tx([TxIn(*U), TxIn(*c)],
+            [TxOut(60_000, PQ_DEST), TxOut(39_000, SPK), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+    sign_all(tx, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_A))], {0: ALICE}, CAR_A)
+    return tx, ch.anchor([leaf(tx, change)])[0]
+
+
+def stolen_after(ch):
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch)
+    ch.mine([t])
+    return t, d
+
+
+def present(t, d, committed, other, a, change, outs, cdesc=None):
+    w = escrow_ev(EV_CHALLENGE, challenge_payload(d, committed, cdesc, other, a, change))
+    return Tx([TxIn(t.txid, 0, witness=[w])], outs)
+
+
+def test_forged_carrier_prevout_cannot_turn_a_destination_into_fee():
+    """Revision 7 attack: a presenter (the thief, or a miner rewriting the owner's challenge)
+    supplied a false carrier prevout whose script equals the owner's post-quantum destination,
+    so the destination was dropped as 'carrier change' and 51,300 went to fee. The leaf now
+    binds the prevouts, so the forged evidence does not reach the anchored leaf."""
+    ch = chain()
+    ch.mine_to(10)
+    r, a = pq_rescue(ch)
+    t, d = stolen_after(ch)
+    forged = present(t, d, r, [(10 ** 8, PQ_DEST)], a, (0,),
+                     [TxOut(39_000, SPK), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+    with pytest.raises(Invalid, match="anchor"):
+        ch.node.validate(forged, ch.h + 1)
+    honest = present(t, d, r, [(CAR_AMT, e0_standin(CAR_A))], a, (2,),
+                     [TxOut(60_000, PQ_DEST), TxOut(39_000, SPK)])
+    assert ch.node.validate(honest, ch.h + 1) == 1_000
+    ch.mine([honest])
+
+
+def test_forged_carrier_amount_is_also_bound_by_the_leaf():
+    ch = chain()
+    ch.mine_to(10)
+    r, a = pq_rescue(ch)
+    t, d = stolen_after(ch)
+    bad = present(t, d, r, [(CAR_AMT + 1, e0_standin(CAR_A))], a, (2,),
+                  [TxOut(60_000, PQ_DEST), TxOut(39_000, SPK)])
+    with pytest.raises(Invalid, match="anchor"):
+        ch.node.validate(bad, ch.h + 1)
+
+
+def test_reviewer_collision_destination_on_carrier_script_is_reproduced():
+    """The reviewer's case: 5,000 to a destination equal to the carrier's script and 5,000 real
+    change to the same script. The owner lists only the change; the 5,000 payment is funded by
+    U and must be reproduced. A presenter cannot relabel it as change."""
+    ch = chain()
+    ch.mine_to(10)
+    c = CARS.next(CAR_A)
+    car = e0_standin(CAR_A)
+    r = Tx([TxIn(*U), TxIn(*c)], [TxOut(5_000, car), TxOut(94_000, SPK), TxOut(5_000, car)])
+    sign_all(r, [(AMT, SPK), (CAR_AMT, car)], {0: ALICE}, CAR_A)
+    a = ch.anchor([leaf(r, (2,))])[0]
+    t, d = stolen_after(ch)
+    other = [(CAR_AMT, car)]
+    relabel = present(t, d, r, other, a, (0, 2), [TxOut(94_000, SPK)])
+    with pytest.raises(Invalid, match="anchor"):
+        ch.node.validate(relabel, ch.h + 1)
+    omitted = present(t, d, r, other, a, (2,), [TxOut(94_000, SPK)])
+    with pytest.raises(Invalid, match="output fixed by evidence is missing"):
+        ch.node.validate(omitted, ch.h + 1)
+    ok = present(t, d, r, other, a, (2,), [TxOut(5_000, car), TxOut(94_000, SPK)])
+    assert ch.node.validate(ok, ch.h + 1) == 1_000
+    ch.mine([ok])
+
+
+def test_owner_who_lists_a_destination_as_change_loses_only_his_own_value():
+    """The change list is the owner's statement. If his wallet lists a real destination as
+    change, the challenge drops it and that value becomes fee: an owner mistake, not an
+    attack, and no one else can make it."""
+    ch = chain()
+    ch.mine_to(10)
+    r, a, _ = rescue_two_carriers(ch, dest=e0_standin(CAR_A), change=(1, 2))
+    t, d = stolen_after(ch)
+    other = [(CAR_AMT, e0_standin(CAR_A)), (CAR_AMT, e0_standin(CAR_A))]
+    tx = present(t, d, r, other, a, (1, 2), [TxOut(99_000, e0_standin(CAR_A))])
+    assert ch.node.validate(tx, ch.h + 1) == 1_000
+    capped = rescue_two_carriers(ch, dest=e0_standin(CAR_A), change=(0, 1, 2))
+    tx2 = present(t, d, capped[0], other, capped[1], (0, 1, 2), [])
+    with pytest.raises(Invalid, match="carrier change exceeds"):
+        ch.node.validate(tx2, ch.h + 1)
+
+
+@pytest.mark.parametrize("change,msg", [
+    ((2, 2), "strictly increasing"), ((2, 1), "strictly increasing"), ((3,), "in range"),
+    ((1,), "must pay a carrier"), ((0,), "must pay a carrier")])
+def test_change_list_grammar(change, msg):
+    ch = chain()
+    ch.mine_to(10)
+    r, a = pq_rescue(ch)
+    t, d = stolen_after(ch)
+    tx = present(t, d, r, [(CAR_AMT, e0_standin(CAR_A))], a, change,
+                 [TxOut(60_000, PQ_DEST), TxOut(39_000, SPK)])
+    with pytest.raises(Invalid, match=msg):
+        ch.node.validate(tx, ch.h + 1)
+
+
+def test_direct_rescue_with_a_different_change_list_misses_the_anchor():
+    ch = chain()
+    ch.mine_to(10)
+    r, a = pq_rescue(ch)
+    ch.mine_to(P.T - 1)
+    with pytest.raises(Invalid, match="anchor"):
+        ch.node.validate(with_bundle(r, [(0, EV_RESCUE, e1_payload(a, ()))]), ch.h + 1)
+    ch.mine([with_bundle(r, [(0, EV_RESCUE, e1_payload(a, (2,)))])])
+    assert any(c.spk == PQ_DEST and c.amount == 60_000 for c in ch.node.utxos.values())
+
+
+def test_invalid_lowest_carrier_fails_the_transaction_with_no_fallback():
+    """The bundle sits on the lowest-index carrier. If that carrier's signature is bad the
+    whole transaction is invalid; nodes do not look for evidence on the next carrier."""
+    ch = chain()
+    ch.mine_to(P.T)
+    tx, d = escrowing(U, CLASS_E5, DEST_B)
+    c2 = CARS.next(CAR_B)
+    tx.vin.append(TxIn(*c2))
+    coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B)), (CAR_AMT, e0_standin(CAR_B))]
+    tx.vout[1] = TxOut(2 * CAR_AMT - 500, e0_standin(CAR_B))
+    sign_all(tx, coins, {0: ALICE}, CAR_B)
+    good = with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])
+    ch.node.validate(good, ch.h + 1)
+    bad = good.copy()
+    sig = bytearray(bad.vin[1].witness[0])
+    sig[5] ^= 1
+    bad.vin[1].witness = [bytes(sig), bad.vin[1].witness[1]]
+    with pytest.raises(Invalid, match="carrier: bad signature"):
+        ch.node.validate(bad, ch.h + 1)
+    moved = tx.copy()                                   # bundle moved to the valid second carrier
+    moved.vin[2].witness = moved.vin[2].witness[:1] + [bundle([(0, EV_NONE, e5_payload(0, DEST_B))])]
+    with pytest.raises(Invalid, match="lowest-index carrier"):
+        ch.node.validate(moved, ch.h + 1)
+
+
+def test_reviewer_bound_example_anchored_first_but_loses():
+    """Alice anchors at 101 with a loose bound 120; Bob anchors at 105 with bound 106.
+    Bob's lower bound wins although Alice anchored first."""
+    ch = chain()
+    ch.mine_to(100)
+    tx_a, d_a = escrowing(U, CLASS_E3, DEST_A, 120, car_key=CAR_A)
+    a_a = ch.anchor([leaf(tx_a)])[0]
+    ch.mine_to(104)
+    tx_b, d_b = escrowing(U, CLASS_E3, DEST_B, 106, car_key=CAR_B)
+    a_b = ch.anchor([leaf(tx_b)])[0]
+    assert (a_a.height, a_b.height) == (101, 105)
+    deep(ch, a_b)
+    sa = e3_spend(tx_a, d_a, a_a)
+    ch.mine([sa])
+    ch.mine([challenge(sa, d_a, tx_b, d_b, a_b, [TxOut(AMT, DEST_B)], CAR_B)])
+    assert any(c.spk == DEST_B for c in ch.node.utxos.values())
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 5, 7])
+def test_batching_trees_every_leaf_climbs_to_the_root(n):
+    leaves = [bytes([i]) * 32 for i in range(n)]
+    root = agg_root(leaves)
+    for k in range(n):
+        assert agg_climb(leaves[k], agg_branch(leaves, k) if n > 1 else (), k) == root
+
+
+def test_batching_position_out_of_range_is_invalid():
+    leaves = [bytes([i]) * 32 for i in range(3)]
+    with pytest.raises(Invalid, match="inner position"):
+        agg_climb(leaves[0], agg_branch(leaves, 0), 4)
+
+
+def test_batch_with_a_duplicated_leaf_proves_both_positions():
+    from es8 import agg_branch, agg_climb, agg_root, tagged
+    x, y = tagged("ES/vector-leaf", b"x"), tagged("ES/vector-leaf", b"y")
+    leaves = [x, y, x]
+    root = agg_root(leaves)
+    for pos in (0, 2):
+        assert agg_climb(x, agg_branch(leaves, pos), pos) == root
+    ch = chain()
+    ch.mine_to(10)
+    r, _ = pq_rescue(ch)
+    lf = leaf(r, (2,))
+    proofs = ch.anchor([lf, tagged("ES/vector-leaf", b"other"), lf])
+    ch.mine_to(P.T - 1)
+    for a in (proofs[0], proofs[2]):
+        ch.node.validate(with_bundle(r, [(0, EV_RESCUE, e1_payload(a, (2,)))]), ch.h + 1)
+
+
+def test_path_with_unused_position_bits_is_invalid():
+    from es8 import agg_branch, agg_climb, agg_root, tagged
+    leaves = [tagged("ES/vector-leaf", bytes([i])) for i in range(2)]
+    br = agg_branch(leaves, 0)
+    assert agg_climb(leaves[0], br, 0) == agg_root(leaves)
+    for pos in (2, 4, 6):            # the same climb if the high bits were ignored
+        with pytest.raises(Invalid, match="inner position out of range"):
+            agg_climb(leaves[0], br, pos)
+
+
+def test_a_bad_change_list_is_invalid_directly_as_well_as_in_a_challenge():
+    """A leaf is valid evidence in both places or in neither: a change list naming an output
+    that does not pay a carrier fails a direct E1 or E3 spend even though it was anchored."""
+    ch = chain(coins=((U, AMT, SPK), (U2, AMT, SPK)))
+    ch.mine_to(10)
+    r, a = pq_rescue(ch, change=(1,))                        # output 1 pays U's script
+    ch.mine_to(P.T)
+    tx, d = escrowing(U2, CLASS_E3, DEST_A, ch.h + 1, car_key=CAR_A)
+    a3 = ch.anchor([leaf(tx, (0,))])[0]                      # output 0 is the escrow output
+    with pytest.raises(Invalid, match="must pay a carrier"):
+        ch.node.validate(with_bundle(r, [(0, EV_RESCUE, e1_payload(a, (1,)))]), ch.h + 1)
+    ch.mine_to(a3.height + P.k)
+    with pytest.raises(Invalid, match="must pay a carrier"):
+        ch.node.validate(with_bundle(tx, [(0, EV_COMMIT, e3_payload(0, DEST_A, d.commit_h, a3, (0,)))]),
+                         ch.h + 1)
+
+
+# ================================================================== revision 8.1: clarifications
+
+def test_honest_empty_change_list_makes_carrier_change_u_funded():
+    """With an empty change list every output is funded by U, including the one paying the
+    carrier's script; it must be reproduced. If the outputs then exceed U, the evidence fails."""
+    ch = chain()
+    ch.mine_to(10)
+    c = CARS.next(CAR_A)
+    car = e0_standin(CAR_A)
+    r = Tx([TxIn(*U), TxIn(*c)], [TxOut(50_000, PQ_DEST), TxOut(39_000, SPK), TxOut(9_700, car)])
+    sign_all(r, [(AMT, SPK), (CAR_AMT, car)], {0: ALICE}, CAR_A)
+    a = ch.anchor([leaf(r, ())])[0]
+    r2, a2 = pq_rescue(ch, change=())                        # 60,000 + 39,000 + 9,700 > 100,000
+    t, d = stolen_after(ch)
+    other = [(CAR_AMT, car)]
+    missing = present(t, d, r, other, a, (), [TxOut(50_000, PQ_DEST), TxOut(39_000, SPK)])
+    with pytest.raises(Invalid, match="output fixed by evidence is missing"):
+        ch.node.validate(missing, ch.h + 1)
+    ok = present(t, d, r, other, a, (), [TxOut(50_000, PQ_DEST), TxOut(39_000, SPK), TxOut(9_700, car)])
+    assert ch.node.validate(ok, ch.h + 1) == 1_300
+    over = present(t, d, r2, other, a2, (), [TxOut(60_000, PQ_DEST), TxOut(39_000, SPK),
+                                              TxOut(CAR_AMT - 300, car)])
+    with pytest.raises(Invalid, match="committed outputs exceed the escrowed value"):
+        ch.node.validate(over, ch.h + 1)
+
+
+def test_taproot_u_challenge_with_forged_prevout_fails_twice():
+    """For a Taproot U, BIP341 already commits U's signature to every prevout; the leaf binds
+    them as well. A forged carrier prevout fails, and an honest one passes."""
+    ch = chain(coins=((U, AMT, TR_SPK),))
+    ch.mine_to(10)
+    c = CARS.next(CAR_A)
+    car = e0_standin(CAR_A)
+    r = Tx([TxIn(*U), TxIn(*c)], [TxOut(60_000, PQ_DEST), TxOut(39_000, TR_SPK), TxOut(CAR_AMT - 300, car)])
+    coins = [(AMT, TR_SPK), (CAR_AMT, car)]
+    sign_p2tr(r, 0, TR_TWEAKED, coins, 0)
+    sign_e0(r, 1, CAR_A, coins)
+    a = ch.anchor([leaf(r, (2,))])[0]
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch, u_spk=TR_SPK, u_key=TR_TWEAKED)
+    ch.mine([t])
+    forged = present(t, d, r, [(10 ** 8, PQ_DEST)], a, (0,),
+                     [TxOut(39_000, TR_SPK), TxOut(CAR_AMT - 300, car)])
+    with pytest.raises(Invalid):
+        ch.node.validate(forged, ch.h + 1)
+    honest = present(t, d, r, [(CAR_AMT, car)], a, (2,), [TxOut(60_000, PQ_DEST), TxOut(39_000, TR_SPK)])
+    assert ch.node.validate(honest, ch.h + 1) == 1_000
+
+
+def two_identical_rescues():
+    ch = chain(coins=((U, AMT, SPK), (U2, AMT, SPK)))
+    ch.mine_to(10)
+    r1, a1 = rescue(ch, u=U)
+    r2, a2 = rescue(ch, u=U2)
+    ch.mine_to(P.T - 1)
+    t1, e1 = e5_theft(ch, u=U)
+    t2, e2 = e5_theft(ch, u=U2)
+    ch.mine([t1, t2])
+    return ch, (r1, a1, t1, e1), (r2, a2, t2, e2)
+
+
+@pytest.mark.parametrize("copies,ok", [(2, True), (1, False)])
+def test_byte_identical_outputs_from_two_escrows_each_need_their_own(copies, ok):
+    """Matching is by exact (value, scriptPubKey), each output used once. Two escrows whose
+    evidence fixes identical outputs need two of each; one copy cannot serve both."""
+    ch, x, y = two_identical_rescues()
+    ws = [escrow_ev(EV_CHALLENGE, challenge_payload(e, r, None, [(CAR_AMT, e0_standin(CAR_A))], a, dchange(r)))
+          for r, a, _, e in (x, y)]
+    outs = [TxOut(60_000, DEST_A), TxOut(39_000, SPK)] * copies
+    tx = Tx([TxIn(x[2].txid, 0, witness=[ws[0]]), TxIn(y[2].txid, 0, witness=[ws[1]])], outs)
+    if ok:
+        assert ch.node.validate(tx, ch.h + 1) == 2_000
+        swapped = Tx(tx.vin, [outs[1], outs[3], outs[0], outs[2]])   # order does not matter
+        assert ch.node.validate(swapped, ch.h + 1) == 2_000
+    else:
+        with pytest.raises(Invalid, match="output fixed by evidence is missing"):
+            ch.node.validate(tx, ch.h + 1)
+
+
+def raw_challenge_item(d, r, prevout_bytes, change_bytes, a):
+    from es8 import ESCROW_EV_VERSION
+    return (EV_TAG + bytes([ESCROW_EV_VERSION, EV_CHALLENGE]) + varbytes(d.ser()) + varbytes(r.ser())
+            + varbytes(b"") + prevout_bytes + change_bytes + a.ser())
+
+
+MALFORMED = {
+    "non-canonical count in prevout list": (b"\xfd\x01\x00", "non-canonical"),
+    "missing prevout": (b"\x00", "prevouts must be given"),
+    "extra prevout": (b"\x02", "prevouts must be given"),
+    "trailing bytes after the anchor": (b"", "trailing"),
+}
+
+
+@pytest.mark.parametrize("name", list(MALFORMED))
+def test_malformed_challenge_encodings_are_rejected(name):
+    from es8 import u64
+    ch = chain()
+    ch.mine_to(10)
+    r, a = pq_rescue(ch)
+    t, d = stolen_after(ch)
+    one = u64(CAR_AMT) + varbytes(e0_standin(CAR_A))
+    head, msg = MALFORMED[name]
+    if name == "non-canonical count in prevout list":
+        po = head + one
+    elif name == "missing prevout":
+        po = head
+    elif name == "extra prevout":
+        po = head + one + one
+    else:
+        po = b"\x01" + one
+    item = raw_challenge_item(d, r, po, b"\x01\x02", a) + (b"\x00" if name.startswith("trailing") else b"")
+    tx = Tx([TxIn(t.txid, 0, witness=[item])], [TxOut(60_000, PQ_DEST), TxOut(39_000, SPK)])
+    with pytest.raises(Invalid, match=msg):
+        ch.node.validate(tx, ch.h + 1)
+    if name.startswith("trailing"):        # the same bytes without the trailing byte are valid
+        good = Tx([TxIn(t.txid, 0, witness=[raw_challenge_item(d, r, po, b"\x01\x02", a)])], tx.vout)
+        assert ch.node.validate(good, ch.h + 1) == 1_000
+
+
+def test_every_rejection_has_a_stable_reason_id():
+    import re
+    from es8 import REASONS
+    src = (HERE / "es8.py").read_text()
+    msgs = set(re.findall(r'Invalid\("([^"]*)"\)', src))
+    assert msgs == set(REASONS), (msgs - set(REASONS), set(REASONS) - msgs)
+    assert len(set(REASONS.values())) == len(REASONS)
+
+
+def test_published_vectors_replay_from_json_alone():
+    import replay_vectors
+    v = json.loads((HERE / "es8_vectors.json").read_text())
+    bad = [(sc["name"], b) for sc in v["scenarios"] for b in replay_vectors.replay(sc)]
+    assert not bad, bad
+
+
+def test_outer_position_with_unused_bits_is_invalid():
+    """Revision 8.3: the outer merkle path, like the inner one, must consume every position bit."""
+    ch = chain()
+    ch.mine_to(10)
+    r, a = pq_rescue(ch)
+    ch.mine_to(P.T - 1)
+    bad = replace(a, position=a.position | (1 << len(a.branch)))
+    with pytest.raises(Invalid, match="outer position out of range"):
+        ch.node.validate(with_bundle(r, [(0, EV_RESCUE, e1_payload(bad, (2,)))]), ch.h + 1)
+    ch.node.validate(with_bundle(r, [(0, EV_RESCUE, e1_payload(a, (2,)))]), ch.h + 1)
+
+
+# ================================================================== revision 8.4
+
+FAKE = Descriptor(b"\x07" * 32, 0, 5_000, SPK, CLASS_E5, DEST_B, 0)
+
+
+def _rescue_challenge_case(wrap=None):
+    ch = chain()
+    if wrap:
+        wrap(ch)
+    ch.mine_to(10)
+    tx, a = rescue(ch)
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch)
+    ch.mine([t])
+    return ch, t, d, tx, a, [TxOut(60_000, DEST_A), TxOut(39_000, SPK)]
+
+
+def _unnamed_case(name, wrap=None):
+    """Returns (chain, honest tx, the same tx with an unnamed escrow-form output). wrap(ch), if
+    given, is called on the fresh chain before anything is mined (the vector recorder uses it)."""
+    if name == "pre_trigger_spend_of_u":
+        ch = chain()
+        if wrap:
+            wrap(ch)
+        ch.mine_to(50)
+        def mk(extra):
+            c = CARS.next(CAR_B)
+            outs = [TxOut(AMT - 1_000 - (5_000 if extra else 0), DEST_B)]
+            if extra:
+                outs.append(TxOut(5_000, FAKE.spk()))
+            outs.append(TxOut(CAR_AMT - 500, e0_standin(CAR_B)))
+            tx = Tx([TxIn(*U), TxIn(*c)], outs)
+            sign_all(tx, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B))], {0: ALICE}, CAR_B)
+            return tx
+        return ch, mk(False), mk(True)
+    if name == "challenge_zero_value":
+        ch, t, d, tx, a, outs = _rescue_challenge_case(wrap)
+        return ch, challenge(t, d, tx, None, a, outs, CAR_A), \
+            challenge(t, d, tx, None, a, outs + [TxOut(0, FAKE.spk())], CAR_A)
+    if name == "challenge_sponsor_funded":
+        ch, t, d, tx, a, outs = _rescue_challenge_case(wrap)
+        def mk(extra):
+            c = CARS.next(CAR_A)
+            o = outs + ([TxOut(5_000, FAKE.spk())] if extra else []) \
+                + [TxOut(CAR_AMT - 300 - (5_000 if extra else 0), e0_standin(CAR_A))]
+            ch_tx = challenge(t, d, tx, None, a, o, CAR_A, extra_ins=[TxIn(*c)])
+            coins = [(d.amount, d.spk()), (CAR_AMT, e0_standin(CAR_A))]
+            sign_all(ch_tx, coins, {}, CAR_A)
+            return ch_tx
+        return ch, mk(False), mk(True)
+    if name == "post_trigger_carriers_only":
+        ch = chain()
+        if wrap:
+            wrap(ch)
+        ch.mine_to(P.T + 5)
+        def mk(extra):
+            c = CARS.next(CAR_A)
+            o = [TxOut(CAR_AMT - 300 - (5_000 if extra else 0), e0_standin(CAR_A))]
+            if extra:
+                o.insert(0, TxOut(5_000, FAKE.spk()))
+            tx = Tx([TxIn(*c)], o)
+            sign_all(tx, [(CAR_AMT, e0_standin(CAR_A))], {}, CAR_A)
+            return tx
+        return ch, mk(False), mk(True)
+    raise ValueError(name)
+
+
+UNNAMED_CASES = ["pre_trigger_spend_of_u", "challenge_zero_value",
+                 "challenge_sponsor_funded", "post_trigger_carriers_only"]
+
+
+@pytest.mark.parametrize("name", UNNAMED_CASES)
+def test_unnamed_escrow_form_output_is_invalid_in_every_transaction(name):
+    """Revision 8.4: after activation, an escrow-form output (OP_3 PUSH32) is valid only as the
+    output an E3 or E5 entry of the same transaction names: before the trigger, in challenges and
+    settlements, and in transactions with no elliptic-curve input. A second implementation read
+    §7.4 as scoped to direct post-trigger spends of U; both readings fitted revision 8.3."""
+    ch, honest, bad = _unnamed_case(name)
+    ch.node.validate(honest, ch.h + 1)
+    with pytest.raises(Invalid, match="without an escrowed input"):
+        ch.node.validate(bad, ch.h + 1)
+
+
+def test_trigger_beyond_32_bits_means_no_trigger():
+    """Revision 8.4: heights are plain integers; canary height + d above 2^32-1 is no trigger."""
+    pc = Params(T=None, W=20, k=20, d=2**32 - 5)
+    ch = chain(p=pc)
+    ch.mine_to(3)
+    ch.mine([], canary=True)                       # canary at 4: 4 + d = 2^32 - 1, a trigger
+    assert ch.node.trigger() == 2**32 - 1
+    ch2 = chain(p=replace(pc, d=2**32 - 4))
+    ch2.mine_to(3)
+    ch2.mine([], canary=True)                      # 4 + d = 2^32: no trigger
+    assert ch2.node.trigger() is None
+    t, _ = e5_theft(ch2)
+    with pytest.raises(Invalid, match="not allowed before the trigger"):
+        ch2.node.validate(t, ch2.h + 1)
+
+
+@pytest.mark.parametrize("mutate,rid", [
+    (lambda b: b[:-1], "ENC.TRUNCATED"),
+    (lambda b: b + b"\x00", "ENC.TRAILING"),
+    (lambda b: b[:4] + b"\xfd\x01\x00" + b[5:], "ENC.NONCANONICAL"),
+])
+def test_malformed_embedded_commitment_tx_has_an_enc_reason(mutate, rid):
+    """Revision 8.4: a malformed transaction embedded in evidence maps to an ENC.* reason."""
+    ch = chain()
+    ch.mine_to(10)
+    r, a = pq_rescue(ch)
+    ch.mine_to(P.T - 1)
+    bad = replace(a, commit_tx=mutate(a.commit_tx))
+    with pytest.raises(Invalid) as e:
+        ch.node.validate(with_bundle(r, [(0, EV_RESCUE, e1_payload(bad, (2,)))]), ch.h + 1)
+    assert es8.reason_id(e.value) == rid

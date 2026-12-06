@@ -1,0 +1,2 @@
+pytest
+# optional: coincurve (faster). Without it, secp.py uses its pure-Python fallback.

@@ -1,0 +1,267 @@
+diff --git a/src/rpc/rawtransaction.cpp b/src/rpc/rawtransaction.cpp
+index 97b10cc..66e5f8c 100644
+--- a/src/rpc/rawtransaction.cpp
++++ b/src/rpc/rawtransaction.cpp
+@@ -25,6 +25,8 @@
+ #include <node/psbt.h>
+ #include <node/transaction.h>
+ #include <policy/feerate.h>
++#include <policy/policy.h>
++#include <script/script_error.h>
+ #include <primitives/block.h>
+ #include <primitives/transaction.h>
+ #include <psbt.h>
+@@ -2167,6 +2169,72 @@ RPCMethod descriptorprocesspsbt()
+     };
+ }
+ 
++// RESEARCH (PQ migration study): classify one input by what its script execution actually did.
++static RPCMethod classifyinput()
++{
++    return RPCMethod{
++        "classifyinput",
++        "RESEARCH ONLY. Verify one input under standard flags plus the post-quantum stand-in opcode,\n"
++        "and report which signature checks actually ran. An input is post-quantum if an authorizing\n"
++        "stand-in check ran (key pushed by the script immediately before the opcode), else\n"
++        "elliptic-curve if any ECDSA or Schnorr verification succeeded, else neither.\n",
++        {
++            {"hexstring", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "the spending transaction"},
++            {"n", RPCArg::Type::NUM, RPCArg::Optional::NO, "input index"},
++            {"prevouts", RPCArg::Type::ARR, RPCArg::Optional::NO, "every spent output, in input order",
++             {
++                 {"", RPCArg::Type::OBJ, RPCArg::Optional::OMITTED, "",
++                  {
++                      {"scriptPubKey", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "spent scriptPubKey"},
++                      {"amount", RPCArg::Type::NUM, RPCArg::Optional::NO, "spent amount in satoshis"},
++                  }},
++             }},
++        },
++        RPCResult{
++            RPCResult::Type::OBJ, "", "",
++            {
++                {RPCResult::Type::BOOL, "valid", "whether the input's script verified"},
++                {RPCResult::Type::STR, "error", "script error, if any"},
++                {RPCResult::Type::NUM, "ec_verified", "successful ECDSA/Schnorr verifications"},
++                {RPCResult::Type::NUM, "pq_authorizing", "authorizing stand-in PQ checks"},
++                {RPCResult::Type::NUM, "pq_other", "stand-in PQ checks with a key not pushed by the script"},
++                {RPCResult::Type::STR, "class", "post-quantum, elliptic-curve, or neither"},
++            },
++        },
++        RPCExamples{""},
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
++{
++    CMutableTransaction mtx;
++    if (!DecodeHexTx(mtx, request.params[0].get_str())) throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed");
++    const unsigned int n = request.params[1].getInt<int>();
++    const UniValue& pv = request.params[2].get_array();
++    if (n >= mtx.vin.size() || pv.size() != mtx.vin.size()) throw JSONRPCError(RPC_INVALID_PARAMETER, "bad n or prevouts");
++    std::vector<CTxOut> spent;
++    for (size_t i = 0; i < pv.size(); ++i) {
++        const std::vector<unsigned char> spk = ParseHexV(pv[i].find_value("scriptPubKey"), "scriptPubKey");
++        spent.emplace_back(pv[i].find_value("amount").getInt<int64_t>(), CScript(spk.begin(), spk.end()));
++    }
++    PrecomputedTransactionData txdata;
++    txdata.Init(mtx, std::vector<CTxOut>(spent), /*force=*/true);
++    MutableTransactionSignatureChecker checker(&mtx, n, spent[n].nValue, txdata, MissingDataBehavior::FAIL);
++    ScriptClassTrace trace;
++    g_script_class_trace = &trace;
++    ScriptError err;
++    const bool ok = VerifyScript(mtx.vin[n].scriptSig, spent[n].scriptPubKey, &mtx.vin[n].scriptWitness,
++                                 STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_PQ_STANDIN, checker, &err);
++    g_script_class_trace = nullptr;
++    UniValue r(UniValue::VOBJ);
++    r.pushKV("valid", ok);
++    r.pushKV("error", ScriptErrorString(err));
++    r.pushKV("ec_verified", trace.ec_verified);
++    r.pushKV("pq_authorizing", trace.pq_authorizing);
++    r.pushKV("pq_other", trace.pq_other);
++    r.pushKV("class", trace.pq_authorizing > 0 ? "post-quantum" : trace.ec_verified > 0 ? "elliptic-curve" : "neither");
++    return r;
++},
++    };
++}
++
+ void RegisterRawTransactionRPCCommands(CRPCTable& t)
+ {
+     static const CRPCCommand commands[]{
+@@ -2185,6 +2253,7 @@ void RegisterRawTransactionRPCCommands(CRPCTable& t)
+         {"rawtransactions", &descriptorprocesspsbt},
+         {"rawtransactions", &joinpsbts},
+         {"rawtransactions", &analyzepsbt},
++        {"hidden", &classifyinput},
+     };
+     for (const auto& c : commands) {
+         t.appendCommand(c.name, &c);
+diff --git a/src/script/interpreter.cpp b/src/script/interpreter.cpp
+index 98b16ec..e1a4fb6 100644
+--- a/src/script/interpreter.cpp
++++ b/src/script/interpreter.cpp
+@@ -414,6 +414,10 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
+     assert(false);
+ }
+ 
++thread_local ScriptClassTrace* g_script_class_trace{nullptr};
++
++static constexpr opcodetype OP_PQ_STANDIN_CHECKSIGVERIFY{static_cast<opcodetype>(0xbb)};
++
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror)
+ {
+     static const CScriptNum bnZero(0);
+@@ -443,6 +447,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+     uint32_t opcode_pos = 0;
+     execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
+     execdata.m_codeseparator_pos_init = true;
++    std::optional<valtype> last_exec_push;   // research: data pushed by the previous instruction, if executed
+ 
+     try
+     {
+@@ -454,6 +459,9 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+             //
+             if (!script.GetOp(pc, opcode, vchPushValue))
+                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
++            std::optional<valtype> prev_exec_push = std::move(last_exec_push);
++            last_exec_push.reset();
++            if (fExec && 0 <= opcode && opcode <= OP_PUSHDATA4) last_exec_push = vchPushValue;
+             if (vchPushValue.size() > MAX_SCRIPT_ELEMENT_SIZE)
+                 return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+ 
+@@ -1091,6 +1099,29 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 }
+                 break;
+ 
++                case OP_PQ_STANDIN_CHECKSIGVERIFY:
++                {
++                    // RESEARCH STAND-IN: <part0..part4> <pubkey32> OP_0xbb. Verify-only: a failed
++                    // check fails the script. The message is the BIP342 signature hash.
++                    if (sigversion != SigVersion::TAPSCRIPT || !(flags & SCRIPT_VERIFY_PQ_STANDIN)) {
++                        return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
++                    }
++                    if (stack.size() < 6) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
++                    const valtype pk = stacktop(-1);
++                    if (pk.size() != 32) return set_error(serror, SCRIPT_ERR_PUBKEYTYPE);
++                    std::vector<valtype> parts;
++                    for (int i = -6; i <= -2; ++i) parts.push_back(stacktop(i));
++                    const bool authorizing = prev_exec_push && *prev_exec_push == pk;
++                    if (!checker.CheckPQStandinSignature(parts, pk, sigversion, execdata)) {
++                        return set_error(serror, SCRIPT_ERR_CHECKSIGVERIFY);
++                    }
++                    for (int i = 0; i < 6; ++i) popstack(stack);
++                    if (g_script_class_trace) {
++                        if (authorizing) ++g_script_class_trace->pq_authorizing; else ++g_script_class_trace->pq_other;
++                    }
++                }
++                break;
++
+                 case OP_CHECKSIGADD:
+                 {
+                     // OP_CHECKSIGADD is only available in Tapscript
+@@ -1720,6 +1751,7 @@ bool GenericTransactionSignatureChecker<T>::CheckECDSASignature(const std::vecto
+     if (!VerifyECDSASignature(vchSig, pubkey, sighash))
+         return false;
+ 
++    if (g_script_class_trace) ++g_script_class_trace->ec_verified;
+     return true;
+ }
+ 
+@@ -1748,9 +1780,42 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
+         return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+     }
+     if (!VerifySchnorrSignature(sig, pubkey, sighash)) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG);
++    if (g_script_class_trace) ++g_script_class_trace->ec_verified;
+     return true;
+ }
+ 
++template <class T>
++bool GenericTransactionSignatureChecker<T>::CheckPQStandinSignature(const std::vector<std::vector<unsigned char>>& sig_parts, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata) const
++{
++    // RESEARCH STAND-IN: Winternitz one-time signature, w = 16, SHA-256, 67 chains, split into
++    // five stack elements (each <= 520 bytes). Matches r6_payment.py exactly.
++    if (sigversion != SigVersion::TAPSCRIPT || pubkey.size() != 32) return false;
++    std::vector<unsigned char> sig;
++    for (const auto& p : sig_parts) sig.insert(sig.end(), p.begin(), p.end());
++    if (sig.size() != 67 * 32) return false;
++    uint256 sighash;
++    if (!this->txdata) return HandleMissingData(m_mdb);
++    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, SIGHASH_DEFAULT, sigversion, *this->txdata, m_mdb)) return false;
++    int digits[67];
++    int csum = 0;
++    for (int i = 0; i < 32; ++i) {
++        digits[2 * i] = sighash.data()[i] >> 4;
++        digits[2 * i + 1] = sighash.data()[i] & 15;
++    }
++    for (int i = 0; i < 64; ++i) csum += 15 - digits[i];
++    digits[64] = (csum >> 8) & 15; digits[65] = (csum >> 4) & 15; digits[66] = csum & 15;
++    CSHA256 outer;
++    for (int i = 0; i < 67; ++i) {
++        unsigned char x[32];
++        std::copy(sig.begin() + 32 * i, sig.begin() + 32 * (i + 1), x);
++        for (int j = digits[i]; j < 15; ++j) CSHA256().Write(x, 32).Finalize(x);
++        outer.Write(x, 32);
++    }
++    unsigned char pk[32];
++    outer.Finalize(pk);
++    return std::equal(pk, pk + 32, pubkey.begin());
++}
++
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
+ {
+@@ -1853,7 +1918,7 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+             }
+             // New opcodes will be listed here. May use a different sigversion to modify existing opcodes.
+-            if (IsOpSuccess(opcode)) {
++            if (IsOpSuccess(opcode) && !(opcode == OP_PQ_STANDIN_CHECKSIGVERIFY && (flags & SCRIPT_VERIFY_PQ_STANDIN))) {
+                 if (flags & SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS) {
+                     return set_error(serror, SCRIPT_ERR_DISCOURAGE_OP_SUCCESS);
+                 }
+diff --git a/src/script/interpreter.h b/src/script/interpreter.h
+index 47d9bfb..38b3fea 100644
+--- a/src/script/interpreter.h
++++ b/src/script/interpreter.h
+@@ -146,6 +146,11 @@ enum class script_verify_flag_name : uint8_t {
+     // Making unknown public key versions (in BIP 342 scripts) non-standard
+     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
+ 
++    // RESEARCH STAND-IN (PQ migration study): give tapscript opcode 0xbb (an OP_SUCCESS) the
++    // semantics of a post-quantum CHECKSIGVERIFY over the BIP342 signature hash. Never set in
++    // consensus or policy; only the classifyinput RPC uses it.
++    SCRIPT_VERIFY_PQ_STANDIN,
++
+     // Constants to point to the highest flag in use. Add new flags above this line.
+     //
+     SCRIPT_VERIFY_END_MARKER
+@@ -285,6 +290,11 @@ public:
+         return false;
+     }
+ 
++    virtual bool CheckPQStandinSignature(const std::vector<std::vector<unsigned char>>& sig_parts, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata) const
++    {
++        return false;
++    }
++
+     virtual bool CheckLockTime(const CScriptNum& nLockTime) const
+     {
+          return false;
+@@ -330,6 +340,7 @@ public:
+     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
+     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
+     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
++    bool CheckPQStandinSignature(const std::vector<std::vector<unsigned char>>& sig_parts, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata) const override;
+     bool CheckLockTime(const CScriptNum& nLockTime) const override;
+     bool CheckSequence(const CScriptNum& nSequence) const override;
+ };
+@@ -374,6 +385,13 @@ uint256 ComputeTapbranchHash(std::span<const unsigned char> a, std::span<const u
+  *  Requires control block to have valid length (33 + k*32, with k in {0,1,..,128}). */
+ uint256 ComputeTaprootMerkleRoot(std::span<const unsigned char> control, const uint256& tapleaf_hash);
+ 
++/** RESEARCH (PQ migration study): which signature checks actually ran during one VerifyScript.
++ *  ec_verified counts successful ECDSA/Schnorr verifications; pq_authorizing counts stand-in PQ
++ *  checks whose key was pushed by the script immediately before the opcode; pq_other counts
++ *  stand-in PQ checks that passed with a key from anywhere else. Set only by classifyinput. */
++struct ScriptClassTrace { int ec_verified{0}; int pq_authorizing{0}; int pq_other{0}; };
++extern thread_local ScriptClassTrace* g_script_class_trace;
++
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* error = nullptr);
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* error = nullptr);
+ bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, const CScriptWitness* witness, script_verify_flags flags, const BaseSignatureChecker& checker, ScriptError* serror = nullptr);
