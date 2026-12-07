@@ -239,7 +239,7 @@ Two comparisons follow (INFERENCE, 95). First, gold's known but unmined reserves
 | About 26 days per key (IonQ's estimate for early hardware) | About 14 | About $140 million, roughly 2,800 BTC | Only a handful of exposed keys |
 | About 10 minutes per key (Google's estimate for fast hardware) | Tens of thousands | Tens of thousands of dollars | Anything above roughly 1 BTC |
 
-The first case has a notable consequence: the coins attributed to Satoshi sit in about 22,000 outputs of 50 BTC each, worth about $2.5 million per key at that price, far below the early cost of stealing one. Spreading coins across many keys raises the cost of taking them.
+The first case has a notable consequence: the coins attributed to Satoshi sit in about 22,000 outputs of 50 BTC each, worth about $2.5 million per key at that price, far below the early cost of stealing one. Bernstein reaches the same conclusion under a stricter assumption: about $2.5 million per Satoshi key against at least $1 billion to break one (research note quoted by Matthew Sigel, December 2026). Spreading coins across many keys raises the cost of taking them.
 
 The argument has limits, and this strawman does not depend on it. It weakens as machines become faster and cheaper, and the second row is where it ends. Buying and stealing are not symmetric for large amounts: a large buyer pushes the price up, while a thief adds supply when he sells. And an attacker who is not acting for profit, such as a state, is not bound by the comparison at all. What it supports is the trickle, not an absence of theft: early attacks, if any, go to the few largest exposed keys, which buys time for migration.
 
@@ -386,3 +386,4 @@ None of that work is evidence about the evidence-graded design; it is evidence a
 - Adam Back, interview clip on protecting old coins without moving them, December 2026 (posted by @cakemeta, reposted by Adam Back): https://x.com/cakemeta/status/2129806932466667891
 - Phlebas, *A Third Option for Legacy Coins in a Post-Quantum Bitcoin*, bitcoin-dev-moderation, December 2025: https://groups.google.com/g/bitcoin-dev-moderation/c/nedIwLRiFgI
 - shinobimonkey, *Quantum Recovery Of Hashed Address Secured Coins With No Confiscatory Risk*, bitcoindev, July 2026, including conduition's replies on knowledge asymmetries and recoverable and unrecoverable coins: https://groups.google.com/g/bitcoindev/c/gtxpSxgG7E4
+- Bernstein, research note on quantum risk and Satoshi's coins, as quoted by Matthew Sigel, December 2026: https://x.com/matthew_sigel/status/2129962852102320427
