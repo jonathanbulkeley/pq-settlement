@@ -112,7 +112,7 @@ It builds on BitMEX Research's safety window, in which spends from quantum-vulne
 
 E2 is a specified class, not yet a usable one: its encoding is reserved, and it cannot be relied on until the recovery-key scheme, its encoding, wallet implementations and cryptographic review are complete.
 
-An escrow that nobody reclaims within W settles to the spender. Each escrow output commits to the coin it replaced, its class, the spender's destination and, for a post-trigger commitment, its declared bound; old nodes see it as an unknown witness version, as they saw SegWit and Taproot outputs before those upgrades. Nothing is ever frozen.
+An escrow that nobody reclaims within W settles to the spender. Each escrow output commits to the coin it replaced, its class, the spender's destination and, for a post-trigger commitment, its declared bound; old nodes see it as an unknown witness version, as they saw SegWit and Taproot outputs before those upgrades. Nothing is ever frozen. The rules cannot tell a thief from a salvager of abandoned coins, and do not try: evidence decides, not intent.
 
 **Which spends are covered.** Every elliptic-curve spend after T is classed, not only spends from keys known to be exposed. Detecting exposure would need an index of every public key ever revealed, which pruned nodes cannot build, and a key shown off-chain (an extended public key shared with a service, a Lightning channel, a signed message) looks hidden to every node. Classing every elliptic-curve spend needs no chain history. A spend that runs an authorizing post-quantum check is class E0 and is untouched; a hybrid spend counts only if its post-quantum check signs this transaction, under a key the script fixes, with a result the script depends on.
 
