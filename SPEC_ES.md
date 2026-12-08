@@ -1,6 +1,6 @@
 # Phase 4 replacement: evidence-graded settlement
 
-Dec 6, 2026 · Jonathan Bulkeley, Mycelia Signal
+Dec 8, 2026 · Jonathan Bulkeley, Mycelia Signal
 
 **Status: draft specification, revision 8.4.5 (8 December 2026); its rules are those of revision 8.4, and 8.4.5 states which inputs they apply to, as the prototype already implements.** This document specifies the strawman's Phase 4, which replaced an earlier, stateful design described in the strawman's appendix. It activates at the same trigger and keeps the strawman's principles. Its byte-level companion, "ES8: committed form and evidence encoding", is at the same revision, and a second, independent implementation reproduces its vectors. ES8 is normative for bytes, encodings, validation and output matching; where this document and ES8 both speak (ES5 in particular), ES8 governs, and ES8 §0 lists the earlier rules that are superseded. It is a research prototype for review, not a deployable proposal: the results below are properties of an executable model (82 tests), a serialized-transaction prototype (105 tests; 187 together) and an independent Go implementation (681 checks), not of Bitcoin Core.
 
