@@ -1,4 +1,4 @@
-# Model and ES8 prototype: files and expected results (revision 8.4.4)
+# Model and ES8 prototype: files and expected results (revision 8.4.5)
 
 The normative texts are `ES8.md` (byte level) and `SPEC_ES.md` (settlement rules). Everything else is
 an implementation of them; where the code and the texts disagree, that is a bug to report.

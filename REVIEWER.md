@@ -9,7 +9,7 @@ review, not a proposal ready for deployment.
 
 1. `SPEC_ES.md`: the settlement rules (classes E0 to E5, the trigger, escrow and challenge) and
    why they are shaped this way. About 20 minutes.
-2. `ES8.md`: the byte-level rules (revision 8.4.4). §2 explains why all evidence sits in a
+2. `ES8.md`: the byte-level rules (revision 8.4.5). §2 explains why all evidence sits in a
    separate post-quantum "carrier" input; §3 and §9 cover the commitment leaf and output
    matching, which is where the attacks found so far lived.
 3. `VECTORS.md`: what a second implementation must reproduce.

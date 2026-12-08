@@ -1,4 +1,4 @@
-# ES8 vectors: format and pass criteria (revision 8.4.4)
+# ES8 vectors: format and pass criteria (revision 8.4.5)
 
 This kit is for writing a second, independent implementation of ES8. Work from `ES8.md` alone.
 Do not read or adapt any other implementation. The kit contains:

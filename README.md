@@ -17,7 +17,7 @@ the hash-based signature work under way.
 
 1. `docs/STRAWMAN.md`: the whole migration (four phases, three gates) and why no freeze.
 2. `SPEC_ES.md`: the settlement rules for Phase 4 (classes E0 to E5).
-3. `ES8.md`: byte-level rules, revision 8.4.4, frozen; one independent implementation has passed.
+3. `ES8.md`: byte-level rules, revision 8.4.5, frozen; one independent implementation has passed.
 4. `REVIEWER.md`: how to check every claim, what is and is not shown, and the questions most
    worth a reviewer's time.
 
@@ -37,8 +37,8 @@ says why. They are kept as a record and are not evidence about the current desig
 
 | Item | Authoritative version |
 |---|---|
-| Settlement rules | `SPEC_ES.md`, revision 8.4.4 (rules of 8.4) |
-| Byte-level rules | `ES8.md`, revision 8.4.4 (rules of 8.4; 8.4.1 to 8.4.4 change text only) |
+| Settlement rules | `SPEC_ES.md`, revision 8.4.5 (rules of 8.4) |
+| Byte-level rules | `ES8.md`, revision 8.4.5 (rules of 8.4; 8.4.1 to 8.4.5 change text only) |
 | Vectors (labelled 8.4 inside) | `es8_vectors.json`, md5 `b1d5ba385b671f9f9f9bff1ebab3081e` (26 scenarios, 59 attempts) |
 | Prototype | `es8.py` and `model_es.py`: 187 tests, 51 and 27 rule mutations caught |
 | Second implementation | `independent_go/`: 681/681 against the vectors above; 33,453 mutated attempts with no outcome or fee disagreement |
