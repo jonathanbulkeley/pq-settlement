@@ -63,6 +63,10 @@ M = {
     "8.5 settlement height range": ('if s > 0xFFFFFFFF:', 'if False:'),
     "8.5 re-escrow declares a bound": ('if d.cls == CLASS_R and d.commit_h == 0:', 'if False:'),
     "8.5 committed carriers carry only a signature": ('if any(len(c.vin[j].witness) != 1 for j in range(len(c.vin)) if j != uj):', 'if False:'),
+    # bare P2PK spending U (added after 8.5, in reply to the PWLR review)
+    "P2PK is an elliptic-curve input": ('return is_p2wpkh(spk) or is_p2pkh(spk) or is_p2pk(spk) or', 'return is_p2wpkh(spk) or is_p2pkh(spk) or'),
+    "P2PK signature checked": ('        ok = PublicKey(spk[1:-1]).verify(sig[:-1], legacy_sighash(tx, idx, spk, 1), hasher=None)', '        ok = True'),
+    "P2PK sighash type checked": ('    if sig[-1:] != b"\\x01":\n        raise Invalid("p2pk: wrong sighash type")', '    pass'),
     "8.5 settlement height in the hash": ('+ (u32(self.settle_h) if self.cls == CLASS_R else b""))', '+ b"")'),
 }
 here = pathlib.Path(__file__).parent

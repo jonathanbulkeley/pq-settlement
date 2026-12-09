@@ -11,8 +11,8 @@ from es8 import (CLASS_E3, CLASS_E5, CLASS_R, EV_CHALLENGE, EV_COMMIT, EV_NONE, 
                  EV_TAG, AnchorProof, Block, Chain, Descriptor, Invalid, Params, SoftForkViolation,
                  Tx, TxIn, TxOut, bip143_sighash, bip341_sighash, bundle, challenge_payload,
                  commit_leaf, e0_standin, e1_payload, e3_payload, e5_payload, escrow_ev,
-                 legacy_consensus_accepts, legacy_sighash, p2pkh, p2tr, p2wpkh, p2wsh, parse_tx,
-                 sign_e0, sign_p2pkh, sign_p2tr, sign_p2wpkh, sign_p2wsh_sig, taproot_tweak,
+                 legacy_consensus_accepts, legacy_sighash, p2pk, p2pkh, p2tr, p2wpkh, p2wsh, parse_tx,
+                 sign_e0, sign_p2pk, sign_p2pkh, sign_p2tr, sign_p2wpkh, sign_p2wsh_sig, taproot_tweak,
                  varbytes, u32, is_e0, check_change)
 import es8
 
@@ -93,6 +93,8 @@ def sign_all(tx, coins, u_keys, car_key):
             sign_p2wpkh(tx, j, key, coins[j][0])
         elif spk[:1] == b"\x76":
             sign_p2pkh(tx, j, key)
+        elif spk[-1:] == b"\xac" and len(spk) in (35, 67):
+            sign_p2pk(tx, j, key, spk)
         elif spk[:2] == b"\x51\x20":
             sign_p2tr(tx, j, key, coins)
     for j, (a, s) in enumerate(coins):
@@ -1700,3 +1702,91 @@ def test_85_reorg_changing_the_first_escrows_height_invalidates_the_old_re_escro
     with pytest.raises(Invalid, match="fixed by evidence"):
         ch.mine([c1])                                           # old s no longer matches
     ch.mine([challenge(t, d, tx_b, d_b, a_b, [reesc(ch, t, d, d_b)[0]], CAR_B)])
+
+
+# ================================================================== bare P2PK (the early coinbase form)
+
+P2PK_C = p2pk(ALICE.public_key.format())                      # 33-byte key
+P2PK_U = p2pk(ALICE.public_key.format(compressed=False))      # 65-byte key, as in early coinbases
+
+
+def test_p2pk_spend_after_the_trigger_without_evidence_is_invalid():
+    for pk in (P2PK_C, P2PK_U):
+        ch = chain(coins=((U, AMT, pk),))
+        ch.mine_to(P.T - 1)
+        tx = Tx([TxIn(*U)], [TxOut(AMT - 500, DEST_B)])
+        sign_all(tx, [(AMT, pk)], {0: ALICE}, CAR_A)
+        legacy_consensus_accepts(tx, [(AMT, pk)])                # valid to a node without the fork
+        with pytest.raises(Invalid, match="without evidence bundle"):
+            ch.mine([tx])
+
+
+@pytest.mark.parametrize("pk", [P2PK_C, P2PK_U], ids=["compressed", "uncompressed"])
+def test_p2pk_spend_before_the_trigger_is_ordinary(pk):
+    ch = chain(coins=((U, AMT, pk),))
+    ch.mine_to(10)
+    tx = Tx([TxIn(*U)], [TxOut(AMT - 500, DEST_B)])
+    sign_all(tx, [(AMT, pk)], {0: ALICE}, CAR_A)
+    ch.mine([tx])
+    assert any(c.spk == DEST_B for c in ch.node.utxos.values())
+
+
+def test_p2pk_u_escrows_with_untouched_scriptsig_and_settles_to_the_spender():
+    for pk in (P2PK_C, P2PK_U):
+        ch = chain(coins=((U, AMT, pk),))
+        ch.mine_to(P.T - 1)
+        tx, d = escrowing(U, CLASS_E5, DEST_B, u_spk=pk)
+        assert tx.vin[0].witness == [] and len(tx.vin[0].script_sig) in (71, 72, 73)
+        t = with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])
+        legacy_consensus_accepts(t, prevs(t))
+        ch.mine([t])
+        ch.mine_to(settle_height(ch, t, d) - 1)
+        ch.mine([settle(t, d)])
+        assert any(c.spk == DEST_B and c.amount == AMT for c in ch.node.utxos.values())
+
+
+@pytest.mark.parametrize("pk", [P2PK_C, P2PK_U], ids=["compressed", "uncompressed"])
+def test_p2pk_rescue_settles_immediately_and_reclaims_an_escrow(pk):
+    for direct in (True, False):
+        ch = chain(coins=((U, AMT, pk),))
+        ch.mine_to(10)
+        c = CARS.next(CAR_A)
+        tx = Tx([TxIn(*U), TxIn(*c)],
+                [TxOut(60_000, DEST_A), TxOut(39_000, pk), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+        sign_all(tx, [(AMT, pk), (CAR_AMT, e0_standin(CAR_A))], {0: ALICE}, CAR_A)
+        a = ch.anchor([leaf(tx)])[0]
+        ch.mine_to(P.T - 1)
+        if direct:
+            ch.mine([with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, dchange(tx)))])])
+        else:
+            t, d = escrowing(U, CLASS_E5, DEST_B, u_spk=pk, car_key=CAR_B)
+            t = with_bundle(t, [(0, EV_NONE, e5_payload(0, DEST_B))])
+            ch.mine([t])
+            ch.mine([challenge(t, d, tx, None, a, [TxOut(60_000, DEST_A), TxOut(39_000, pk)], CAR_A)])
+        assert any(c.spk == DEST_A and c.amount == 60_000 for c in ch.node.utxos.values())
+
+
+@pytest.mark.parametrize("pk", [P2PK_C, P2PK_U], ids=["compressed", "uncompressed"])
+def test_p2pk_e3_commitment_and_challenge(pk):
+    ch = chain(coins=((U, AMT, pk),))
+    ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch, dest=DEST_A, car_key=CAR_A, u_spk=pk)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B, u_spk=pk)
+    deep(ch, a_b)
+    sb = e3_spend(tx_b, d_b, a_b)
+    ch.mine([sb])
+    ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [reesc(ch, sb, d_b, d_a)[0]], CAR_A)])
+
+
+@pytest.mark.parametrize("pk", [P2PK_C, P2PK_U], ids=["compressed", "uncompressed"])
+def test_bad_p2pk_signature_on_u_is_invalid(pk):
+    ch = chain(coins=((U, AMT, pk),))
+    ch.mine_to(P.T - 1)
+    tx, _ = escrowing(U, CLASS_E5, DEST_B, u_spk=pk)
+    good = tx.vin[0].script_sig
+    tx.vin[0].script_sig = flip(good, 12)
+    with pytest.raises(Invalid, match="p2pk"):
+        ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+    tx.vin[0].script_sig = good[:-1] + b"\x81"                # only SIGHASH_ALL is modelled
+    with pytest.raises(Invalid, match="p2pk"):
+        ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])

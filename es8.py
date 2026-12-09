@@ -3,7 +3,7 @@ settlement, with the evidence carried in a carrier (post-quantum) input so that 
 stays valid under the rules of nodes that have not upgraded.
 
 Scope (stated so nothing is over-claimed):
-  * Inputs spending U: P2WPKH, P2WSH, Taproot key path and legacy P2PKH, each validated with
+  * Inputs spending U: P2WPKH, P2WSH, Taproot key path, legacy P2PKH and bare P2PK, each validated with
     its unchanged witness or scriptSig and unchanged signature hash.
   * Evidence: one bundle, the second witness item of a carrier input (a stand-in for the
     post-quantum output type, witness v4), with one entry per post-trigger elliptic-curve input.
@@ -758,6 +758,39 @@ def verify_p2pkh(tx: "Tx", idx: int, spk: bytes, witness: list):
         raise Invalid("p2pkh: bad signature")
 
 
+# ---- bare P2PK (SIGHASH_ALL): <33- or 65-byte pubkey> OP_CHECKSIG; scriptSig is one push
+
+def p2pk(pub: bytes) -> bytes:
+    return push(pub) + b"\xac"
+
+
+def is_p2pk(spk: bytes) -> bool:
+    return ((len(spk) == 35 and spk[0] == 0x21 and spk[34] == 0xac)
+            or (len(spk) == 67 and spk[0] == 0x41 and spk[66] == 0xac))
+
+
+def sign_p2pk(tx: "Tx", idx: int, key: PrivateKey, spk: bytes):
+    sig = ecdsa_sign(key, legacy_sighash(tx, idx, spk, 1)) + b"\x01"
+    tx.vin[idx].script_sig = push(sig)
+
+
+def verify_p2pk(tx: "Tx", idx: int, spk: bytes, witness: list):
+    if witness:
+        raise Invalid("p2pk: unexpected witness")
+    r = Reader(tx.vin[idx].script_sig)
+    n = r.take(1)[0]
+    sig = r.take(n)
+    r.end()
+    if sig[-1:] != b"\x01":
+        raise Invalid("p2pk: wrong sighash type")
+    try:
+        ok = PublicKey(spk[1:-1]).verify(sig[:-1], legacy_sighash(tx, idx, spk, 1), hasher=None)
+    except Exception:
+        ok = False
+    if not ok:
+        raise Invalid("p2pk: bad signature")
+
+
 def verify_input(tx: "Tx", idx: int, witness: list, prevouts: list):
     """Dispatch on the spent output's type; the input's own witness and script are untouched."""
     amount, spk = prevouts[idx]
@@ -769,12 +802,14 @@ def verify_input(tx: "Tx", idx: int, witness: list, prevouts: list):
         verify_p2tr_keypath(tx, idx, witness, prevouts)
     elif is_p2pkh(spk):
         verify_p2pkh(tx, idx, spk, witness)
+    elif is_p2pk(spk):
+        verify_p2pk(tx, idx, spk, witness)
     else:
         raise Invalid("prototype: unsupported input type")
 
 
 def is_ec(spk: bytes) -> bool:
-    return is_p2wpkh(spk) or is_p2pkh(spk) or (len(spk) == 34 and spk[:2] in (b"\x00\x20", b"\x51\x20"))
+    return is_p2wpkh(spk) or is_p2pkh(spk) or is_p2pk(spk) or (len(spk) == 34 and spk[:2] in (b"\x00\x20", b"\x51\x20"))
 
 
 # ------------------------------------------------------------------------- pre-fork rules
@@ -785,7 +820,7 @@ def legacy_consensus_accepts(tx: "Tx", prevouts: list) -> None:
     unknown witness versions (escrow v3, carrier v4) accept any witness. Raises Invalid."""
     for idx, i in enumerate(tx.vin):
         amount, spk = prevouts[idx]
-        if is_p2pkh(spk) or is_p2wpkh(spk) or (len(spk) == 34 and spk[:2] in (b"\x00\x20", b"\x51\x20")):
+        if is_p2pkh(spk) or is_p2pk(spk) or is_p2wpkh(spk) or (len(spk) == 34 and spk[:2] in (b"\x00\x20", b"\x51\x20")):
             verify_input(tx, idx, i.witness, prevouts)
         elif len(spk) == 34 and 0x52 <= spk[0] <= 0x60 and spk[1] == 0x20:
             continue                                     # unknown witness version: anything goes
@@ -872,6 +907,9 @@ REASONS = {
     "p2wpkh: witness must be <sig> <pubkey>": "SIG.P2WPKH_WITNESS",
     "p2wpkh: wrong key or sighash type": "SIG.P2WPKH_KEY",
     "p2wpkh: bad signature": "SIG.P2WPKH",
+    "p2pk: unexpected witness": "SIG.P2PK_WITNESS",
+    "p2pk: wrong sighash type": "SIG.P2PK_SIGHASH",
+    "p2pk: bad signature": "SIG.P2PK",
     "p2pkh: unexpected witness": "SIG.P2PKH_WITNESS",
     "p2pkh: wrong key or sighash type": "SIG.P2PKH_KEY",
     "p2pkh: bad signature": "SIG.P2PKH",

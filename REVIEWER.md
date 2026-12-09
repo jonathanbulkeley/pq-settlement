@@ -17,9 +17,9 @@ review, not a proposal ready for deployment.
 ## How to check the claims
 
     pip install pytest                  # coincurve optional; a pure-Python fallback is included
-    python3 -m pytest -q test_model_es.py test_es8.py      # 230 passed
+    python3 -m pytest -q test_model_es.py test_es8.py      # 240 passed
     python3 mutate_es.py                                   # 33/33 rule mutations caught
-    python3 mutate_es8.py                                  # 60/60 rule mutations caught
+    python3 mutate_es8.py                                  # 63/63 rule mutations caught
     python3 replay_vectors.py                              # 29 scenarios, 74 attempts, 0 mismatches
     md5sum es8_vectors.json                                # beb5a8d3216f8b7faf7210f04de484d0
     python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.4 steps)

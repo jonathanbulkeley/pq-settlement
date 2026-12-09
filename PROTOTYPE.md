@@ -23,9 +23,9 @@ Expected results for revision 8.5 (9 December 2026), with either backend:
 | Check | Result |
 |---|---|
 | `test_model_es.py` | 102 passed |
-| `test_es8.py` | 128 passed |
+| `test_es8.py` | 138 passed |
 | `mutate_es.py` | 33/33 killed |
-| `mutate_es8.py` | 60/60 killed |
+| `mutate_es8.py` | 63/63 killed |
 | `replay_vectors.py` | 29 scenarios, 74 attempts, 0 mismatches |
 | `es8_vectors.json` md5 | beb5a8d3216f8b7faf7210f04de484d0 |
 
