@@ -80,9 +80,10 @@ class EscrowMeta:          # ES3: what an escrow output commits to
     outpoint: tuple
     prev_value: int
     prev_script: Key
-    cls: str               # "E3" or "E5"
+    cls: str               # "E3", "E5", or "R" (re-escrow created by an E3 challenge, revision 8.5)
     dest: Key              # spender's destination D_s
-    commit_h: Optional[int] = None   # E3: declared bound on the commitment's height (else None)
+    commit_h: Optional[int] = None   # E3/R: declared bound on the commitment's height (else None)
+    settle_h: Optional[int] = None   # R only: settlement height inherited from the escrow it replaced
 
 
 @dataclass(frozen=True)
@@ -273,15 +274,20 @@ def classify_and_check(tx: Tx, v: View, w: World, p: Params, h: int):
 
         if out.escrow is not None:                         # ES5 / ES6
             m, e = out.escrow, coin.height
-            if h < e + p.W:
+            s = m.settle_h if m.cls == "R" else e + p.W   # revision 8.5: settlement height
+            if h < s:
                 ev = inp.evidence
                 if isinstance(ev, ChallengeCommit):
                     c = ev.committed
                     check_anchor(v, ev.anchor, H("commit", c.hash))
+                    # model limitation: committed transactions here have the single input U.
+                    # The byte-level rules (ES8 §8) allow U plus carrier inputs; that case is
+                    # tested only in es8.py, not in this model.
                     if c.inputs != (m.outpoint,):
                         raise Invalid("O4: challenge needs a single-input committed tx for this outpoint")
                     ca = ev.anchor.height
-                    if T is None or ca >= T:               # E3 evidence
+                    e3 = T is None or ca >= T
+                    if e3:                                 # E3 evidence
                         # priority is the committed tx's declared bound, checked against its anchor
                         bounds = {o.escrow.commit_h for o in c.outputs if o.escrow}
                         if len(bounds) != 1 or None in bounds:
@@ -289,7 +295,7 @@ def classify_and_check(tx: Tx, v: View, w: World, p: Params, h: int):
                         bound = bounds.pop()
                         if ca > bound:
                             raise Invalid("E3 evidence anchored above its declared bound")
-                        if m.cls == "E3":
+                        if m.cls in ("E3", "R"):
                             # older commitment wins: strictly lower declared bound
                             if bound >= m.commit_h:
                                 raise Invalid("E3 challenge must be strictly older than the escrow's commitment")
@@ -297,8 +303,24 @@ def classify_and_check(tx: Tx, v: View, w: World, p: Params, h: int):
                             raise Invalid("E3 challenge commitment not k blocks older than the escrow")
                     if not w.can_sign(c.signer, m.prev_script, ca):
                         raise Invalid("committed tx could not have been signed when committed")
-                    # an escrow output in the committed tx means "pay its destination"
-                    outs = [Out(o.value, o.escrow.dest) if o.escrow else o for o in c.outputs]
+                    # revision 8.5: an E3 challenge re-escrows with the same settlement height
+                    # (8.4.5 paid the committed escrow output's destination directly, which let a
+                    # spender challenge his own escrow and finish at once)
+                    outs = []
+                    for o in c.outputs:
+                        if o.escrow is None:
+                            outs.append(o)
+                            continue
+                        if not e3:
+                            raise Invalid("E1 evidence: no escrow outputs allowed")
+                        ce = o.escrow
+                        if (ce.cls != "E3" or (ce.outpoint, ce.prev_value, ce.prev_script)
+                                != (m.outpoint, m.prev_value, m.prev_script)):
+                            raise Invalid("E3 evidence: committed escrow does not match E's U")
+                        if o.value != m.prev_value:
+                            raise Invalid("E3 evidence: committed escrow output is not worth U's amount")
+                        outs.append(Out(m.prev_value, None, EscrowMeta(
+                            m.outpoint, m.prev_value, m.prev_script, "R", ce.dest, ce.commit_h, s)))
                     if sum(o.value for o in outs) > m.prev_value:
                         raise Invalid("committed outputs exceed the escrowed value")
                     required += outs
@@ -310,7 +332,7 @@ def classify_and_check(tx: Tx, v: View, w: World, p: Params, h: int):
                     raise Invalid("escrow spent before W without valid challenge evidence")
             else:
                 if inp.evidence is not None:
-                    raise Invalid("challenge after the window")
+                    raise Invalid("challenge after the window (at or after the settlement height)")
                 required.append(Out(m.prev_value, m.dest))
                 req_value += m.prev_value
             continue
@@ -349,8 +371,14 @@ def classify_and_check(tx: Tx, v: View, w: World, p: Params, h: int):
         else:
             raise Invalid("unknown evidence")
 
-    # outputs: escrow outputs must match escrowed inputs one to one (ES3)
+    # outputs: re-escrows required by E3 challenges are matched first (revision 8.5);
+    # the remaining escrow outputs must match escrowed inputs one to one (ES3)
     escrow_outs = [o for o in tx.outputs if o.escrow is not None]
+    for r in [r for r in required if r.escrow is not None]:
+        if r not in escrow_outs:
+            raise Invalid("required re-escrow output is missing")
+        escrow_outs.remove(r)
+        required.remove(r)
     if len(escrow_outs) != len(escrowed):
         raise Invalid("ES3: one escrow output per escrowed input, and no others")
     for o in escrow_outs:

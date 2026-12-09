@@ -1,4 +1,4 @@
-# Model and ES8 prototype: files and expected results (revision 8.4.5)
+# Model and ES8 prototype: files and expected results (revision 8.5)
 
 The normative texts are `ES8.md` (byte level) and `SPEC_ES.md` (settlement rules). Everything else is
 an implementation of them; where the code and the texts disagree, that is a bug to report.
@@ -18,18 +18,23 @@ No network access is needed. `secp.py` uses coincurve when installed and otherwi
 secp256k1 (slow, not constant-time, test use only). `ES8_PURE=1` forces the fallback.
 `python3 -c "import secp; secp.check_fallback()"` compares the two when coincurve is present.
 
-Expected results on 6 December 2026, with either backend:
+Expected results for revision 8.5 (9 December 2026), with either backend:
 
 | Check | Result |
 |---|---|
-| `test_model_es.py` | 82 passed |
-| `test_es8.py` | 105 passed |
-| `mutate_es.py` | 27/27 killed |
-| `mutate_es8.py` | 51/51 killed |
-| `es8_vectors.json` md5 | b1d5ba385b671f9f9f9bff1ebab3081e |
+| `test_model_es.py` | 102 passed |
+| `test_es8.py` | 128 passed |
+| `mutate_es.py` | 33/33 killed |
+| `mutate_es8.py` | 60/60 killed |
+| `replay_vectors.py` | 29 scenarios, 74 attempts, 0 mismatches |
+| `es8_vectors.json` md5 | beb5a8d3216f8b7faf7210f04de484d0 |
+
+Revision 8.4.5 (tag `v8.4.5`) gave 82, 105, 27/27, 51/51 and md5 b1d5ba385b671f9f9f9bff1ebab3081e.
+The abstract model represents a committed transaction as spending U alone; multi-input committed
+transactions are tested only in `test_es8.py`.
 
 `realnode_check.py <path to bitcoind>` runs an unmodified Bitcoin Core node on regtest; results
-from v32.1 are in `realnode_results.json`.
+from v32.1 are in `realnode_results.json`. They are from revision 8.4; the run has not yet been repeated for 8.5.
 
 ## Files
 

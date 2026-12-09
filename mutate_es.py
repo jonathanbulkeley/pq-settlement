@@ -3,7 +3,7 @@ import pathlib, subprocess, sys, shutil, tempfile
 SRC = pathlib.Path(__file__).with_name("model_es.py").read_text()
 MUTANTS = {
     "ES4 no fee from escrow": ('if sum(o.value for o in rest) > regular_in:', 'if False:'),
-    "E3 evidence classified after T": ('if T is None or ca >= T:               # E3 evidence', 'if False:'),
+    "E3 evidence classified after T": ('e3 = T is None or ca >= T', 'e3 = False'),
     "E3 challenge k-older": ('elif bound > e - p.k:', 'elif False:'),
     "E3 spend k-old": ('if ca > h - p.k:', 'if False:'),
     "commit signer at commit time": ('if not w.can_sign(inp.signer, key, ca):', 'if False:'),
@@ -29,6 +29,14 @@ MUTANTS = {
     "challenge before W only": ('if inp.evidence is not None:', 'if False:'),
     "anchor verifies": ('if a.leaf != leaf or leaf not in a.leaves or v.header(a.height) != H("root", a.leaves):', 'if False:'),
     "O4 single-input committed": ('if c.inputs != (m.outpoint,):', 'if False:'),
+    # revision 8.5: E3 challenges re-escrow with the inherited settlement height
+    "8.5 settlement height inherited": ('s = m.settle_h if m.cls == "R" else e + p.W', 's = e + p.W'),
+    "8.5 re-escrow challenged as E3": ('if m.cls in ("E3", "R"):', 'if m.cls == "E3":'),
+    "8.5 E3 challenge re-escrows": ('outs.append(Out(m.prev_value, None, EscrowMeta(\n                            m.outpoint, m.prev_value, m.prev_script, "R", ce.dest, ce.commit_h, s)))',
+                                    'outs.append(Out(m.prev_value, ce.dest))'),
+    "8.5 committed escrow worth U": ('if o.value != m.prev_value:', 'if False:'),
+    "8.5 committed escrow names E's U": ("if (ce.cls != \"E3\" or (ce.outpoint, ce.prev_value, ce.prev_script)\n                                != (m.outpoint, m.prev_value, m.prev_script)):", 'if False:'),
+    "8.5 required re-escrow present": ('if r not in escrow_outs:', 'if False:'),
 }
 here = pathlib.Path(__file__).parent
 survivors = []

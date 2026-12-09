@@ -197,13 +197,14 @@ def op_return(data: bytes) -> bytes:
 
 # ------------------------------------------------------------------------- ES8 structures
 
-CLASS_E3, CLASS_E5 = 0x03, 0x05
+CLASS_E3, CLASS_E5, CLASS_R = 0x03, 0x05, 0x13   # 0x13: re-escrow (revision 8.5)
 
 
 @dataclass(frozen=True)
 class Descriptor:
-    """ES8 §3. Serialized: txid(32) vout(4) amount(8) prev_spk(var) class(1) dest_spk(var)
-    commit_h(4). commit_h is 0 for E5 and the declared bound for E3."""
+    """ES8 §4. Serialized: txid(32) vout(4) amount(8) prev_spk(var) class(1) dest_spk(var)
+    commit_h(4), and for class 0x13 only settle_h(4). commit_h is 0 for E5 and the declared bound
+    for E3 and re-escrows; settle_h is the settlement height a re-escrow inherited (revision 8.5)."""
     txid: bytes
     vout: int
     amount: int
@@ -211,18 +212,25 @@ class Descriptor:
     cls: int
     dest_spk: bytes
     commit_h: int
+    settle_h: int = 0
 
     def ser(self) -> bytes:
         return (self.txid + u32(self.vout) + u64(self.amount) + varbytes(self.prev_spk)
-                + bytes([self.cls]) + varbytes(self.dest_spk) + u32(self.commit_h))
+                + bytes([self.cls]) + varbytes(self.dest_spk) + u32(self.commit_h)
+                + (u32(self.settle_h) if self.cls == CLASS_R else b""))
 
     @staticmethod
     def parse(b: bytes) -> "Descriptor":
         r = Reader(b)
         d = Descriptor(r.take(32), r.u32(), r.u64(), r.var(), r.take(1)[0], r.var(), r.u32())
+        if d.cls == CLASS_R:
+            d = Descriptor(d.txid, d.vout, d.amount, d.prev_spk, d.cls, d.dest_spk, d.commit_h,
+                           r.u32())
         r.end()
-        if d.cls not in (CLASS_E3, CLASS_E5):
+        if d.cls not in (CLASS_E3, CLASS_E5, CLASS_R):
             raise Invalid("descriptor: unknown class")
+        if d.cls == CLASS_R and d.commit_h == 0:
+            raise Invalid("descriptor: a re-escrow must declare a bound")
         if d.cls == CLASS_E5 and d.commit_h != 0:
             raise Invalid("descriptor: an E5 escrow declares no commitment bound")
         if d.cls == CLASS_E3 and d.commit_h == 0:
@@ -830,6 +838,7 @@ REASONS = {
     "descriptor: unknown class": "DESC.CLASS",
     "descriptor: an E5 escrow declares no commitment bound": "DESC.E5_BOUND",
     "descriptor: an E3 escrow must declare a bound": "DESC.E3_BOUND",
+    "descriptor: a re-escrow must declare a bound": "DESC.E13_BOUND",
     "anchor: inner position out of range": "ANCHOR.INNER_POSITION",
     "anchor: outer position out of range": "ANCHOR.OUTER_POSITION",
     "anchor: no header at that height": "ANCHOR.NO_HEADER",
@@ -895,6 +904,9 @@ REASONS = {
     "E3 challenge commitment not k blocks older than the escrow": "CHAL.E3_NOT_K_OLDER",
     "E1 evidence: no escrow outputs or descriptor allowed": "CHAL.E1_ESCROW",
     "committed outputs exceed the escrowed value": "CHAL.OUTPUTS_EXCEED",
+    "E3 evidence: committed escrow does not name E's U": "CHAL.E3_U_MISMATCH",
+    "E3 evidence: committed escrow output is not worth U's amount": "CHAL.E3_ESCROW_VALUE",
+    "re-escrow: settlement height does not fit in 32 bits": "ALLOC.REESCROW_HEIGHT_RANGE",
 }
 
 
@@ -1019,14 +1031,15 @@ class Node:
                 if d.spk() != spk or d.amount != amount:
                     raise Invalid("escrow spend: descriptor does not match the escrow output")
                 e = coin.height
+                s = d.settle_h if d.cls == CLASS_R else e + p.W    # revision 8.5 (ES8 §7)
                 if kind == EV_SETTLE:
-                    if h < e + p.W:
+                    if h < s:
                         raise Invalid("settlement before W")
                     required.append((d.amount, d.dest_spk))
                 else:
-                    if h >= e + p.W:
+                    if h >= s:
                         raise Invalid("challenge after the window")
-                    required += self._challenge(d, pl[1], pl[2], pl[3], pl[4], pl[5], e, T)
+                    required += self._challenge(d, pl[1], pl[2], pl[3], pl[4], pl[5], e, T, s)
                 continue
             if is_e0(spk):
                 free_in += amount
@@ -1069,14 +1082,14 @@ class Node:
             if oi >= len(tx.vout) or (tx.vout[oi].value, tx.vout[oi].spk) != (amt, s):
                 raise Invalid("ES3: escrow output does not match its input")
             rest.remove(oi)
-        for oi in rest:
-            if is_escrow(tx.vout[oi].spk):
-                raise Invalid("ES3: escrow output without an escrowed input")
-        for amt, s in required:
+        for amt, s in required:          # includes 0x13 re-escrow pairs (revision 8.5)
             hit = next((oi for oi in rest if (tx.vout[oi].value, tx.vout[oi].spk) == (amt, s)), None)
             if hit is None:
                 raise Invalid("output fixed by evidence is missing")
             rest.remove(hit)
+        for oi in rest:                  # any escrow-form output left after matching (ES8 §4, §9)
+            if is_escrow(tx.vout[oi].spk):
+                raise Invalid("ES3: escrow output without an escrowed input")
         free_out = sum(tx.vout[oi].value for oi in rest)
         escrow_in = sum(a for a, s in prevouts if is_escrow(s))
         if free_out > free_in or sum(a for a, _ in required) > escrow_in:
@@ -1090,7 +1103,7 @@ class Node:
         return sum(a for a, _ in prevouts) - sum(o.value for o in tx.vout)
 
     def _challenge(self, d: Descriptor, ctx_b: bytes, cdesc_b: bytes, other: list,
-                   change: tuple, a: AnchorProof, e: int, T: Optional[int]):
+                   change: tuple, a: AnchorProof, e: int, T: Optional[int], s: int):
         p = self.p
         c = parse_tx(ctx_b)
         u = [j for j, i in enumerate(c.vin) if (i.txid, i.vout) == (d.txid, d.vout)]
@@ -1104,7 +1117,9 @@ class Node:
             cprev.append((d.amount, d.prev_spk) if j == uj else next(it))
         if any(not is_e0(s) for j, (_, s) in enumerate(cprev) if j != uj):
             raise Invalid("O4: committed tx's only elliptic-curve input must be U")
-        if any(len(i.witness) == 2 and i.witness[1][:4] == EV_TAG for i in c.vin):
+        # revision 8.5: the committed form strips every carrier to <sig>, so each carrier input of
+        # a committed tx must have exactly one witness item (no bundle in any position)
+        if any(len(c.vin[j].witness) != 1 for j in range(len(c.vin)) if j != uj):
             raise Invalid("committed tx must be given without its evidence")
         verify_input(c, uj, c.vin[uj].witness, cprev)        # U's signature, U's prevout
         check_change(c, cprev, change, [j for j in range(len(c.vin)) if j != uj])
@@ -1115,17 +1130,24 @@ class Node:
             if not cdesc_b:
                 raise Invalid("E3 evidence must declare one commitment bound")
             cd = Descriptor.parse(cdesc_b)
-            if (len(esc) != 1 or cd.cls != CLASS_E3 or outs[esc[0]][1] != cd.spk()
-                    or (cd.txid, cd.vout) != (d.txid, d.vout)):
+            if len(esc) != 1 or cd.cls != CLASS_E3 or outs[esc[0]][1] != cd.spk():   # §8 step 1
                 raise Invalid("E3 evidence must declare one commitment bound")
-            if a.height > cd.commit_h:
+            if a.height > cd.commit_h:                                             # step 2
                 raise Invalid("E3 evidence anchored above its declared bound")
-            if d.cls == CLASS_E3:
+            if (cd.txid, cd.vout, cd.amount, cd.prev_spk) != (d.txid, d.vout, d.amount, d.prev_spk):
+                raise Invalid("E3 evidence: committed escrow does not name E's U")  # step 3
+            if d.cls in (CLASS_E3, CLASS_R):                                       # step 4
                 if cd.commit_h >= d.commit_h:
                     raise Invalid("E3 challenge must be strictly older than the escrow's commitment")
             elif cd.commit_h > e - p.k:
                 raise Invalid("E3 challenge commitment not k blocks older than the escrow")
-            outs[esc[0]] = (outs[esc[0]][0], cd.dest_spk)
+            if outs[esc[0]][0] != d.amount:                                        # step 5
+                raise Invalid("E3 evidence: committed escrow output is not worth U's amount")
+            if s > 0xFFFFFFFF:                                                     # step 6
+                raise Invalid("re-escrow: settlement height does not fit in 32 bits")
+            rd = Descriptor(d.txid, d.vout, d.amount, d.prev_spk, CLASS_R,           # step 7
+                            cd.dest_spk, cd.commit_h, s)
+            outs[esc[0]] = (d.amount, rd.spk())
         else:
             if cdesc_b or esc:
                 raise Invalid("E1 evidence: no escrow outputs or descriptor allowed")

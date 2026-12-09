@@ -1,5 +1,7 @@
 # ES8 revision 8.4 — independent Go implementation (stages 1–4)
 
+**Revision note (9 December 2026).** This implementation follows revision 8.4. Revision 8.5 changes one rule it does not implement: an E3 challenge pays into a re-escrow (class 0x13) with the original settlement height instead of paying its destination directly. Until it is updated from the 8.5 text, it rejects valid 8.5 challenges and will not match the 8.5 vectors in `../es8_vectors.json`; it matches the revision 8.4 vectors in its own folder.
+
 This package updates the independently developed Go implementation from the normative ES8 revision 8.4 text. The implementation changes were made from `ES8.md` before running the revision 8.4 scenario vectors. The uploaded `es8_vectors.json` has MD5 `b1d5ba385b671f9f9f9bff1ebab3081e`.
 
 ## Run

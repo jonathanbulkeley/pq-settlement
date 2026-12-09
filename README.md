@@ -13,11 +13,15 @@ signature scheme to add, but what consensus does with coins whose owners never m
 It needs a post-quantum output type to exist (for example BIP-360) and is compatible with
 the hash-based signature work under way.
 
+## Revision 8.5 (draft, 9 December 2026)
+
+Revision 8.5 fixes a flaw found on 8 December 2026: under 8.4.5 a spender could challenge his own escrow with his own post-trigger commitment and settle in the next block, which defeated pre-trigger evidence and lower declared bounds. In 8.5 such a challenge moves the coins into a new escrow that ends at the same height (`ES8.md` §8–§9). The Python model and prototype implement 8.5: 230 tests, every rule mutation caught (33 and 60), 29 vector scenarios replayed with no mismatches; an outside reviewer reproduced the tests and vectors. **Not yet done for 8.5:** an independent implementation (the Go implementation in `independent_go/` implements 8.4 and has not been updated, so it rejects valid 8.5 challenges), and the real-node check against an unmodified Bitcoin Core node (`realnode_results.json` is from 8.4). 8.5 is not frozen until both pass.
+
 ## Read in this order
 
 1. `docs/STRAWMAN.md`: the whole migration (four phases, three gates) and why no freeze.
 2. `SPEC_ES.md`: the settlement rules for Phase 4 (classes E0 to E5).
-3. `ES8.md`: byte-level rules, revision 8.4.5, frozen; one independent implementation has passed.
+3. `ES8.md`: byte-level rules, revision 8.5 (draft); one independent implementation passed revision 8.4.
 4. `REVIEWER.md`: how to check every claim, what is and is not shown, and the questions most
    worth a reviewer's time.
 
@@ -28,20 +32,21 @@ says why. They are kept as a record and are not evidence about the current desig
 ## Check it in ten minutes
 
     pip install pytest
-    python3 -m pytest -q test_model_es.py test_es8.py      # 187 passed
-    python3 replay_vectors.py                              # 26 scenarios, 59 attempts, 0 mismatches
-    python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest
-    cd independent_go && go run . .                       # second implementation: 681 PASS
+    python3 -m pytest -q test_model_es.py test_es8.py      # 230 passed
+    python3 replay_vectors.py                              # 29 scenarios, 74 attempts, 0 mismatches
+    python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (8.4 steps)
+    cd independent_go && go run . .                       # second implementation (revision 8.4)
+    ./run_all.sh                                           # tests, replay, vector regeneration and both mutation runs
 
 ## Release status
 
 | Item | Authoritative version |
 |---|---|
-| Settlement rules | `SPEC_ES.md`, revision 8.4.5 (rules of 8.4) |
-| Byte-level rules | `ES8.md`, revision 8.4.5 (rules of 8.4; 8.4.1 to 8.4.5 change text only) |
-| Vectors (labelled 8.4 inside) | `es8_vectors.json`, md5 `b1d5ba385b671f9f9f9bff1ebab3081e` (26 scenarios, 59 attempts) |
-| Prototype | `es8.py` and `model_es.py`: 187 tests, 51 and 27 rule mutations caught |
-| Second implementation | `independent_go/`: 681/681 against the vectors above; 33,453 mutated attempts with no outcome or fee disagreement |
+| Settlement rules | `SPEC_ES.md`, revision 8.5 (draft) |
+| Byte-level rules | `ES8.md`, revision 8.5 (draft; not frozen until the Go round and real-node check are repeated) |
+| Vectors | `es8_vectors.json`, labelled 8.5, md5 `beb5a8d3216f8b7faf7210f04de484d0` (29 scenarios, 74 attempts) |
+| Prototype | `es8.py` and `model_es.py`: 230 tests, 60 and 33 rule mutations caught |
+| Second implementation | `independent_go/`: revision 8.4 only: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Not yet updated for 8.5 |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
 
 The tests cover the classes E1, E3 and E5 on P2WPKH, P2WSH, Taproot key-path and legacy P2PKH
@@ -51,13 +56,18 @@ elsewhere they use the prototype's model of today's script rules.
 
 ## Status, stated plainly
 
-- Two implementations, the Python prototype and an independent Go implementation written
-  from `ES8.md` alone, agree on every vector and on every outcome and fee across about 56,000
-  mutated transactions (`DIFFERENTIAL.md`).
+- For revision 8.4, two implementations, the Python prototype and an independent Go
+  implementation written from `ES8.md` alone, agreed on every vector and on every outcome and
+  fee across about 56,000 mutated transactions (`DIFFERENTIAL.md`). That agreement did not
+  reveal the self-challenge flaw, because both followed the same flawed text; 8.5 fixes it, and
+  the Go round has to be repeated.
+- For revision 8.5, the Python model and prototype pass 230 tests; an outside reviewer
+  reproduced the tests, the vector replay and the vector file.
 - Every vector is checked against the prototype's model of today's script rules, and selected
   transaction types (an E3 spend and challenge, an E5 theft of a legacy coin and its settlement,
   an E1 rescue, commitment transactions, and an unnamed escrow output) were also run on an
-  unmodified Bitcoin Core v32.1 node on regtest. In every case the new rules only tighten.
+  unmodified Bitcoin Core v32.1 node on regtest (revision 8.4; to be repeated for 8.5). In every
+  case the new rules only tighten.
 - Not done: an implementation of Phase 4 in Bitcoin Core, Taproot script-path spends,
   the E2 (PACT) class, relay and package-relay policy, and review by people. That last one is
   the point of publishing.

@@ -42,8 +42,8 @@ M = {
     "same escrow output twice": ('if out_index in escrow_need:', 'if False:'),
     "evidence-fixed outputs": ('if hit is None:', 'if False:'),
     "ES4 accounting": ('if free_out > free_in or sum(a for a, _ in required) > escrow_in:', 'if False:'),
-    "settle only after W": ('if h < e + p.W:', 'if False:'),
-    "challenge only before W": ('if h >= e + p.W:', 'if False:'),
+    "settle only after W": ('if h < s:\n                        raise Invalid("settlement', 'if False:\n                        raise Invalid("settlement'),
+    "challenge only before W": ('if h >= s:', 'if False:'),
     "descriptor hashes to E": ('if d.spk() != spk or d.amount != amount:', 'if d.amount != amount:'),
     "U signature verified": ('verify_input(tx, idx, i.witness, prevouts)       # untouched', 'pass  # untouched'),
     "p2wpkh signature": ('if not ok:\n        raise Invalid("p2wpkh: bad signature")', 'if False:\n        raise Invalid("p2wpkh: bad signature")'),
@@ -54,6 +54,16 @@ M = {
     "trigger from canary": ('            if self.headers[h][1]:', '            if False:'),
     "unnamed escrow output, every transaction": ('            if is_escrow(tx.vout[oi].spk):', '            if is_escrow(tx.vout[oi].spk) and after_T and ec_idx and not any(is_escrow(s) for _, s in prevouts):'),
     "trigger above 32 bits is none": ('return t if t <= 0xFFFFFFFF else None', 'return t'),
+    # revision 8.5: E3 challenges re-escrow with the inherited settlement height
+    "8.5 settlement height inherited": ('s = d.settle_h if d.cls == CLASS_R else e + p.W', 's = e + p.W'),
+    "8.5 re-escrow challenged as E3": ('if d.cls in (CLASS_E3, CLASS_R):', 'if d.cls == CLASS_E3:'),
+    "8.5 E3 challenge re-escrows": ('outs[esc[0]] = (d.amount, rd.spk())', 'outs[esc[0]] = (d.amount, cd.dest_spk)'),
+    "8.5 committed escrow worth U": ('if outs[esc[0]][0] != d.amount:', 'if False:'),
+    "8.5 committed escrow names E's U": ('if (cd.txid, cd.vout, cd.amount, cd.prev_spk) != (d.txid, d.vout, d.amount, d.prev_spk):', 'if False:'),
+    "8.5 settlement height range": ('if s > 0xFFFFFFFF:', 'if False:'),
+    "8.5 re-escrow declares a bound": ('if d.cls == CLASS_R and d.commit_h == 0:', 'if False:'),
+    "8.5 committed carriers carry only a signature": ('if any(len(c.vin[j].witness) != 1 for j in range(len(c.vin)) if j != uj):', 'if False:'),
+    "8.5 settlement height in the hash": ('+ (u32(self.settle_h) if self.cls == CLASS_R else b""))', '+ b"")'),
 }
 here = pathlib.Path(__file__).parent
 alive = []

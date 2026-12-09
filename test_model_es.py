@@ -25,6 +25,8 @@ def fresh_world(coins=((A, 100), (AE, 100))):
     w.give("dave", DAVE_PQ)
     w.quantum["bob"] = P.T                   # capability dated at the trigger
     c = Chain(P, w)
+    global _C
+    _C = c                                   # used by the revision 8.5 challenge helpers
     fund = Tx([], [Out(v, k) for k, v in coins] + [Out(1000, SPONSOR)], coinbase=True)
     c.mine([fund])
     ops = [(fund.txid, i) for i in range(len(coins))]
@@ -314,7 +316,45 @@ def e3_spend(tx, anc):
 
 
 def paid(tx):
-    return [Out(o.value, o.escrow.dest) if o.escrow else o for o in tx.outputs]
+    """Outputs a challenge with E1 evidence must pay (an E1 committed tx has no escrow output)."""
+    assert not any(o.escrow for o in tx.outputs), "use reescrowed() for E3 evidence"
+    return list(tx.outputs)
+
+
+def settle_h(c, op):
+    coin = c.node.utxos[op]
+    m = coin.out.escrow
+    return m.settle_h if m.cls == "R" else coin.height + P.W
+
+
+def reescrowed(committed_tx, escrow_op, c=None):
+    """Revision 8.5: outputs an E3 challenge of `escrow_op` must pay. The committed escrow output
+    becomes a re-escrow with the challenger's bound and destination and the same settlement height."""
+    c = c or _C
+    m = c.node.utxos[escrow_op].out.escrow
+    s = settle_h(c, escrow_op)
+    return [Out(m.prev_value, None, EscrowMeta(m.outpoint, m.prev_value, m.prev_script, "R",
+                                               o.escrow.dest, o.escrow.commit_h, s))
+            if o.escrow else o for o in committed_tx.outputs]
+
+
+def settle_coin(c, u_op):
+    """Find the active escrow of coin U and settle it (revision 8.5)."""
+    [op] = [op for op, cn in c.node.utxos.items() if cn.out.escrow and cn.out.escrow.outpoint == u_op]
+    return settle_op(c, op)
+
+
+def settle(c, tx, i=0):
+    return settle_op(c, (tx.txid, i))
+
+
+def settle_op(c, op):
+    """Mine to the escrow's settlement height and settle it to its destination."""
+    m = c.node.utxos[op].out.escrow
+    c.mine_to(settle_h(c, op))
+    st = Tx([Input(op)], [Out(m.prev_value, m.dest)])
+    c.mine([st])
+    return st
 
 
 def test_hidden_key_thief_cannot_precommit_without_pubkey():
@@ -344,7 +384,8 @@ def test_hidden_key_race_owner_wins_with_her_commitment():
     c.w.expose(A, c.h + 1)                       # owner's broadcast reveals the key
     t = theft(a, 100, A)
     c.mine([t])
-    c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx.committed("alice"), anc))], paid(tx))])
+    c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx.committed("alice"), anc))], reescrowed(tx, esc(t)))])
+    settle_coin(c, a)
     assert c.node.balance(ALICE_PQ) == 100
 
 
@@ -352,7 +393,7 @@ def test_hidden_key_race_owner_wins_with_her_commitment():
 
 def e3_challenge(owner_tx, owner_anc, escrow_tx, signer="alice"):
     return Tx([Input(esc(escrow_tx), None, ChallengeCommit(owner_tx.committed(signer), owner_anc))],
-              paid(owner_tx))
+              reescrowed(owner_tx, esc(escrow_tx)))
 
 
 def test_owner_e3_vs_attacker_e3_after_key_revelation():
@@ -368,6 +409,7 @@ def test_owner_e3_vs_attacker_e3_after_key_revelation():
     sb = e3_spend(tx_b, anc_b)
     c.mine([sb])
     c.mine([e3_challenge(tx_a, anc_a, sb)])
+    settle_coin(c, a)                  # revision 8.5: the challenge re-escrows; settle it
     assert c.node.balance(ALICE_PQ) == 100 and c.node.balance(BOB_PQ) == 0
 
 
@@ -385,6 +427,7 @@ def test_attacker_e3_confirms_before_owner_has_broadcast():
     sm = e3_spend(tx_m, anc_m)
     c.mine([sm])
     c.mine([e3_challenge(tx_a, anc_a, sm)])
+    settle_coin(c, a)                  # revision 8.5: the challenge re-escrows; settle it
     assert c.node.balance(ALICE_PQ) == 100
 
 
@@ -414,6 +457,7 @@ def test_older_attacker_commitment_wins_whatever_the_confirmation_order():
     sa = e3_spend(tx_a, anc_a)
     c.mine([sa])                                                        # alice confirms first
     c.mine([e3_challenge(tx_b, anc_b, sa, signer="bob")])
+    settle_coin(c, ae)                  # revision 8.5: the challenge re-escrows; settle it
     assert c.node.balance(BOB_PQ) == 100 and c.node.balance(ALICE_PQ) == 0
 
 
@@ -561,7 +605,8 @@ def test_R3_key_stolen_after_owners_commitment_owner_wins():
     c.w.give("mallory", Key("mallory_pq", "PQ"))
     t = theft(a, 100, A, thief="mallory", dest=Key("mallory_pq", "PQ"))
     c.mine([t])
-    c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx.committed("alice"), anc))], paid(tx))])
+    c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx.committed("alice"), anc))], reescrowed(tx, esc(t)))])
+    settle_coin(c, a)
     assert c.node.balance(ALICE_PQ) == 100
 
 
@@ -708,7 +753,7 @@ def test_commitment_made_after_the_theft_cannot_challenge_it():
     c.mine([t])
     tx, anc = commit_spend(c, ae, AE)               # alice commits only after the theft
     with pytest.raises(Invalid, match="k blocks older"):
-        c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx.committed("alice"), anc))], paid(tx))])
+        c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx.committed("alice"), anc))], reescrowed(tx, esc(t)))])
 
 
 def test_squatters_commitment_cannot_challenge():
@@ -719,7 +764,7 @@ def test_squatters_commitment_cannot_challenge():
     t = theft(ae, 100, AE)
     c.mine([t])
     with pytest.raises(Invalid, match="could not have been signed"):
-        c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx.committed("carol"), anc))], paid(tx))])
+        c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx.committed("carol"), anc))], reescrowed(tx, esc(t)))])
 
 
 def test_pact_made_by_someone_without_the_key_is_rejected():
@@ -866,6 +911,7 @@ def test_same_commitment_in_two_blocks_priority_is_the_declared_bound():
     with pytest.raises(Invalid, match="above its declared bound"):
         c.mine([e3_challenge(tx_a, late, sb)])
     c.mine([e3_challenge(tx_a, early, sb)])
+    settle_coin(c, ae)                  # revision 8.5: the challenge re-escrows; settle it
     assert c.node.balance(ALICE_PQ) == 100
 
 
@@ -896,7 +942,7 @@ def test_challenge_with_a_committed_tx_altered_in_one_field_fails(field, value):
                                                                                 **{field: value}))])
     with pytest.raises(Invalid, match="anchor proof"):
         c.mine([Tx([Input(esc(t), None, ChallengeCommit(altered.committed("alice"), anc_a))],
-                   paid(altered))])
+                   reescrowed(altered, esc(t)))])
 
 
 def test_reorg_moving_the_owners_anchor_later_changes_the_winner():
@@ -1012,7 +1058,7 @@ def test_mempool_reorg_that_removes_the_anchor_drops_the_challenge():
     c.mine([t])
     m = Mempool(c)
     ch = Tx([Input(esc(t), None, ChallengeCommit(tx_a.committed("alice"), anc_a)),
-             Input(sp, "alice")], paid(tx_a) + [Out(999, SPONSOR)])
+             Input(sp, "alice")], reescrowed(tx_a, esc(t)) + [Out(999, SPONSOR)])
     m.accept(ch)
     n = len(c.blocks)
     rebuilt = [Block() if i == anc_a.height else c.blocks[i] for i in range(n - depth - P.k, n)]
@@ -1050,6 +1096,7 @@ def test_margin_costs_priority_LIMITATION():
     sa = e3_spend(tx_a, anc_a)
     c.mine([sa])
     c.mine([e3_challenge(tx_b, anc_b, sa, signer="bob")])
+    settle_coin(c, ae)                  # revision 8.5: the challenge re-escrows; settle it
     assert c.node.balance(BOB_PQ) == 100
 
 
@@ -1102,3 +1149,252 @@ def test_challenging_an_e5_escrow_uses_the_declared_bound_not_the_anchor():
     c.mine([t])                                              # e = anchor + k + 2 < bound + k
     with pytest.raises(Invalid, match="k blocks older"):
         c.mine([e3_challenge(tx_a, anc_a, t)])
+
+
+# ============================================================ revision 8.5: E3 challenges re-escrow
+# Under 8.4.5 an E3 challenge was final, so a thief could spend a coin without evidence and
+# challenge his own escrow with his own commitment in the next block. These tests failed then
+# (the thief's self-challenge settled at once); 8.5 makes it a re-escrow with the same height.
+
+def self_challenge(c, u, key, thief="bob", dest=BOB_PQ):
+    """Thief commits, waits k, steals without evidence (E5), then challenges his own escrow."""
+    tx_b, anc_b = commit_spend(c, u, key, signer=thief, dest=dest)
+    c.mine_to(c.h + P.k + 1)
+    t = theft(u, 100, key, thief=thief, dest=dest)
+    c.mine([t])
+    s = settle_h(c, esc(t))
+    ch = e3_challenge(tx_b, anc_b, t, signer=thief)
+    c.mine([ch])
+    return t, ch, s
+
+
+def test_85_self_challenge_re_escrows_with_the_same_settlement_height():
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    t, ch, s = self_challenge(c, ae, AE)
+    assert c.node.balance(BOB_PQ) == 0                       # nothing settled
+    m = c.node.utxos[esc(ch)].out.escrow
+    assert m.cls == "R" and m.settle_h == s and m.dest == BOB_PQ
+
+
+def test_85_pre_signed_rescue_reclaims_after_a_self_challenge():
+    c, (a, ae), _ = fresh_world()
+    tx, anc = rescue(c, ae)                                  # E1, before T
+    c.mine_to(P.T)
+    t, ch, s = self_challenge(c, ae, AE)
+    c.mine([Tx([Input(esc(ch), None, ChallengeCommit(tx.committed("alice"), anc))],
+               list(tx.outputs))])
+    assert c.node.balance(ALICE_PQ) == 100 and c.node.balance(BOB_PQ) == 0
+
+
+def test_85_pact_reclaims_after_a_self_challenge():
+    c, (a, ae), _ = fresh_world()
+    pact, anc = make_pact(c, AE)
+    c.mine_to(P.T)
+    t, ch, s = self_challenge(c, ae, AE)
+    c.mine([Tx([Input(esc(ch), None, ChallengePact(pact, anc, "alice"))], [Out(100, ALICE_PQ)])])
+    assert c.node.balance(ALICE_PQ) == 100 and c.node.balance(BOB_PQ) == 0
+
+
+def test_85_lower_bound_reclaims_after_a_self_challenge():
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    tx_a, anc_a = commit_spend(c, ae, AE)                    # owner's bound is lowest
+    t, ch, s = self_challenge(c, ae, AE)
+    c.mine([e3_challenge(tx_a, anc_a, ch)])
+    settle_coin(c, ae)
+    assert c.node.balance(ALICE_PQ) == 100 and c.node.balance(BOB_PQ) == 0
+
+
+def test_85_ladder_keeps_the_settlement_height_and_lowers_the_bound():
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    commits = [commit_spend(c, ae, AE, signer="bob", dest=BOB_PQ) for _ in range(3)]  # bounds rise
+    c.mine_to(c.h + P.k + 1)
+    t = theft(ae, 100, AE)
+    c.mine([t])
+    s0, prev, bounds = settle_h(c, esc(t)), t, []
+    for tx_b, anc_b in reversed(commits):                    # highest bound first
+        ch = e3_challenge(tx_b, anc_b, prev, signer="bob")
+        c.mine([ch])
+        m = c.node.utxos[esc(ch)].out.escrow
+        assert m.settle_h == s0 and m.cls == "R"
+        bounds.append(m.commit_h)
+        prev = ch
+    assert bounds == sorted(bounds, reverse=True) and len(set(bounds)) == 3
+    with pytest.raises(Invalid, match="strictly older"):     # a higher bound cannot follow
+        c.mine([e3_challenge(*commits[1], prev, signer="bob")])
+
+
+def test_85_thief_with_the_lower_bound_still_wins_LIMITATION():
+    """8.5 does not change who wins: the lower declared bound wins (accepted residue)."""
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    tx_b, anc_b = commit_spend(c, ae, AE, signer="bob", dest=BOB_PQ)   # bob's bound lower
+    tx_a, anc_a = commit_spend(c, ae, AE)
+    c.mine_to(c.h + P.k + 1)
+    t = theft(ae, 100, AE)
+    c.mine([t])
+    ch = e3_challenge(tx_b, anc_b, t, signer="bob")
+    c.mine([ch])
+    with pytest.raises(Invalid, match="strictly older"):
+        c.mine([e3_challenge(tx_a, anc_a, ch)])
+    settle_coin(c, ae)
+    assert c.node.balance(BOB_PQ) == 100
+
+
+@pytest.mark.parametrize("first", ["alice", "bob"])
+def test_85_equal_bounds_first_to_confirm_stands(first):
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    bound = c.h + 1
+    tx_a = Tx([Input(ae, "alice")], [Out(100, None, EscrowMeta(ae, 100, AE, "E3", ALICE_PQ, bound))])
+    tx_b = Tx([Input(ae, "bob")], [Out(100, None, EscrowMeta(ae, 100, AE, "E3", BOB_PQ, bound))])
+    la, lb = H("commit", tx_a.committed("alice").hash), H("commit", tx_b.committed("bob").hash)
+    blk = c.mine(commitments=[la, lb])
+    anc_a = AnchorProof(c.h, tuple(blk.commitments), la)
+    anc_b = AnchorProof(c.h, tuple(blk.commitments), lb)
+    c.mine_to(c.h + P.k + 1)
+    t = theft(ae, 100, AE, thief="carol", dest=CAROL_PQ)
+    c.w.give("carol", AE)
+    c.mine([t])
+    order = [(tx_a, anc_a, "alice"), (tx_b, anc_b, "bob")]
+    if first == "bob":
+        order.reverse()
+    (t1, n1, s1), (t2, n2, s2) = order
+    ch = e3_challenge(t1, n1, t, signer=s1)
+    c.mine([ch])
+    with pytest.raises(Invalid, match="strictly older"):
+        c.mine([e3_challenge(t2, n2, ch, signer=s2)])
+    settle_coin(c, ae)
+    winner = ALICE_PQ if first == "alice" else BOB_PQ
+    assert c.node.balance(winner) == 100
+
+
+def test_85_challenge_at_the_settlement_height_fails_and_one_block_before_succeeds():
+    c, (a, ae), _ = fresh_world()
+    tx, anc = rescue(c, ae)
+    c.mine_to(P.T)
+    t, ch, s = self_challenge(c, ae, AE)
+    rescue_ch = Tx([Input(esc(ch), None, ChallengeCommit(tx.committed("alice"), anc))], list(tx.outputs))
+    c.mine_to(s)                                             # next block is s
+    with pytest.raises(Invalid, match="after the window"):
+        c.mine([rescue_ch])
+    c2, (a2, ae2), _ = fresh_world()
+    tx2, anc2 = rescue(c2, ae2)
+    c2.mine_to(P.T)
+    t2, ch2, s2 = self_challenge(c2, ae2, AE)
+    c2.mine_to(s2 - 1)                                       # next block is s - 1
+    c2.mine([Tx([Input(esc(ch2), None, ChallengeCommit(tx2.committed("alice"), anc2))], list(tx2.outputs))])
+    assert c2.node.balance(ALICE_PQ) == 100
+
+
+def test_85_re_escrow_settles_only_at_its_inherited_height():
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    t, ch, s = self_challenge(c, ae, AE)
+    st = Tx([Input(esc(ch))], [Out(100, BOB_PQ)])
+    c.mine_to(s - 1)
+    with pytest.raises(Invalid, match="before W"):
+        c.mine([st])                                         # block s - 1
+    c.mine()
+    c.mine([st])                                             # block s
+    assert c.node.balance(BOB_PQ) == 100
+
+
+@pytest.mark.parametrize("bad", [dict(settle_h=+1), dict(dest="alice"), dict(prev_value=-1)])
+def test_85_re_escrow_output_must_be_exactly_the_required_one(bad):
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    tx_b, anc_b = commit_spend(c, ae, AE, signer="bob", dest=BOB_PQ)
+    c.mine_to(c.h + P.k + 1)
+    t = theft(ae, 100, AE)
+    c.mine([t])
+    [good] = reescrowed(tx_b, esc(t))
+    m = good.escrow
+    k, d = next(iter(bad.items()))
+    if k == "settle_h":
+        m2 = dataclasses.replace(m, settle_h=m.settle_h + d)
+    elif k == "dest":
+        m2 = dataclasses.replace(m, dest=ALICE_PQ)
+    else:
+        m2 = dataclasses.replace(m, prev_value=m.prev_value + d)
+    with pytest.raises(Invalid):
+        c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx_b.committed("bob"), anc_b))],
+                   [Out(good.value, None, m2)])])
+
+
+def test_85_committed_escrow_worth_less_than_u_cannot_challenge():
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    bound = c.h + 1
+    tx_b = Tx([Input(ae, "bob")], [Out(90, None, EscrowMeta(ae, 100, AE, "E3", BOB_PQ, bound))])
+    anc_b = c.anchor(H("commit", tx_b.committed("bob").hash))
+    c.mine_to(c.h + P.k + 1)
+    t = theft(ae, 100, AE)
+    c.mine([t])
+    with pytest.raises(Invalid, match="not worth U's amount"):
+        c.mine([e3_challenge(tx_b, anc_b, t, signer="bob")])
+
+
+def test_85_re_escrow_cannot_be_created_outside_an_e3_challenge():
+    c, (a, ae), sp = fresh_world()
+    c.mine_to(P.T)
+    fake = EscrowMeta(ae, 100, AE, "R", BOB_PQ, c.h, c.h + 50)
+    with pytest.raises(Invalid, match="ES3"):
+        c.mine([Tx([Input(sp, "alice")], [Out(100, None, fake)])])
+
+
+def test_85_reorg_removing_the_first_escrow_removes_its_re_escrows():
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    t, ch, s = self_challenge(c, ae, AE)
+    c.reorg(2, [Block([]), Block([])])
+    assert not any(cn.out.escrow for cn in c.node.utxos.values())
+
+
+def test_85_invariants_over_random_ladders():
+    """Property test: every escrow descended from one escrow keeps s, holds U's amount,
+    and has a strictly falling bound."""
+    import random
+    for seed in range(20):
+        rnd = random.Random(seed)
+        c, (a, ae), _ = fresh_world()
+        c.mine_to(P.T)
+        commits = [commit_spend(c, ae, AE, signer="bob", dest=BOB_PQ, margin=rnd.randint(0, 2))
+                   for _ in range(rnd.randint(1, 5))]
+        c.mine_to(c.h + P.k + 3)
+        t = theft(ae, 100, AE)
+        c.mine([t])
+        s0, prev, last_bound = settle_h(c, esc(t)), t, None
+        for tx_b, anc_b in sorted(commits, key=lambda x: -x[0].outputs[0].escrow.commit_h):
+            ch = e3_challenge(tx_b, anc_b, prev, signer="bob")
+            b = tx_b.outputs[0].escrow.commit_h
+            if last_bound is not None and b >= last_bound:
+                with pytest.raises(Invalid):
+                    c.mine([ch])
+                continue
+            c.mine([ch])
+            m = c.node.utxos[esc(ch)].out.escrow
+            assert m.settle_h == s0 and m.prev_value == 100 and m.commit_h == b
+            assert m.commit_h >= P.T
+            last_bound, prev = b, ch
+
+
+@pytest.mark.parametrize("field,value", [("prev_value", 200), ("prev_script", "A"), ("cls", "E5")])
+def test_85_committed_escrow_must_name_es_u_exactly(field, value):
+    """CD's U fields must equal E's (revision 8.5, CHAL.E3_U_MISMATCH / CHAL.E3_DESCRIPTOR)."""
+    c, (a, ae), _ = fresh_world()
+    c.mine_to(P.T)
+    bound = c.h + 1
+    meta = EscrowMeta(ae, 100, AE, "E3", BOB_PQ, bound)
+    meta = dataclasses.replace(meta, **{field: A if value == "A" else value})
+    tx_b = Tx([Input(ae, "bob")], [Out(100, None, meta)])
+    anc_b = c.anchor(H("commit", tx_b.committed("bob").hash))
+    c.mine_to(c.h + P.k + 1)
+    t = theft(ae, 100, AE)
+    c.mine([t])
+    m = c.node.utxos[esc(t)].out.escrow
+    out = Out(100, None, EscrowMeta(m.outpoint, 100, AE, "R", BOB_PQ, bound, settle_h(c, esc(t))))
+    with pytest.raises(Invalid, match="does not match E's U"):
+        c.mine([Tx([Input(esc(t), None, ChallengeCommit(tx_b.committed("bob"), anc_b))], [out])])

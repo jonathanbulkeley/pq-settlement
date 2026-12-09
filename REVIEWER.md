@@ -9,7 +9,7 @@ review, not a proposal ready for deployment.
 
 1. `SPEC_ES.md`: the settlement rules (classes E0 to E5, the trigger, escrow and challenge) and
    why they are shaped this way. About 20 minutes.
-2. `ES8.md`: the byte-level rules (revision 8.4.5). §2 explains why all evidence sits in a
+2. `ES8.md`: the byte-level rules (revision 8.5, draft). §2 explains why all evidence sits in a
    separate post-quantum "carrier" input; §3 and §9 cover the commitment leaf and output
    matching, which is where the attacks found so far lived.
 3. `VECTORS.md`: what a second implementation must reproduce.
@@ -17,20 +17,26 @@ review, not a proposal ready for deployment.
 ## How to check the claims
 
     pip install pytest                  # coincurve optional; a pure-Python fallback is included
-    python3 -m pytest -q test_model_es.py test_es8.py      # 187 passed
-    python3 mutate_es8.py                                  # 51/51 rule mutations caught
-    python3 replay_vectors.py                              # 26 scenarios, 59 attempts, 0 mismatches
-    md5sum es8_vectors.json                                # b1d5ba385b671f9f9f9bff1ebab3081e
-    python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest, consensus only
+    python3 -m pytest -q test_model_es.py test_es8.py      # 230 passed
+    python3 mutate_es.py                                   # 33/33 rule mutations caught
+    python3 mutate_es8.py                                  # 60/60 rule mutations caught
+    python3 replay_vectors.py                              # 29 scenarios, 74 attempts, 0 mismatches
+    md5sum es8_vectors.json                                # beb5a8d3216f8b7faf7210f04de484d0
+    python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.4 steps)
 
-    cd independent_go && go test ./... && go run . .      # second implementation: 681/681
+    cd independent_go && go test ./... && go run . .      # second implementation, revision 8.4: 681/681
 
 ## What has been shown
 
-- Every check above was reproduced on 6 December 2026 on a second machine (Google Cloud
+- **Revision 8.5 (9 December 2026).** The checks above for the tests, the vector replay and
+  the vector file were reproduced by an outside reviewer on the 8.5 package. The mutation runs,
+  the real-node check and the Go implementation have not been reproduced or updated for 8.5;
+  the bullets below describe revision 8.4.
+
+- For revision 8.4, every check above was reproduced on 6 December 2026 on a second machine (Google Cloud
   e2-standard-4, Ubuntu 24.04, Python 3.12.3, pytest 7.4.4, Go 1.22.2, the pure-Python secp256k1
   fallback), against the official Bitcoin Core v32.1.0 tarball verified with its `SHA256SUMS`:
-  187 tests, 27/27 and 51/51 mutations, 0 replay mismatches, every real-node step identical, and
+  187 tests, 27/27 and 51/51 mutations, 0 replay mismatches (revision 8.4.5 numbers), every real-node step identical, and
   the Go output byte-identical.
 
 - Every transaction the tests accept is also valid under today's consensus rules as the
@@ -41,9 +47,11 @@ review, not a proposal ready for deployment.
   500 legacy sighash vectors in Bitcoin Core's `sighash.json`.
 - Two attacks found during review are closed and pinned by vectors (`must_reproduce`): a forged
   carrier prevout that turned an owner's destination into fee (revision 7), and an ambiguity over
-  where an escrow-shaped output may be created (revision 8.3).
-- A second implementation in Go, written from `ES8.md` and `VECTORS.md` alone, reproduces every
-  vector. On about 56,000 mutated transactions over two rounds, the two implementations agree on
+  where an escrow-shaped output may be created (revision 8.3). A third flaw, a spender challenging
+  his own escrow to settle at once (revision 8.4.5), is closed in 8.5 and pinned by the scenarios
+  whose names begin `8.5`.
+- A second implementation in Go, written from `ES8.md` and `VECTORS.md` alone, reproduced every
+  revision 8.4 vector; it has not yet been updated for 8.5. On about 56,000 mutated transactions over two rounds, the two implementations agree on
   every valid/invalid outcome and every fee (`DIFFERENTIAL.md`).
 
 ## What has not been shown

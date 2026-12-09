@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 from secp import PrivateKey
 
-from es8 import (CLASS_E3, CLASS_E5, EV_CHALLENGE, EV_COMMIT, EV_NONE, EV_RESCUE, EV_SETTLE,
+from es8 import (CLASS_E3, CLASS_E5, CLASS_R, EV_CHALLENGE, EV_COMMIT, EV_NONE, EV_RESCUE, EV_SETTLE,
                  EV_TAG, AnchorProof, Block, Chain, Descriptor, Invalid, Params, SoftForkViolation,
                  Tx, TxIn, TxOut, bip143_sighash, bip341_sighash, bundle, challenge_payload,
                  commit_leaf, e0_standin, e1_payload, e3_payload, e5_payload, escrow_ev,
@@ -109,6 +109,15 @@ def escrowing(u, cls, dest, bound=0, car_key=CAR_B, u_spk=SPK, u_key=ALICE, amt=
     return tx, d
 
 
+def escrowing_short(bound, esc_value, dest=DEST_A, car_key=CAR_A):
+    """Revision 8.5 test: a committed E3 spend of U whose escrow output holds less than U's amount."""
+    d = Descriptor(U[0], U[1], AMT, SPK, CLASS_E3, dest, bound)
+    c = CARS.next(car_key)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(esc_value, d.spk()), TxOut(CAR_AMT - 500, e0_standin(car_key))])
+    sign_all(tx, [(AMT, SPK), (CAR_AMT, e0_standin(car_key))], {0: ALICE}, car_key)
+    return tx, d
+
+
 def with_bundle(tx, entries):
     t = tx.copy()
     t.vin[1].witness = t.vin[1].witness[:1] + [bundle(entries)]
@@ -144,6 +153,28 @@ def settle(esc_tx, d):
 
 def deep(ch, a):
     ch.mine_to(a.height + P.k - 1)
+
+
+def settle_height(ch, esc_tx, d, i=0):
+    """Revision 8.5: an escrow's settlement height (e + W, or inherited by a re-escrow)."""
+    return d.settle_h if d.cls == CLASS_R else ch.node.utxos[(esc_tx.txid, i)].height + P.W
+
+
+def reesc(ch, esc_tx, d, cd, i=0):
+    """Revision 8.5: the output an E3 challenge of escrow (esc_tx, d) with committed descriptor
+    cd must pay, and its descriptor."""
+    rd = Descriptor(d.txid, d.vout, d.amount, d.prev_spk, CLASS_R, cd.dest_spk, cd.commit_h,
+                    settle_height(ch, esc_tx, d, i))
+    return TxOut(d.amount, rd.spk()), rd
+
+
+def settle_at_height(ch, esc_tx, d, i=0):
+    """Mine to the escrow's settlement height and settle it."""
+    ch.mine_to(settle_height(ch, esc_tx, d, i) - 1)
+    st = Tx([TxIn(esc_tx.txid, i, witness=[escrow_ev(EV_SETTLE, varbytes(d.ser()))])],
+            [TxOut(d.amount, d.dest_spk)])
+    ch.mine([st])
+    return st
 
 
 # ================================================================== standard primitives
@@ -335,7 +366,10 @@ def e3_race(ch=None):
 def test_older_bound_reclaims_a_newer_e3_escrow_u_versus_e():
     ch, tx_a, d_a, a_a, sb, d_b = e3_race()
     assert (tx_a.vin[0].txid, tx_a.vin[0].vout) == U == (d_b.txid, d_b.vout)
-    ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(AMT, DEST_A)], CAR_A)])
+    out, rd = reesc(ch, sb, d_b, d_a)
+    c = challenge(sb, d_b, tx_a, d_a, a_a, [out], CAR_A)
+    ch.mine([c])
+    settle_at_height(ch, c, rd)
     assert any(c.spk == DEST_A and c.amount == AMT for c in ch.node.utxos.values())
 
 
@@ -384,7 +418,10 @@ def test_declared_bound_priority_is_not_chronological():
     deep(ch, a_a)
     sa = e3_spend(tx_a, d_a, a_a)
     ch.mine([sa])
-    ch.mine([challenge(sa, d_a, tx_b, d_b, a_b, [TxOut(AMT, DEST_B)], CAR_B)])
+    out, rd = reesc(ch, sa, d_a, d_b)
+    c = challenge(sa, d_a, tx_b, d_b, a_b, [out], CAR_B)
+    ch.mine([c])
+    settle_at_height(ch, c, rd)
     assert any(c.spk == DEST_B for c in ch.node.utxos.values())
 
 
@@ -521,10 +558,17 @@ def double_challenge(ch, x, y, outs, break_second=False):
     return tx
 
 
+def with_reescrow(ch, y, outs):
+    """Revision 8.5: the second escrow's E3 challenge pays a re-escrow, not U's amount to DEST_A."""
+    tx2, d2, a2, t2, e2 = y
+    r = reesc(ch, t2, e2, d2)[0]
+    return [r if (o.value, o.spk) == (AMT, DEST_A) else o for o in outs]
+
+
 def test_two_escrows_and_a_sponsor_every_satoshi_once():
     ch, x, y = two_thefts()
-    outs = [TxOut(60_000, DEST_A), TxOut(39_000, SPK), TxOut(AMT, DEST_A),
-            TxOut(CAR_AMT - 2_000, e0_standin(CAR_A))]
+    outs = with_reescrow(ch, y, [TxOut(60_000, DEST_A), TxOut(39_000, SPK), TxOut(AMT, DEST_A),
+                                 TxOut(CAR_AMT - 2_000, e0_standin(CAR_A))])
     tx = double_challenge(ch, x, y, outs)
     assert ch.node.validate(tx, ch.h + 1) == 1_000 + 2_000   # E1 surplus + sponsor
     ch.mine([tx])
@@ -552,7 +596,7 @@ def test_one_invalid_evidence_package_invalidates_the_whole_transaction():
 def test_every_other_allocation_is_rejected(outs, match):
     ch, x, y = two_thefts()
     with pytest.raises(Invalid, match=match):
-        ch.mine([double_challenge(ch, x, y, outs)])
+        ch.mine([double_challenge(ch, x, y, with_reescrow(ch, y, outs))])
 
 
 # ================================================================== script families spending U
@@ -575,7 +619,7 @@ def test_legacy_p2pkh_e3_commitment_and_challenge():
     deep(ch, a_b)
     sb = e3_spend(tx_b, d_b, a_b)
     ch.mine([sb])
-    ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(AMT, DEST_A)], CAR_A)])
+    ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [reesc(ch, sb, d_b, d_a)[0]], CAR_A)])
 
 
 TR_TWEAKED, TR_KEY = taproot_tweak(ALICE)
@@ -1090,7 +1134,10 @@ def test_reviewer_bound_example_anchored_first_but_loses():
     deep(ch, a_b)
     sa = e3_spend(tx_a, d_a, a_a)
     ch.mine([sa])
-    ch.mine([challenge(sa, d_a, tx_b, d_b, a_b, [TxOut(AMT, DEST_B)], CAR_B)])
+    out, rd = reesc(ch, sa, d_a, d_b)
+    c = challenge(sa, d_a, tx_b, d_b, a_b, [out], CAR_B)
+    ch.mine([c])
+    settle_at_height(ch, c, rd)
     assert any(c.spk == DEST_B for c in ch.node.utxos.values())
 
 
@@ -1413,3 +1460,243 @@ def test_malformed_embedded_commitment_tx_has_an_enc_reason(mutate, rid):
     with pytest.raises(Invalid) as e:
         ch.node.validate(with_bundle(r, [(0, EV_RESCUE, e1_payload(bad, (2,)))]), ch.h + 1)
     assert es8.reason_id(e.value) == rid
+
+
+# ================================================================== revision 8.5: E3 challenges re-escrow
+# Under 8.4.5 the first three tests below showed the flaw: a thief's challenge of his own escrow
+# settled at once. In 8.5 it pays a 0x13 re-escrow with the same settlement height.
+
+def test_85_e3_self_challenge_re_escrows_and_the_owners_lower_bound_reclaims():
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch, dest=DEST_A, car_key=CAR_A)          # bound 100
+    tx_b1, d_b1, a_b1 = commit_e3(ch, dest=DEST_B, car_key=CAR_B)       # 101
+    tx_b2, d_b2, a_b2 = commit_e3(ch, dest=DEST_B, car_key=CAR_B)       # 102
+    deep(ch, a_b2)
+    sb = e3_spend(tx_b2, d_b2, a_b2); ch.mine([sb])
+    out1, rd1 = reesc(ch, sb, d_b2, d_b1)
+    c1 = challenge(sb, d_b2, tx_b1, d_b1, a_b1, [out1], CAR_B)
+    ch.mine([c1])                                                       # not final any more
+    assert not any(c.spk == DEST_B for c in ch.node.utxos.values())
+    out2, rd2 = reesc(ch, c1, rd1, d_a)
+    assert rd2.settle_h == rd1.settle_h                                 # inherited, not restarted
+    c2 = challenge(c1, rd1, tx_a, d_a, a_a, [out2], CAR_A)
+    ch.mine([c2])
+    settle_at_height(ch, c2, rd2)
+    assert any(c.spk == DEST_A and c.amount == AMT for c in ch.node.utxos.values())
+
+
+def test_85_e5_then_own_e3_does_not_beat_a_lower_bound():
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch, dest=DEST_A, car_key=CAR_A)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    ch.mine_to(d_b.commit_h + P.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    e = ch.h
+    out1, rd1 = reesc(ch, t, d, d_b)
+    c1 = challenge(t, d, tx_b, d_b, a_b, [out1], CAR_B)
+    ch.mine([c1])
+    assert not any(c.spk == DEST_B for c in ch.node.utxos.values())      # not final any more
+    out2, rd2 = reesc(ch, c1, rd1, d_a)
+    c2 = challenge(c1, rd1, tx_a, d_a, a_a, [out2], CAR_A)
+    ch.mine([c2])
+    assert rd1.settle_h == rd2.settle_h == e + P.W
+    settle_at_height(ch, c2, rd2)
+    assert any(c.spk == DEST_A and c.amount == AMT for c in ch.node.utxos.values())
+
+
+def test_85_self_challenge_does_not_defeat_a_pre_trigger_rescue():
+    ch = chain(); ch.mine_to(10)
+    tx_r, a_r = rescue(ch)
+    ch.mine_to(P.T - 1)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    ch.mine_to(d_b.commit_h + P.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    out1, rd1 = reesc(ch, t, d, d_b)
+    c1 = challenge(t, d, tx_b, d_b, a_b, [out1], CAR_B)
+    ch.mine([c1])
+    ch.mine([challenge(c1, rd1, tx_r, None, a_r, [TxOut(60_000, DEST_A), TxOut(39_000, SPK)], CAR_A)])
+    assert any(c.spk == DEST_A and c.amount == 60_000 for c in ch.node.utxos.values())
+
+
+def test_85_settlement_height_is_inherited_not_restarted():
+    ch = chain(); ch.mine_to(P.T - 1)
+    commits = [commit_e3(ch, dest=DEST_B, car_key=CAR_B) for _ in range(3)]
+    ch.mine_to(commits[-1][1].commit_h + P.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    s0 = settle_height(ch, t, d)
+    prev, pd = t, d
+    for tx_c, d_c, a_c in reversed(commits):
+        out, rd = reesc(ch, prev, pd, d_c)
+        c = challenge(prev, pd, tx_c, d_c, a_c, [out], CAR_B)
+        ch.mine([c])
+        assert rd.settle_h == s0
+        prev, pd = c, rd
+    assert ch.h < s0
+
+
+@pytest.mark.parametrize("field", ["txid", "vout", "amount", "prev_spk"])
+def test_85_committed_descriptor_must_name_es_u_exactly(field):
+    """Each of CD's four U fields must equal E's (CHAL.E3_U_MISMATCH)."""
+    ch = chain(); ch.mine_to(P.T - 1)
+    good = Descriptor(U[0], U[1], AMT, SPK, CLASS_E3, DEST_A, ch.h + 1)
+    d_bad = replace(good, **{"txid": dict(txid=b"\x09" * 32), "vout": dict(vout=U[1] + 1),
+                             "amount": dict(amount=AMT + 1), "prev_spk": dict(prev_spk=DEST_B)}[field])
+    c = CARS.next(CAR_A)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(AMT, d_bad.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_A))])
+    sign_all(tx, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_A))], {0: ALICE}, CAR_A)
+    a = ch.anchor([leaf(tx)])[0]
+    ch.mine_to(ch.h + P.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    with pytest.raises(Invalid) as e:
+        ch.mine([challenge(t, d, tx, d_bad, a, [reesc(ch, t, d, d_bad)[0]], CAR_A)])
+    assert es8.reason_id(e.value) == "CHAL.E3_U_MISMATCH"
+
+
+def test_85_embedded_committed_tx_versus_an_ordinary_transaction():
+    """A bundle-free committed tx with one 0x03 escrow output is valid evidence inside an E3
+    challenge, which then creates the 0x13; the same 0x03 output in an ordinary transaction,
+    with no bundle entry naming it, is rejected."""
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    assert all(len(i.witness) <= 2 for i in tx_b.vin) and not any(
+        len(i.witness) == 2 and i.witness[1][:4] == es8.EV_TAG for i in tx_b.vin)   # no bundle
+    ch.mine_to(d_b.commit_h + P.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    out, rd = reesc(ch, t, d, d_b)
+    c = challenge(t, d, tx_b, d_b, a_b, [out], CAR_B)
+    ch.mine([c])
+    assert (ch.node.utxos[(c.txid, 0)].amount, ch.node.utxos[(c.txid, 0)].spk) == (AMT, rd.spk())
+    sp = CARS.next(CAR_A)
+    ordinary = Tx([TxIn(*sp)], [TxOut(CAR_AMT - 500, d_b.spk())])
+    sign_e0(ordinary, 0, CAR_A, [(CAR_AMT, e0_standin(CAR_A))])
+    with pytest.raises(Invalid) as e:
+        ch.mine([ordinary])
+    assert es8.reason_id(e.value) == "ALLOC.UNNAMED_ESCROW_OUTPUT"
+
+
+@pytest.mark.parametrize("shape", ["sig_then_bundle", "bundle_first", "three_items"])
+def test_85_committed_carriers_must_carry_only_a_signature(shape):
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    ch.mine_to(d_b.commit_h + P.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    bad = tx_b.copy()
+    sig = bad.vin[1].witness[0]
+    b = bundle([(0, EV_NONE, e5_payload(0, DEST_B))])
+    bad.vin[1].witness = {"sig_then_bundle": [sig, b], "bundle_first": [b, sig],
+                          "three_items": [sig, b"\x01", b"\x02"]}[shape]
+    with pytest.raises(Invalid) as e:
+        ch.mine([challenge(t, d, bad, d_b, a_b, [reesc(ch, t, d, d_b)[0]], CAR_B)])
+    assert es8.reason_id(e.value) == "CHAL.HAS_BUNDLE"
+
+
+def test_85_committed_escrow_worth_less_than_u_is_rejected():
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx, d_s = escrowing_short(ch.h + 1, 90_000)
+    a = ch.anchor([leaf(tx)])[0]
+    ch.mine_to(ch.h + P.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    with pytest.raises(Invalid) as e:
+        ch.mine([challenge(t, d, tx, d_s, a, [reesc(ch, t, d, d_s)[0]], CAR_A)])
+    assert es8.reason_id(e.value) == "CHAL.E3_ESCROW_VALUE"
+
+
+@pytest.mark.parametrize("raw,reason", [
+    ("bound0", "DESC.E13_BOUND"), ("no_s", "ENC.TRUNCATED"), ("trailing", "ENC.TRAILING")])
+def test_85_re_escrow_descriptor_encoding(raw, reason):
+    good = Descriptor(U[0], U[1], AMT, SPK, CLASS_R, DEST_A, 100, 200)
+    assert Descriptor.parse(good.ser()) == good
+    b = {"bound0": replace(good, commit_h=0).ser(), "no_s": good.ser()[:-4],
+         "trailing": good.ser() + b"\x00"}[raw]
+    with pytest.raises(Invalid) as e:
+        Descriptor.parse(b)
+    assert es8.reason_id(e.value) == reason
+
+
+def test_85_old_descriptor_classes_are_byte_identical():
+    d3 = Descriptor(U[0], U[1], AMT, SPK, CLASS_E3, DEST_A, 100)
+    d5 = Descriptor(U[0], U[1], AMT, SPK, CLASS_E5, DEST_A, 0)
+    for d in (d3, d5):
+        assert d.ser().endswith(u32(d.commit_h)) and Descriptor.parse(d.ser()) == d
+
+
+def test_85_settlement_height_beyond_32_bits_blocks_only_e3_challenges():
+    p = replace(P, W=2 ** 32)
+    ch = chain(p=p); ch.mine_to(10)
+    tx_r, a_r = rescue(ch)
+    ch.mine_to(p.T - 1)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    ch.mine_to(d_b.commit_h + p.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    rd = Descriptor(d.txid, d.vout, d.amount, d.prev_spk, CLASS_R, d_b.dest_spk, d_b.commit_h, 0xFFFFFFFF)
+    with pytest.raises(Invalid) as e:
+        ch.mine([challenge(t, d, tx_b, d_b, a_b, [TxOut(AMT, rd.spk())], CAR_B)])
+    assert es8.reason_id(e.value) == "ALLOC.REESCROW_HEIGHT_RANGE"
+    ch.mine([challenge(t, d, tx_r, None, a_r, [TxOut(60_000, DEST_A), TxOut(39_000, SPK)], CAR_A)])
+
+
+@pytest.mark.parametrize("first", ["A", "B"])
+def test_85_equal_bounds_first_to_confirm_stands(first):
+    ch = chain(); ch.mine_to(P.T - 1)
+    bound = ch.h + 1
+    tx_a, d_a = escrowing(U, CLASS_E3, DEST_A, bound, car_key=CAR_A)
+    tx_b, d_b = escrowing(U, CLASS_E3, DEST_B, bound, car_key=CAR_B)
+    a_a, a_b = ch.anchor([leaf(tx_a), leaf(tx_b)])
+    ch.mine_to(bound + P.k + 1)
+    t, d = e5_theft(ch, dest=DEST_B); ch.mine([t])
+    order = [(tx_a, d_a, a_a, CAR_A), (tx_b, d_b, a_b, CAR_B)]
+    if first == "B":
+        order.reverse()
+    (t1, d1, n1, k1), (t2, d2, n2, k2) = order
+    out1, rd1 = reesc(ch, t, d, d1)
+    c1 = challenge(t, d, t1, d1, n1, [out1], k1)
+    ch.mine([c1])
+    with pytest.raises(Invalid, match="strictly older"):
+        ch.mine([challenge(c1, rd1, t2, d2, n2, [reesc(ch, c1, rd1, d2)[0]], k2)])
+    settle_at_height(ch, c1, rd1)
+    assert any(c.spk == d1.dest_spk for c in ch.node.utxos.values())
+
+
+def test_85_two_escrows_challenged_together_each_get_their_own_re_escrow():
+    ch = chain(coins=((U, AMT, SPK), (U2, AMT, SPK))); ch.mine_to(P.T - 1)
+    tx1, d1, a1 = commit_e3(ch, u=U, dest=DEST_A, car_key=CAR_A)
+    tx2, d2, a2 = commit_e3(ch, u=U2, dest=DEST_A, car_key=CAR_A)
+    ch.mine_to(d2.commit_h + P.k + 1)
+    t1, e1 = e5_theft(ch, u=U)
+    t2, e2 = e5_theft(ch, u=U2)
+    ch.mine([t1, t2])
+    o1, r1 = reesc(ch, t1, e1, d1)
+    o2, r2 = reesc(ch, t2, e2, d2)
+    assert o1.spk != o2.spk                                    # each names its own U
+    w1 = escrow_ev(EV_CHALLENGE, challenge_payload(e1, tx1, d1, [(CAR_AMT, e0_standin(CAR_A))], a1, dchange(tx1)))
+    w2 = escrow_ev(EV_CHALLENGE, challenge_payload(e2, tx2, d2, [(CAR_AMT, e0_standin(CAR_A))], a2, dchange(tx2)))
+    sp = CARS.next(CAR_A)
+    outs = [o2, o1, TxOut(CAR_AMT - 1_000, e0_standin(CAR_A))]       # order is free
+    tx = Tx([TxIn(t1.txid, 0, witness=[w1]), TxIn(t2.txid, 0, witness=[w2]), TxIn(*sp)], outs)
+    sign_e0(tx, 2, CAR_A, [(AMT, e1.spk()), (AMT, e2.spk()), (CAR_AMT, e0_standin(CAR_A))])
+    ch.mine([tx])
+    assert {(c.amount, c.spk) for c in ch.node.utxos.values()} >= {(AMT, r1.spk()), (AMT, r2.spk())}
+
+
+def test_85_reorg_removing_the_first_escrow_removes_its_re_escrows():
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    ch.mine_to(d_b.commit_h + P.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    c1 = challenge(t, d, tx_b, d_b, a_b, [reesc(ch, t, d, d_b)[0]], CAR_B)
+    ch.mine([c1])
+    ch.reorg(2, [Block(), Block()])
+    assert not any(es8.is_escrow(c.spk) for c in ch.node.utxos.values())
+
+
+def test_85_reorg_changing_the_first_escrows_height_invalidates_the_old_re_escrow():
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    ch.mine_to(d_b.commit_h + P.k + 1)
+    t, d = e5_theft(ch)
+    tb = ch.mine([t])
+    c1 = challenge(t, d, tx_b, d_b, a_b, [reesc(ch, t, d, d_b)[0]], CAR_B)  # s for E at this height
+    ch.reorg(1, [Block(), tb])                                  # E now one block later
+    with pytest.raises(Invalid, match="fixed by evidence"):
+        ch.mine([c1])                                           # old s no longer matches
+    ch.mine([challenge(t, d, tx_b, d_b, a_b, [reesc(ch, t, d, d_b)[0]], CAR_B)])

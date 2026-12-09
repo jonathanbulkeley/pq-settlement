@@ -91,15 +91,100 @@ def scenarios():
     ch.mine([sb])
     r.attempt("owner challenge paying the wrong destination",
               T.challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(T.AMT, T.DEST_B)], T.CAR_A), single=True)
-    owner = T.challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(T.AMT, T.DEST_A)], T.CAR_A)
-    assert r.attempt("owner E3 challenge of E (lower bound)", owner)
+    r.attempt("owner E3 challenge paying U's amount to her destination directly (8.4.5 form)",
+              T.challenge(sb, d_b, tx_a, d_a, a_a, [TxOut(T.AMT, T.DEST_A)], T.CAR_A), single=True)
+    owner_out, owner_rd = T.reesc(ch, sb, d_b, d_a)
+    owner = T.challenge(sb, d_b, tx_a, d_a, a_a, [owner_out], T.CAR_A)
+    assert r.attempt("owner E3 challenge of E (lower bound), paying the 0x13 re-escrow", owner)
     rescue_ch = T.challenge(sb, d_b, rescue, None, a_r, [TxOut(60_000, T.DEST_A), TxOut(39_000, T.SPK)], T.CAR_A)
     assert r.attempt("rescue (E1) challenge of the same E; conflicts with the owner's E3 challenge", rescue_ch)
     ch.mine([owner])
-    r.attempt("rescue challenge after the owner's challenge was mined", rescue_ch, single=True)
+    r.attempt("rescue challenge of the spent E after the owner's challenge was mined", rescue_ch, single=True)
+    owner_settle_h = owner_rd.settle_h
+    ch.mine_to(owner_settle_h - 2)
+    early = Tx([TxIn(owner.txid, 0, witness=[T.escrow_ev(T.EV_SETTLE, T.varbytes(owner_rd.ser()))])],
+               [TxOut(owner_rd.amount, owner_rd.dest_spk)])
+    r.attempt("settlement of the re-escrow one block before its settlement height", early, single=True)
+    ch.mine()
+    owner_settle = early
+    assert r.attempt("settlement of the re-escrow at its settlement height", owner_settle)
     S.append(r.out)
     walk = {"tx_a": tx_a, "d_a": d_a, "a_a": a_a, "sb": sb, "d_b": d_b, "a_b": a_b, "owner": owner,
+            "owner_rd": owner_rd, "owner_settle": owner_settle,
             "rescue": rescue, "a_r": a_r, "rescue_ch": rescue_ch}
+
+    # ---------------------------------------------------------------- revision 8.5: self-challenge
+    def self_challenge_world(name, note):
+        ch = T.chain()
+        r = Rec(name, ch, note)
+        ch.mine_to(9)
+        resc, a_resc = T.rescue(ch)
+        ch.mine_to(T.P.T - 1)
+        tx_o, d_o, a_o = T.commit_e3(ch, dest=T.DEST_A, car_key=T.CAR_A)       # owner, bound 100
+        tx_t1, d_t1, a_t1 = T.commit_e3(ch, dest=T.DEST_B, car_key=T.CAR_B)    # thief, 101
+        tx_t2, d_t2, a_t2 = T.commit_e3(ch, dest=T.DEST_B, car_key=T.CAR_B)    # thief, 102
+        ch.mine_to(d_t2.commit_h + T.P.k)
+        t, d = T.e5_theft(ch)
+        ch.mine([t])
+        return ch, r, (resc, a_resc), (tx_o, d_o, a_o), (tx_t1, d_t1, a_t1), (tx_t2, d_t2, a_t2), (t, d)
+
+    ch, r, (resc, a_resc), (tx_o, d_o, a_o), (tx_t1, d_t1, a_t1), (tx_t2, d_t2, a_t2), (t, d) = \
+        self_challenge_world("8.5 thief challenges his own escrow",
+                             "8.4.5 let this settle at once; 8.5 makes it a re-escrow with the same settlement height")
+    r.attempt("thief's self-challenge paying his destination directly (8.4.5 form)",
+              T.challenge(t, d, tx_t2, d_t2, a_t2, [TxOut(T.AMT, T.DEST_B)], T.CAR_B), single=True)
+    out1, rd1 = T.reesc(ch, t, d, d_t2)
+    bad_s = replace(rd1, settle_h=rd1.settle_h + 1)
+    r.attempt("thief's self-challenge with a re-escrow claiming a later settlement height",
+              T.challenge(t, d, tx_t2, d_t2, a_t2, [TxOut(T.AMT, bad_s.spk())], T.CAR_B), single=True)
+    sc1 = T.challenge(t, d, tx_t2, d_t2, a_t2, [out1], T.CAR_B)
+    assert r.attempt("thief's self-challenge, paying the 0x13 re-escrow", sc1)
+    ch.mine([sc1])
+    out2, rd2 = T.reesc(ch, sc1, rd1, d_t1)
+    sc2 = T.challenge(sc1, rd1, tx_t1, d_t1, a_t1, [out2], T.CAR_B)
+    assert r.attempt("thief re-escrows again with his lower bound (same settlement height)", sc2)
+    ch.mine([sc2])
+    r.attempt("thief tries his higher bound against the lower-bound re-escrow",
+              T.challenge(sc2, rd2, tx_t2, d_t2, a_t2, [T.reesc(ch, sc2, rd2, d_t2)[0]], T.CAR_B), single=True)
+    out3, rd3 = T.reesc(ch, sc2, rd2, d_o)
+    assert r.attempt("owner's lowest bound re-escrows it to her", T.challenge(sc2, rd2, tx_o, d_o, a_o, [out3], T.CAR_A))
+    resc_ch = T.challenge(sc2, rd2, resc, None, a_resc, [TxOut(60_000, T.DEST_A), TxOut(39_000, T.SPK)], T.CAR_A)
+    assert r.attempt("owner's pre-trigger rescue (E1) reclaims the re-escrow, final", resc_ch)
+    ch.mine([resc_ch])
+    S.append(r.out)
+    walk85 = {"theft": t, "d": d, "sc1": sc1, "rd1": rd1, "sc2": sc2, "rd2": rd2, "resc_ch": resc_ch}
+
+    ch, r, (resc, a_resc), (tx_o, d_o, a_o), (tx_t1, d_t1, a_t1), (tx_t2, d_t2, a_t2), (t, d) = \
+        self_challenge_world("8.5 re-escrow rules", "boundary, value, U-field and naming checks")
+    out1, rd1 = T.reesc(ch, t, d, d_t2)
+    sc1 = T.challenge(t, d, tx_t2, d_t2, a_t2, [out1], T.CAR_B)
+    ch.mine([sc1])
+    car = e0_standin(T.CAR_B)
+    sp = T.CARS.next(T.CAR_B)
+    fake = Tx([TxIn(*sp)], [TxOut(T.CAR_AMT - 500, rd1.spk())])
+    T.sign_e0(fake, 0, T.CAR_B, [(T.CAR_AMT, car)])
+    r.attempt("a carrier-only transaction creating a copy of a 0x13 output", fake, single=True)
+    ch.mine_to(rd1.settle_h - 2)
+    resc_late = T.challenge(sc1, rd1, resc, None, a_resc, [TxOut(60_000, T.DEST_A), TxOut(39_000, T.SPK)], T.CAR_A)
+    assert r.attempt("rescue challenge in the last block before the settlement height", resc_late)
+    ch.mine()
+    r.attempt("the same rescue challenge at the settlement height", resc_late, single=True)
+    st = Tx([TxIn(sc1.txid, 0, witness=[T.escrow_ev(T.EV_SETTLE, T.varbytes(rd1.ser()))])],
+            [TxOut(rd1.amount, rd1.dest_spk)])
+    assert r.attempt("settlement of the re-escrow at its settlement height", st)
+    S.append(r.out)
+
+    ch = T.chain()
+    r = Rec("8.5 committed escrow must hold U's whole amount, for the same U", ch)
+    ch.mine_to(T.P.T - 1)
+    short, d_s = T.escrowing_short(ch.h + 1, 90_000)                    # escrow output 90,000
+    a_s = ch.anchor([T.leaf(short)])[0]
+    ch.mine_to(ch.h + T.P.k + 1)
+    t, d = T.e5_theft(ch)
+    ch.mine([t])
+    r.attempt("E3 challenge whose committed escrow output holds 90,000 of U's 100,000",
+              T.challenge(t, d, short, d_s, a_s, [T.reesc(ch, t, d, d_s)[0]], T.CAR_A), single=True)
+    S.append(r.out)
 
     # ---------------------------------------------------------------- forged prevouts (must reproduce)
     ch = T.chain()
@@ -353,7 +438,7 @@ def scenarios():
     assert r.attempt("Alice's E3 spend, her commitment at her bound", T.e3_spend(tx_a3, d_a3, a_a3))
     S.append(r.out)
 
-    return S, walk, forged_steps, collision_steps
+    return S, walk, walk85, forged_steps, collision_steps
 
 
 def static_vectors():
@@ -381,13 +466,14 @@ def static_vectors():
 
 
 def run():
-    S, w, forged_steps, collision_steps = scenarios()
+    S, w, w85, forged_steps, collision_steps = scenarios()
     batching, adversarial = static_vectors()
 
     def desc(d):
         return {"U": {"txid_internal": d.txid.hex(), "vout": d.vout}, "amount": d.amount,
                 "prev_spk": d.prev_spk.hex(), "class": d.cls, "dest_spk": d.dest_spk.hex(),
-                "declared_bound": d.commit_h, "serialized": d.ser().hex(), "escrow_spk": d.spk().hex()}
+                "declared_bound": d.commit_h, **({"settlement_height": d.settle_h} if d.cls == 0x13 else {}),
+                "serialized": d.ser().hex(), "escrow_spk": d.spk().hex()}
 
     def prevs_of(tx, scenario_funding_and_blocks=None):
         return T.prevs(tx)
@@ -406,13 +492,21 @@ def run():
     walk_e3 = {"alice_committed_tx": w["tx_a"].ser().hex(), "alice_change_list": list(T.dchange(w["tx_a"])),
                "alice_anchor_height": w["a_a"].height, "alice_declared_bound": w["d_a"].commit_h,
                "bob_e3_spend": w["sb"].ser().hex(), "bob_declared_bound": w["d_b"].commit_h,
-               "descriptor_of_E": desc(w["d_b"]), "alice_challenge": w["owner"].ser().hex()}
+               "descriptor_of_E": desc(w["d_b"]), "alice_challenge": w["owner"].ser().hex(),
+               "alice_re_escrow_descriptor": desc(w["owner_rd"]),
+               "re_escrow_settlement": w["owner_settle"].ser().hex()}
+    walk_85 = {"note": "revision 8.5: a thief's self-challenge re-escrows; a lower bound re-escrows again; "
+                       "the owner's pre-trigger rescue is final",
+               "thief_e5_spend": w85["theft"].ser().hex(), "descriptor_of_E": desc(w85["d"]),
+               "thief_self_challenge": w85["sc1"].ser().hex(), "re_escrow_1": desc(w85["rd1"]),
+               "thief_second_challenge": w85["sc2"].ser().hex(), "re_escrow_2": desc(w85["rd2"]),
+               "owner_rescue_challenge": w85["resc_ch"].ser().hex()}
     walk_e1 = {"rescue_committed_before_T": w["rescue"].ser().hex(), "rescue_change_list": list(T.dchange(w["rescue"])),
                "anchor_height": w["a_r"].height, "rescue_challenge": w["rescue_ch"].ser().hex(),
                "outputs_reproduced": ["60,000 to DEST_A", "39,000 to U's script"], "fee_from_E": 1_000}
 
     must = [s for s in forged_steps if "attempt" in s] + [s for s in collision_steps if "attempt" in s]
-    return {"spec": "ES8 revision 8.4",
+    return {"spec": "ES8 revision 8.5",
             "keys": {"U_privkey": "11" * 32, "carrier_A_privkey": "aa" * 32, "carrier_B_privkey": "bb" * 32},
             "scenarios": S,
             "must_reproduce": [{"scenario": n, "attempt": s["attempt"], "txid": s["txid"], "expect": s["expect"],
@@ -421,6 +515,7 @@ def run():
                                for s in steps if "attempt" in s],
             "leaf_preimage": leaf_preimage,
             "walkthrough_E3_U_to_E": walk_e3, "walkthrough_E1_rescue_with_fee": walk_e1,
+            "walkthrough_85_self_challenge": walk_85,
             "batching": batching, "batching_adversarial": adversarial}
 
 

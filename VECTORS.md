@@ -1,4 +1,4 @@
-# ES8 vectors: format and pass criteria (revision 8.4.5)
+# ES8 vectors: format and pass criteria (revision 8.5)
 
 This kit is for writing a second, independent implementation of ES8. Work from `ES8.md` alone.
 Do not read or adapt any other implementation. The kit contains:
@@ -14,7 +14,8 @@ Do not read or adapt any other implementation. The kit contains:
 ## Pass criteria
 
 1. **Static vectors.** Reproduce every hex value in `leaf_preimage`, `batching`,
-   `batching_adversarial`, `walkthrough_E3_U_to_E` and `walkthrough_E1_rescue_with_fee` byte for byte,
+   `batching_adversarial`, `walkthrough_E3_U_to_E`, `walkthrough_E1_rescue_with_fee` and
+   `walkthrough_85_self_challenge` (revision 8.5) byte for byte,
    and every hash in the two external vector files.
 2. **Scenarios.** Replay every scenario in `scenarios` (below). Every `attempt` must give the
    recorded outcome: `valid` with exactly the recorded `fee`, or `invalid`.
@@ -24,6 +25,8 @@ Do not read or adapt any other implementation. The kit contains:
    Report a reason for every rejection, not just `false`.
 4. **Must reproduce, without exception:** every entry in `must_reproduce`: the forged-prevout
    attempts and the destination-collision attempts. These are the two attacks revision 8 closes.
+   For revision 8.5, every attempt in the scenarios whose names begin `8.5` must also be
+   reproduced: they pin the self-challenge flaw that 8.5 closes.
 5. **Pre-fork rules.** Where an attempt records `pre_fork_rules`, the transaction must also be
    accepted (or rejected) by Bitcoin's existing consensus rules as recorded.
 
