@@ -50,4 +50,5 @@ from v32.1 are in `realnode_results.json`. They are from revision 8.4; the run h
 | `secp.py` | secp256k1 backend selection and pure-Python fallback |
 | `es8_vectors.py`, `es8_vectors.json`, `replay_vectors.py`, `VECTORS.md` | Replayable vectors, their format and pass criteria; `must_reproduce` is mandatory for a second implementation |
 | `realnode_check.py`, `realnode_results.json` | Unmodified-node check |
+| `carrier_cost.py` | Carrier cost after the trigger: transaction sizes with SHRINCS carrier signatures (strawman open question 12) |
 | `vectors/` | External vectors: BIP341 wallet vectors, Bitcoin Core `sighash.json` |
