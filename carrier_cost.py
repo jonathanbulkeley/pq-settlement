@@ -3,7 +3,8 @@
 Builds each case with the prototype, has the model node (not Bitcoin Core) validate it,
 breaks its weight down, then replaces the 64-byte stand-in carrier signature with a SHRINCS
 signature plus an assumed P2MR-like leaf script and control block. SHRINCS sizes are from the
-SHRINCS BIP draft at commit 9a04e76. The carrier output type is not final.
+SHRINCS BIP draft at commit 9a04e76; the leaf's scheme flag byte is from the CHECKSIGMUX draft
+(leaf version 0xc2) at commit ae38afd. The carrier output type is not final.
 
     python3 carrier_cost.py
 """
@@ -14,7 +15,7 @@ from es8 import (Tx, TxIn, TxOut, CLASS_E5, EV_NONE, EV_SETTLE, EV_RESCUE, bundl
                  escrow_ev, varbytes, Descriptor, sign_e0, e0_standin, e1_payload, compact)
 
 SIGS = {"stateful 548": 548, "stateful 4,619": 4619, "stateless 5,777": 5777}
-SCRIPT, CTRL = 50, 33          # assumed P2MR-like leaf script and control block (depth 0)
+SCRIPT, CTRL = 51, 33          # leaf script: push, CHECKSIGMUX scheme flag, 48-byte key, OP_CHECKSIG; control block (depth 0)
 
 def cs(n): return len(compact(n))
 
