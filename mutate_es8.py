@@ -72,7 +72,30 @@ M = {
     "8.5.2: U signed ALL in a challenge": ('        require_u_all(c, uj, d.prev_spk)                      # 8.5.2', '        pass'),
     "8.5.1: escrow entry D_s not escrow form": ('                if is_escrow(dest):', '                if False:'),
     "8.5.1: E3 challenge CD's D_s not escrow form": ('            if is_escrow(cd.dest_spk):', '            if False:'),
+    "P2PK signature checked": ('        ok = PublicKey(spk[1:-1]).verify(sig[:-1], legacy_sighash(tx, idx, spk, sig[-1]), hasher=None)', '        ok = True'),
+    "P2PK sighash type checked": ('    if sig[-1:] not in LEGACY_HT:\n        raise Invalid("p2pk: wrong sighash type")', '    pass'),
     "8.5 settlement height in the hash": ('+ (u32(self.settle_h) if self.cls == CLASS_R else b""))', '+ b"")'),
+    # DRAFT: per-pair E1 (branch A, for review)
+    "pair: direct rescue anchored before T": ('if a.height >= T:  # pair', 'if False:'),
+    "pair: leaf binds the signature": ('+ varbytes(prev_spk) + varbytes(script_sig) + wit + u64', '+ varbytes(prev_spk) + wit + u64'),
+    "pair: direct rescue checks the anchor": ('self.check_anchor(a, pair_leaf(tx, idx, prevouts[idx]))', 'pass'),
+    "pair: direct rescue legacy only": ('if not is_legacy(spk):', 'if False:'),
+    "pair: challenge legacy only": ('if not is_legacy(d.prev_spk):', 'if False:'),
+    "pair: challenge verifies U's signature": ('            ok = PublicKey(pub).verify(sig[:-1], msg, hasher=None)', '            ok = True'),
+    "pair: challenge position bounded": ('if idx > MAX_PAIR_INDEX:', 'if False:'),
+    "pair: challenge has no witness": ('        if wit:\n            raise Invalid("pair challenge', '        if False:\n            raise Invalid("pair challenge'),
+    "pair: challenge signature is 0x83": ('if sig[-1:] != b"\\x83":', 'if False:'),
+    "pair: challenge P2PKH key matches": ('if is_p2pkh(d.prev_spk) and hash160(pub) != d.prev_spk[3:23]:', 'if False:'),
+    "v2.2: P2PK reads an empty signature safely": ('    if sig[-1:] not in LEGACY_HT:\n        raise Invalid("p2pk', '    if bytes([sig[-1]]) not in LEGACY_HT:\n        raise Invalid("p2pk'),
+    "v2.2: P2PKH reads an empty signature safely": ('or sig[-1:] not in LEGACY_HT:', 'or bytes([sig[-1]]) not in LEGACY_HT:'),
+    "v2.2: challenge reads an empty signature safely": ('if sig[-1:] != b"\\x83":', 'if bytes([sig[-1]]) != b"\\x83":'),
+    "v2.2.1: challenge scriptSig is direct pushes": ('            if n > 0x4b:', '            if False:'),
+    "pair: direct hash covers the position": ('+ compact(idx + 1) + (u64(0xffffffffffffffff) + compact(0)) * idx', '+ compact(1)'),
+    "pair: challenge checks the anchor": ('self.check_anchor(a, pair_leaf_fields(idx, d.txid, d.vout, seq, d.amount, d.prev_spk, ss, wit, ov, ospk))', 'pass'),
+    "pair: challenge anchored before T": ('if T is None or a.height >= T:\n            raise Invalid("pair challenge', 'if False:\n            raise Invalid("pair challenge'),
+    "pair: challenge output not escrow form": ('if is_escrow(ospk):', 'if False:'),
+    "pair: challenge output within the escrow": ('if ov > d.amount:', 'if False:'),
+    "pair: challenge within the window": ('if s <= h:  # pair', 'if False:'),
 }
 here = pathlib.Path(__file__).parent
 alive = []
@@ -80,6 +103,8 @@ for name, (old, new) in M.items():
     assert SRC.count(old) == 1, name
     with tempfile.TemporaryDirectory() as d:
         shutil.copy(here / "test_es8.py", d)
+        shutil.copy(here / "test_draft_pair_e1.py", d)
+        shutil.copy(here / "es8_vectors_pair_draft.json", d)
         shutil.copy(here / "secp.py", d)
         shutil.copy(here / "replay_vectors.py", d)
         shutil.copy(here / "es8_vectors.json", d)

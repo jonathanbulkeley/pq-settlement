@@ -314,6 +314,7 @@ BUNDLE_VERSION = 0x02          # evidence bundle in the carrier input's witness
 ESCROW_EV_VERSION = 0x01       # challenge / settlement evidence in an escrow input's witness
 EV_NONE, EV_RESCUE, EV_COMMIT = 0x00, 0x01, 0x03
 EV_CHALLENGE, EV_SETTLE = 0x10, 0x11
+EV_PAIR, EV_CHALLENGE_PAIR = 0x04, 0x12   # draft: per-pair E1, directly and as a challenge
 
 
 def bundle(entries: list) -> bytes:
@@ -345,6 +346,61 @@ def e1_payload(a: AnchorProof, change=()) -> bytes:
     return change_list(change) + a.ser()
 
 
+def pair_payload(a: AnchorProof) -> bytes:
+    return a.ser()
+
+
+def is_legacy(spk: bytes) -> bool:
+    return is_p2pk(spk) or is_p2pkh(spk)
+
+
+# A ceiling on a pair's position (ES8 §19 step 2): n positions need n inputs (>= 41 non-witness bytes)
+# and n outputs (>= 9), plus version, locktime and two 3-byte counts: >= 14 + 50n bytes, x4 WU, within
+# 4,000,000 WU, so n <= 19,999 and i <= 19,998. The exact maximum in a valid block is lower.
+MAX_PAIR_INDEX = (4_000_000 // 4 - 14) // 50 - 1
+
+
+def single_acp_sighash(version: int, txid: bytes, vout: int, script_code: bytes, sequence: int,
+                       idx: int, value: int, spk: bytes, locktime: int) -> bytes:
+    """Draft: the legacy SIGHASH_SINGLE|ANYONECANPAY (0x83) hash of input `idx`, from the fields it
+    covers, without building a transaction: nVersion, the one input (outpoint, script code,
+    sequence), idx + 1 outputs of which the first idx are blank (value -1, empty script), nLockTime
+    and the hash type. Equal to legacy_sighash for 0x83 (test_single_acp_sighash_equals_the_general_one)."""
+    b = (u32(version) + compact(1) + txid + u32(vout) + varbytes(strip_codesep(script_code)) + u32(sequence)
+         + compact(idx + 1) + (u64(0xffffffffffffffff) + compact(0)) * idx + u64(value) + varbytes(spk)
+         + u32(locktime) + struct.pack("<i", 0x83))
+    return dsha256(b)
+
+
+def pair_leaf_fields(idx: int, txid: bytes, vout: int, sequence: int, amount: int, prev_spk: bytes,
+                     script_sig: bytes, witness: list, value: int, spk: bytes) -> bytes:
+    wit = compact(len(witness)) + b"".join(varbytes(w) for w in witness)
+    return tagged("ES/pair", u32(idx) + txid + u32(vout) + u32(sequence) + u64(amount)
+                  + varbytes(prev_spk) + varbytes(script_sig) + wit + u64(value) + varbytes(spk))
+
+
+def pair_leaf(tx: "Tx", idx: int, prevout: tuple) -> bytes:
+    """Draft (per-pair E1): the leaf binds one input, as signed, to the output at the same
+    position: the position, the outpoint and sequence, the prevout, the input's scriptSig and
+    witness, and that output. Signed SIGHASH_SINGLE|ANYONECANPAY, each owner's pair stands alone,
+    so one owner's early spend removes only that pair from a batch."""
+    i = tx.vin[idx]
+    if idx >= len(tx.vout):
+        raise Invalid("pair rescue: no output at the input's position")
+    o = tx.vout[idx]
+    return pair_leaf_fields(idx, i.txid, i.vout, i.sequence, prevout[0], prevout[1], i.script_sig,
+                            i.witness, o.value, o.spk)
+
+
+def pair_challenge_payload(d: "Descriptor", tx: "Tx", idx: int, a: AnchorProof) -> bytes:
+    """Draft: E's descriptor, then the pair as signed (position, version, locktime, sequence,
+    scriptSig, witness, the output at the position), then the anchor proof."""
+    i, o = tx.vin[idx], tx.vout[idx]
+    return (varbytes(d.ser()) + u32(idx) + u32(tx.version) + u32(tx.locktime) + u32(i.sequence)
+            + varbytes(i.script_sig) + compact(len(i.witness)) + b"".join(varbytes(w) for w in i.witness)
+            + u64(o.value) + varbytes(o.spk) + a.ser())
+
+
 def parse_bundle(item: bytes) -> dict:
     """ES8 §6: tag, version 2, entry count, entries with strictly increasing input indices,
     each a known kind with a length-prefixed payload read exactly to its end."""
@@ -366,6 +422,8 @@ def parse_bundle(item: bytes) -> dict:
             p = (pr.u32(), pr.var(), pr.u32(), read_change(pr), AnchorProof.read(pr))
         elif kind == EV_RESCUE:
             p = (read_change(pr), AnchorProof.read(pr))
+        elif kind == EV_PAIR:
+            p = (AnchorProof.read(pr),)
         else:
             raise Invalid("evidence: unknown kind")
         pr.end()
@@ -401,6 +459,10 @@ def parse_escrow_ev(item: bytes):
         p = (d, ctx, cd, po, read_change(r), AnchorProof.read(r))
     elif kind == EV_SETTLE:
         p = (Descriptor.parse(r.var()),)
+    elif kind == EV_CHALLENGE_PAIR:
+        d, idx, ver, lt, seq, ss = Descriptor.parse(r.var()), r.u32(), r.u32(), r.u32(), r.u32(), r.var()
+        wit = [r.var() for _ in range(r.compact())]
+        p = (d, idx, ver, lt, seq, ss, wit, r.u64(), r.var(), AnchorProof.read(r))
     else:
         raise Invalid("evidence: unknown kind")
     r.end()
@@ -690,6 +752,14 @@ def is_p2pkh(spk: bytes) -> bool:
 def legacy_sighash(tx: "Tx", idx: int, script_code: bytes, hash_type: int) -> bytes:
     """The original signature hash, all hash types (as Core's SignatureHash for
     SigVersion::BASE). OP_CODESEPARATOR is removed from the script code."""
+    code = strip_codesep(script_code)
+    base, acp = hash_type & 0x1f, bool(hash_type & 0x80)
+    if base == 0x03 and idx >= len(tx.vout):
+        return (1).to_bytes(32, "little")
+    return _legacy_sighash_body(tx, idx, code, hash_type, base, acp)
+
+
+def strip_codesep(script_code: bytes) -> bytes:
     code, i = b"", 0
     while i < len(script_code):
         op = script_code[i]
@@ -705,9 +775,10 @@ def legacy_sighash(tx: "Tx", idx: int, script_code: bytes, hash_type: int) -> by
         if op != 0xab:
             code += script_code[i:i + n]
         i += n
-    base, acp = hash_type & 0x1f, bool(hash_type & 0x80)
-    if base == 0x03 and idx >= len(tx.vout):
-        return (1).to_bytes(32, "little")
+    return code
+
+
+def _legacy_sighash_body(tx: "Tx", idx: int, code: bytes, hash_type: int, base: int, acp: bool) -> bytes:
     b = u32(tx.version)
     ins = [tx.vin[idx]] if acp else tx.vin
     b += compact(len(ins))
@@ -733,9 +804,13 @@ def push(data: bytes) -> bytes:
     return bytes([len(data)]) + data
 
 
-def sign_p2pkh(tx: "Tx", idx: int, key: PrivateKey):
+LEGACY_HT = (b"\x01", b"\x83")   # draft: SIGHASH_ALL, and SINGLE|ANYONECANPAY for per-pair rescues;
+                                 # compared as the last-byte slice, so an empty signature stays Invalid
+
+
+def sign_p2pkh(tx: "Tx", idx: int, key: PrivateKey, hash_type: int = 1):
     pub = key.public_key.format()
-    sig = ecdsa_sign(key, legacy_sighash(tx, idx, p2pkh(pub), 1)) + b"\x01"
+    sig = ecdsa_sign(key, legacy_sighash(tx, idx, p2pkh(pub), hash_type)) + bytes([hash_type])
     tx.vin[idx].script_sig = push(sig) + push(pub)
 
 
@@ -748,10 +823,10 @@ def verify_p2pkh(tx: "Tx", idx: int, spk: bytes, witness: list):
     n = r.take(1)[0]
     pub = r.take(n)
     r.end()
-    if hash160(pub) != spk[3:23] or sig[-1:] != b"\x01":
+    if hash160(pub) != spk[3:23] or sig[-1:] not in LEGACY_HT:
         raise Invalid("p2pkh: wrong key or sighash type")
     try:
-        ok = PublicKey(pub).verify(sig[:-1], legacy_sighash(tx, idx, spk, 1), hasher=None)
+        ok = PublicKey(pub).verify(sig[:-1], legacy_sighash(tx, idx, spk, sig[-1]), hasher=None)
     except Exception:
         ok = False
     if not ok:
@@ -769,8 +844,8 @@ def is_p2pk(spk: bytes) -> bool:
             or (len(spk) == 67 and spk[0] == 0x41 and spk[66] == 0xac))
 
 
-def sign_p2pk(tx: "Tx", idx: int, key: PrivateKey, spk: bytes):
-    sig = ecdsa_sign(key, legacy_sighash(tx, idx, spk, 1)) + b"\x01"
+def sign_p2pk(tx: "Tx", idx: int, key: PrivateKey, spk: bytes, hash_type: int = 1):
+    sig = ecdsa_sign(key, legacy_sighash(tx, idx, spk, hash_type)) + bytes([hash_type])
     tx.vin[idx].script_sig = push(sig)
 
 
@@ -781,10 +856,10 @@ def verify_p2pk(tx: "Tx", idx: int, spk: bytes, witness: list):
     n = r.take(1)[0]
     sig = r.take(n)
     r.end()
-    if sig[-1:] != b"\x01":
+    if sig[-1:] not in LEGACY_HT:
         raise Invalid("p2pk: wrong sighash type")
     try:
-        ok = PublicKey(spk[1:-1]).verify(sig[:-1], legacy_sighash(tx, idx, spk, 1), hasher=None)
+        ok = PublicKey(spk[1:-1]).verify(sig[:-1], legacy_sighash(tx, idx, spk, sig[-1]), hasher=None)
     except Exception:
         ok = False
     if not ok:
@@ -950,6 +1025,13 @@ REASONS = {
     "settlement before W": "ESCROW.EARLY_SETTLEMENT",
     "challenge after the window": "ESCROW.LATE_CHALLENGE",
     "rescue anchored after the trigger": "CLASS.E1_AFTER_T",
+    "pair rescue: no output at the input's position": "PAIR.NO_OUTPUT",
+    "pair rescue: P2PK or P2PKH inputs only": "PAIR.SCRIPT_TYPE",
+    "pair challenge anchored at or after the trigger": "PAIR.CHALLENGE_AFTER_T",
+    "pair challenge: position beyond any possible transaction": "PAIR.INDEX_RANGE",
+    "pair challenge: a P2PK or P2PKH input has no witness": "PAIR.WITNESS",
+    "pair challenge: signature must be SINGLE|ANYONECANPAY": "PAIR.SIGHASH",
+    "pair challenge: scriptSig must be direct pushes": "PAIR.SCRIPTSIG",
     "E3 commitment anchored before the trigger (use E1)": "CLASS.E3_BEFORE_T",
     "E3 commitment anchored above the declared bound": "CLASS.E3_ABOVE_BOUND",
     "E3 commitment younger than k": "CLASS.E3_YOUNGER_THAN_K",
@@ -1101,6 +1183,10 @@ class Node:
                     if h < s:
                         raise Invalid("settlement before W")
                     required.append((d.amount, d.dest_spk))
+                elif kind == EV_CHALLENGE_PAIR:
+                    if s <= h:  # pair
+                        raise Invalid("challenge after the window")
+                    required += self._challenge_pair(d, *pl[1:], T)
                 else:
                     if h >= s:
                         raise Invalid("challenge after the window")
@@ -1116,6 +1202,15 @@ class Node:
                 free_in += amount
                 continue
             kind, pl = entries[idx]
+            if kind == EV_PAIR:
+                if not is_legacy(spk):
+                    raise Invalid("pair rescue: P2PK or P2PKH inputs only")
+                a = pl[0]
+                self.check_anchor(a, pair_leaf(tx, idx, prevouts[idx]))
+                if a.height >= T:  # pair
+                    raise Invalid("rescue anchored after the trigger")
+                free_in += amount
+                continue
             if kind in (EV_RESCUE, EV_COMMIT):
                 require_u_all(tx, idx, spk)                   # 8.5.2
             if kind == EV_RESCUE:
@@ -1230,6 +1325,48 @@ class Node:
         if sum(v for v, _ in outs) > d.amount:
             raise Invalid("committed outputs exceed the escrowed value")
         return outs
+
+    def _challenge_pair(self, d: Descriptor, idx: int, ver: int, lt: int, seq: int, ss: bytes,
+                        wit: list, ov: int, ospk: bytes, a: AnchorProof, T: Optional[int]):
+        """Draft (v2.1): per-pair E1 against any escrow of U, with E1's semantics. The position is
+        bounded before anything else; U's signature must be SINGLE|ANYONECANPAY and is verified on
+        a hash computed from the pair's own fields (no transaction is built); the pair's leaf must
+        be anchored below T. The pair's output is then the output this evidence fixes."""
+        if not is_legacy(d.prev_spk):
+            raise Invalid("pair rescue: P2PK or P2PKH inputs only")
+        if idx > MAX_PAIR_INDEX:
+            raise Invalid("pair challenge: position beyond any possible transaction")
+        if wit:
+            raise Invalid("pair challenge: a P2PK or P2PKH input has no witness")
+        r = Reader(ss)
+
+        def push():                       # evidence format: a direct push only (length byte <= 0x4b)
+            n = r.take(1)[0]
+            if n > 0x4b:
+                raise Invalid("pair challenge: scriptSig must be direct pushes")
+            return r.take(n)
+        sig = push()
+        pub = push() if is_p2pkh(d.prev_spk) else d.prev_spk[1:-1]
+        r.end()
+        if is_p2pkh(d.prev_spk) and hash160(pub) != d.prev_spk[3:23]:
+            raise Invalid("p2pkh: wrong key or sighash type")
+        if sig[-1:] != b"\x83":
+            raise Invalid("pair challenge: signature must be SINGLE|ANYONECANPAY")
+        msg = single_acp_sighash(ver, d.txid, d.vout, d.prev_spk, seq, idx, ov, ospk, lt)
+        try:
+            ok = PublicKey(pub).verify(sig[:-1], msg, hasher=None)
+        except Exception:
+            ok = False
+        if not ok:
+            raise Invalid("p2pk: bad signature" if is_p2pk(d.prev_spk) else "p2pkh: bad signature")
+        self.check_anchor(a, pair_leaf_fields(idx, d.txid, d.vout, seq, d.amount, d.prev_spk, ss, wit, ov, ospk))
+        if T is None or a.height >= T:
+            raise Invalid("pair challenge anchored at or after the trigger")
+        if is_escrow(ospk):
+            raise Invalid("E1 evidence: no escrow outputs or descriptor allowed")
+        if ov > d.amount:
+            raise Invalid("committed outputs exceed the escrowed value")
+        return [(ov, ospk)]
 
     def apply_block(self, b: Block):
         h = self.height + 1

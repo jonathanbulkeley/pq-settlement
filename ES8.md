@@ -340,3 +340,62 @@ Every rejection has a stable identifier, so two implementations can compare whic
 **Script subset.** Elliptic-curve inputs are validated with the unchanged Bitcoin rules for their type. The prototype implements P2PKH, bare P2PK (33- or 65-byte key) and P2WPKH with SIGHASH\_ALL, Taproot key path with every BIP341 hash type, and P2WSH scripts using only push opcodes, OP\_0, OP\_1–OP\_16, OP\_DEPTH, OP\_DROP, OP\_EQUAL, OP\_EQUALVERIFY, OP\_CHECKSIG and OP\_CHECKMULTISIG (with NULLDUMMY and a clean stack). Anything else is `PROTO.*`, a limit of the prototype rather than a rule; a full implementation uses Bitcoin's interpreter. In particular, P2SH is an elliptic-curve input under §1 but is not implemented: the prototype rejects a P2SH input as `PROTO.INPUT_TYPE`, and bare P2PK is implemented only for the standard 33- and 65-byte templates with SIGHASH\_ALL. The P2PK and P2PKH verifiers accept only the standard scriptSig form the tests generate (one direct push of the signature, and for P2PKH of the key); other scriptSig constructions that legacy consensus accepts may be rejected. A full implementation executes the original script under Bitcoin's interpreter.
 
 **The pre-fork check** (the `pre_fork_rules` field in the vectors) is the verdict of Bitcoin's existing consensus rules on each input, with no knowledge of this fork: P2PKH, bare P2PK, P2WPKH, P2WSH and P2TR inputs must verify exactly as today; inputs spending an unknown witness version (escrow outputs, version 3, and carriers, version 4) are accepted whatever their witness. The vectors record it only for transactions whose every input is of these types.
+
+## 19. Draft extension: per-pair E1 (not part of revision 8.5)
+
+**Status.** This section is a draft for review (v2.2.7). It is not part of revision 8.5. It exists because the E1 leaf of §3 binds the whole rescue transaction: when several owners batch their rescues, one owner's early spend makes the whole batch unminable. A per-pair commitment binds each owner's input only to its own output.
+
+**Credit.** The remedy is Faycal's. In [Delving thread 3637](https://delvingbitcoin.org/t/3637) he proposed independently signed pairs. This section applies his pair binding to the anchored E1 commitment, for P2PK and P2PKH.
+
+**Scope.** U must be P2PK or P2PKH. Other elliptic-curve types are refused with `PAIR.SCRIPT_TYPE` in both uses below.
+
+**Signature hash types, and one change for every P2PK and P2PKH spend.** The prototype's P2PK and P2PKH checks accept SIGHASH\_ALL (0x01) and SIGHASH\_SINGLE|SIGHASH\_ANYONECANPAY (0x83), with the unchanged legacy signature hash (§11). This applies to **every** P2PK and P2PKH spend, not only to pairs: an ordinary spend signed 0x83, which the 8.5 prototype rejected, is now accepted (`test_an_ordinary_p2pk_spend_signed_0x83_is_now_accepted`). As in 8.5, an empty signature push is rejected with the sighash-type reason (`SIG.P2PK_SIGHASH`, `SIG.P2PKH_KEY`) and an empty scriptSig with `ENC.TRUNCATED`. Bitcoin's existing rules accept any hash type for these scripts, so the change moves the prototype towards them (§18); the pre-fork check uses the same verifier. A 0x83 signature covers only the signer's input (outpoint, script code, sequence), the output at the same position, nVersion and nLockTime.
+
+**Pair leaf.** For the input at position i, with outpoint (txid, vout), sequence, prevout (amount, scriptPubKey), scriptSig and witness, and the output out\_i at the same position:
+
+`pair_leaf = TaggedHash("ES/pair", i (4) || txid (32) || vout (4) || sequence (4) || amount (8) || scriptPubKey (compact + bytes) || scriptSig (compact + bytes) || witness item count (compact) || each witness item (compact + bytes) || out_i.value (8) || out_i.scriptPubKey (compact + bytes))`
+
+All integers are little-endian. The leaf carries U's signature, so it can only be made by someone who could sign for U when it was anchored. The outpoint and the output are also covered by a 0x83 signature, so they are redundant in the leaf; they are kept so that it stands alone.
+
+**Position rule.** A pair is valid only at the position at which it was signed: input i and output i. An assembler keeps each pair at its signed position, filling any lower position left by a dropped pair with a carrier input and a carrier output. All pairs in one transaction share its nVersion and nLockTime, which their signatures cover.
+
+**Direct spend of U after the trigger.** A new bundle entry kind (§6):
+
+| Kind | Meaning | Payload |
+| --- | --- | --- |
+| 0x04 | Per-pair E1 | anchor proof |
+
+For the entry at input position i: U must be P2PK or P2PKH; U's signature is verified as for any elliptic-curve input (§7 step 2), with either accepted hash type; the transaction must have an output at position i (`PAIR.NO_OUTPUT`); pair\_leaf is computed from the transaction and U's prevout in the UTXO set; the anchor proof must carry it (§5), anchored below T (`CLASS.E1_AFTER_T`). U then funds outputs and fees like an E1 input (§9). Here i is the input's real position, so it needs no further bound. U's scriptSig is executed by Bitcoin's interpreter, so every encoding Bitcoin accepts is valid; the prototype accepts only the canonical pushes its tests generate, a limit of the prototype stated in §18, not a rule.
+
+**Challenge of an escrow of U.** A new escrow evidence kind (§6):
+
+| Kind | Meaning | Payload |
+| --- | --- | --- |
+| 0x12 | Per-pair E1 challenge | E's descriptor (compact + bytes), i (4), nVersion (4), nLockTime (4), sequence (4), scriptSig (compact + bytes), witness item count (compact) and items (compact + bytes each), out\_i.value (8), out\_i.scriptPubKey (compact + bytes), anchor proof |
+
+Valid only at height h < s (§7), against an escrow of any class, like any E1 evidence. In this order:
+
+1. E's descriptor must hash to E's program (§8 step 1). Its prev\_spk must be P2PK or P2PKH (`PAIR.SCRIPT_TYPE`).
+2. **Position ceiling.** i ≤ 19,998 (`PAIR.INDEX_RANGE`), checked before any work that depends on i. This is a ceiling, not the exact maximum: no transaction in a valid block can place a pair higher, and the exact maximum is lower. Derivation: a 0x83 signature at position i is a signature for a transaction with at least n = i + 1 inputs and n outputs (the first i blanked by SIGHASH\_SINGLE). Every input has at least 41 non-witness bytes (outpoint 36, script length 1, sequence 4), every output at least 9 (value 8, script length 1), and for n ≥ 253 each count takes 3 bytes, so the transaction has at least 4 + 3 + 41n + 3 + 9n + 4 = 14 + 50n non-witness bytes, that is 4(14 + 50n) weight units. A block holds at most 4,000,000, so 14 + 50n ≤ 1,000,000, n ≤ 19,999 and i ≤ 19,998. The block header, the coinbase and every scriptSig make the exact maximum lower.
+3. The witness must be empty (`PAIR.WITNESS`): a P2PK or P2PKH input has none.
+4. **scriptSig, as evidence.** No script is executed in a challenge: the scriptSig is evidence data that the node parses itself, and its form is a rule of this evidence format, not a restriction on how P2PK or P2PKH coins may be spent. It must be canonical: for P2PK exactly one direct push (a length byte from 0x00 to 0x4b, then that many bytes), the signature; for P2PKH exactly two direct pushes, the signature then the public key; nothing else. A length byte above 0x4b (OP\_PUSHDATA1 and above, or any other opcode) is `PAIR.SCRIPTSIG`; a truncated push is `ENC.TRUNCATED`; bytes after the last push are `ENC.TRAILING`. Wallets produce this form for every signature of up to 73 bytes and every 33- or 65-byte key. It is read so that malformed data is always a rejection, never a fault: an empty scriptSig or a truncated push is `ENC.TRUNCATED`; the hash type is the last byte of the signature, and an empty signature has none, so it fails the hash-type check. For P2PK one push, the signature; for P2PKH two pushes, the signature and a public key whose HASH160 equals the key hash in prev\_spk (`SIG.P2PKH_KEY`). The signature's hash type must be 0x83 (`PAIR.SIGHASH`); a SIGHASH\_ALL rescue uses the whole-transaction E1 of §3.
+5. **Signature hash, computed from the pair's fields** (no transaction is built): `HASH256(nVersion (4) || 0x01 || txid (32) || vout (4) || script code (compact + bytes) || sequence (4) || compact(i + 1) || i × (0xffffffffffffffff (8) || 0x00) || out_i.value (8) || out_i.scriptPubKey (compact + bytes) || nLockTime (4) || 0x83000000 (4))`, where txid and vout are E's, and the script code is E's prev\_spk with OP\_CODESEPARATOR removed. This is the legacy 0x83 hash of input i (`test_single_acp_sighash_equals_the_general_one`). The signature must verify against the public key (P2PK: from prev\_spk; P2PKH: from scriptSig) (`SIG.P2PK`, `SIG.P2PKH`).
+6. pair\_leaf, built from i, E's txid, vout and amount, E's prev\_spk, and the given sequence, scriptSig, witness and out\_i, must be anchored (§5), below T (`PAIR.CHALLENGE_AFTER_T`).
+7. out\_i may not have escrow form (`CHAL.E1_ESCROW`), and its value may not exceed E's amount (`CHAL.OUTPUTS_EXCEED`).
+8. The output this evidence fixes is out\_i (§9). Any part of E's amount above out\_i's value is fee.
+
+**Rejection reasons.**
+
+| Reason ID | Rule broken |
+| --- | --- |
+| `PAIR.NO_OUTPUT` | The pair's transaction has no output at the input's position |
+| `PAIR.SCRIPT_TYPE` | Per-pair E1 on a U other than P2PK or P2PKH |
+| `PAIR.CHALLENGE_AFTER_T` | A per-pair challenge anchored at or after the trigger |
+| `PAIR.INDEX_RANGE` | A per-pair challenge's position above the ceiling of 19,998 |
+| `PAIR.WITNESS` | A per-pair challenge with a witness for a P2PK or P2PKH input |
+| `PAIR.SIGHASH` | A per-pair challenge whose signature is not 0x83 |
+| `PAIR.SCRIPTSIG` | A per-pair challenge whose scriptSig is not direct pushes |
+
+**Prototype tests.** `test_draft_pair_e1.py` (58 cases): batches surviving early spends (the middle pair missing; only the last pair left); the same batch under the §3 leaf failing; one pair in two batches; a moved pair and a changed output; a pair anchored after T; an unsigned pair anchored before T; a post-trigger pair offered with someone else's anchor, directly and as a challenge; a reorg removing the anchor; P2PKH directly and as a challenge; segwit U refused in both uses; challenges of E5, E3 and 0x13 escrows; the window's last height and the settlement height; a bad signature; a challenge anchored after T; an output above E's amount; an escrow-form output; another coin's pair; positions 0, 2, 19,998, 19,999 and 0xFFFFFFFF (refused in under half a second); ALL-signed challenges at positions 0 and 2; a witness; a P2PKH pair signed with another key; the direct hash equal to the general one on 300 random transactions; an ordinary 0x83 spend; an empty scriptSig, an empty signature push and a one-byte signature, for P2PK and P2PKH, in an ordinary spend, a direct pair and a challenge (18 cases, each an `Invalid` rejection); a challenge scriptSig using OP\_PUSHDATA1 or a non-push byte (3 cases); and a replay of the vectors. Mutation check: 20 per-pair rules, each removed, each caught.
+
+**Vectors.** `es8_vectors_pair_draft.json`, written by `es8_vectors_pair.py`, kept apart so that `es8_vectors.json` is unchanged. It has 6 scenarios with 29 attempts (15 marked single_violation), in the format of `VECTORS.md`, and replays with `python3 replay_vectors.py es8_vectors_pair_draft.json`. It also gives a pair-leaf preimage, a 0x83 signature-hash preimage at position 2, and the ceiling.

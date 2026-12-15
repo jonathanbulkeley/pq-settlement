@@ -9,3 +9,7 @@ echo "== vector regeneration";   cp es8_vectors.json /tmp/es8_vectors.shipped.js
                                  md5sum es8_vectors.json /tmp/es8_vectors.shipped.json
 echo "== model mutations";       python3 mutate_es.py | tail -1
 echo "== prototype mutations";   python3 mutate_es8.py | tail -1
+echo "== pair vector replay (draft, ES8 §19)";       python3 replay_vectors.py es8_vectors_pair_draft.json | tail -1
+echo "== pair vector regeneration (draft)";          cp es8_vectors_pair_draft.json /tmp/es8_vectors_pair.shipped.json
+                                                     python3 es8_vectors_pair.py >/dev/null
+                                                     md5sum es8_vectors_pair_draft.json /tmp/es8_vectors_pair.shipped.json
