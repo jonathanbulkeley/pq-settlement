@@ -107,6 +107,21 @@ M = {
     "v2.4: a direct pair's surplus is fee": ('pair_out.append(idx)', 'free_in += amount'),
     "v2.3: a direct pair has the evidence form": ('                pair_scriptsig(i.script_sig, spk)', '                pass'),
     "v2.3: a legacy scriptSig may use OP_PUSHDATA": ('    if op in (0x4c, 0x4d, 0x4e):', '    if False:'),
+    # DRAFT, HELD: bounded release (Faycal's rule), branch draft/remainder-rule
+    "release: protected coin refuses E5 and E3": ('if q is not None and kind in (EV_NONE, EV_COMMIT):', 'if False:'),
+    "release: protected coin refuses E3 too": ('if q is not None and kind in (EV_NONE, EV_COMMIT):', 'if q is not None and kind in (EV_NONE,):'),
+    "release: N validated": ('if self.N is not None and (type(self.N) is not int or self.N < 1):', 'if False:'),
+    "release: N rejects a Boolean": ('(type(self.N) is not int or self.N < 1)', '(not isinstance(self.N, int) or self.N < 1)'),
+    "release: P rejects a Boolean": ('if type(self.P) is not int or self.P < 1:', 'if not isinstance(self.P, int) or self.P < 1:'),
+    "release: P validated": ('if type(self.P) is not int or self.P < 1:', 'if False:'),
+    "release: only from a protected coin": ('if q is None:\n                    raise Invalid("bounded release: input', 'if False:\n                    raise Invalid("bounded release: input'),
+    "release: waits a period": ('if born >= (h - T) // p.P:', 'if False:'),
+    "release: positive": ('if loss <= 0:', 'if False:'),
+    "release: within the cap": ('if loss > q:', 'if False:'),
+    "release: successor has the same script": ('tx.vout[idx].spk == spk else 0', 'True else 0'),
+    "release: successor keeps the old cap": ('Coin(o.value, o.spk, h, caps.get(j))', 'Coin(o.value, o.spk, h)'),
+    "release: originals are pre-trigger EC coins": ('if coin.height < T and is_ec(coin.spk):', 'if is_ec(coin.spk):'),
+    "release: successor is not an escrow output": ('            if oi in escrow_need:\n                raise Invalid("bounded release: successor', '            if False:\n                raise Invalid("bounded release: successor'),
 }
 here = pathlib.Path(__file__).parent
 alive = []
@@ -115,6 +130,7 @@ for name, (old, new) in M.items():
     with tempfile.TemporaryDirectory() as d:
         shutil.copy(here / "test_es8.py", d)
         shutil.copy(here / "test_draft_pair_e1.py", d)
+        shutil.copy(here / "test_draft_release.py", d)
         shutil.copy(here / "es8_vectors_pair_draft.json", d)
         shutil.copy(here / "secp.py", d)
         shutil.copy(here / "replay_vectors.py", d)

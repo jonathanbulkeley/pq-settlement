@@ -315,6 +315,7 @@ ESCROW_EV_VERSION = 0x01       # challenge / settlement evidence in an escrow in
 EV_NONE, EV_RESCUE, EV_COMMIT = 0x00, 0x01, 0x03
 EV_CHALLENGE, EV_SETTLE = 0x10, 0x11
 EV_PAIR, EV_CHALLENGE_PAIR = 0x04, 0x12   # draft: per-pair E1, directly and as a challenge
+EV_RELEASE = 0x06                          # draft, held: bounded release (Faycal's rule); not 0x05, to avoid confusion with class 0x05
 
 
 def bundle(entries: list) -> bytes:
@@ -449,6 +450,8 @@ def parse_bundle(item: bytes) -> dict:
             p = (read_change(pr), AnchorProof.read(pr))
         elif kind == EV_PAIR:
             p = (AnchorProof.read(pr),)
+        elif kind == EV_RELEASE:
+            p = ()
         else:
             raise Invalid("evidence: unknown kind")
         pr.end()
@@ -1084,6 +1087,12 @@ REASONS = {
     "settlement before W": "ESCROW.EARLY_SETTLEMENT",
     "challenge after the window": "ESCROW.LATE_CHALLENGE",
     "rescue anchored after the trigger": "CLASS.E1_AFTER_T",
+    "protected coin: only a rescue or a bounded release may spend it": "DRAFT.RL_PROTECTED",
+    "bounded release: input is not a protected coin": "DRAFT.RL_NOT_PROTECTED",
+    "bounded release: successor spent in its own period": "DRAFT.RL_SAME_PERIOD",
+    "bounded release: nothing released": "DRAFT.RL_NOTHING",
+    "bounded release: loss exceeds the cap": "DRAFT.RL_OVER_CAP",
+    "bounded release: successor position names an escrow output": "DRAFT.RL_SUCC_ESCROW",
     "pair rescue: no output at the input's position": "PAIR.NO_OUTPUT",
     "pair rescue: P2PK or P2PKH inputs only": "PAIR.SCRIPT_TYPE",
     "pair challenge anchored at or after the trigger": "PAIR.CHALLENGE_AFTER_T",
@@ -1135,6 +1144,15 @@ class Params:
     k: int = 20
     d: int = 0
     pair_blank_budget: int = 80_000   # §19 v2.5: blank outputs hashed by 0x12 challenges, per block
+    N: Optional[int] = None    # draft, held: bounded release on (Faycal's rule) when set. N sets the per-period
+                               # cap ceil(V/N); a coin can empty in fewer than N periods when it rounds up
+    P: int = 144               # draft, held: blocks per period, aligned to T
+
+    def __post_init__(self):
+        if self.N is not None and (type(self.N) is not int or self.N < 1):
+            raise ValueError("Params.N must be a positive integer, or None to turn the release off")
+        if type(self.P) is not int or self.P < 1:
+            raise ValueError("Params.P must be a positive integer")
 
 
 @dataclass
@@ -1142,6 +1160,7 @@ class Coin:
     amount: int
     spk: bytes
     height: int
+    cap: Optional[int] = None  # draft, held: a bounded-release successor's inherited cap
 
 
 @dataclass
@@ -1162,11 +1181,25 @@ class SoftForkViolation(Exception):
 
 class Node:
     """Consensus state is the UTXO set and headers (merkle root, canary flag), nothing else."""
-    __slots__ = ("p", "utxos", "headers", "height", "check_legacy", "_blanks")
+    __slots__ = ("p", "utxos", "headers", "height", "check_legacy", "_blanks", "caps")
 
     def __init__(self, p: Params = Params(), check_legacy: bool = True):
         self.p, self.utxos, self.headers, self.height = p, {}, {}, -1
         self.check_legacy, self._blanks = check_legacy, 0
+        self.caps = {}
+
+    def protected(self, coin: "Coin", T: Optional[int]) -> Optional[int]:
+        """Draft, held (bounded release): a coin's cap if the rule covers it, else None. An original
+        is an elliptic-curve coin confirmed before T; its cap ceil(V/N) follows from its own amount,
+        which cannot have changed, so nothing is marked at activation. A successor carries the cap
+        it inherited."""
+        if self.p.N is None or T is None:
+            return None
+        if coin.cap is not None:
+            return coin.cap
+        if coin.height < T and is_ec(coin.spk):
+            return -(-coin.amount // self.p.N)
+        return None
 
     def trigger(self) -> Optional[int]:
         if self.p.T is not None:
@@ -1230,7 +1263,7 @@ class Node:
         elif bundles:
             raise Invalid("evidence: bundle not allowed before the trigger or without EC inputs")
 
-        free_in, required, escrow_need, pair_out = 0, [], {}, []
+        free_in, required, escrow_need, pair_out, succ = 0, [], {}, [], {}
         for idx, i in enumerate(tx.vin):
             amount, spk = prevouts[idx]
             coin = self.utxos[(i.txid, i.vout)]
@@ -1266,6 +1299,25 @@ class Node:
                 free_in += amount
                 continue
             kind, pl = entries[idx]
+            q = self.protected(coin, T)
+            if q is not None and kind in (EV_NONE, EV_COMMIT):
+                raise Invalid("protected coin: only a rescue or a bounded release may spend it")
+            if kind == EV_RELEASE:
+                if q is None:
+                    raise Invalid("bounded release: input is not a protected coin")
+                born = -1 if coin.height < T else (coin.height - T) // p.P
+                if born >= (h - T) // p.P:
+                    raise Invalid("bounded release: successor spent in its own period")
+                c = tx.vout[idx].value if idx < len(tx.vout) and tx.vout[idx].spk == spk else 0
+                loss = amount - c
+                if loss <= 0:
+                    raise Invalid("bounded release: nothing released")
+                if loss > q:
+                    raise Invalid("bounded release: loss exceeds the cap")
+                if c:
+                    succ[idx] = q
+                free_in += loss
+                continue
             if kind == EV_PAIR:
                 if not is_legacy(spk):
                     raise Invalid("pair rescue: P2PK or P2PKH inputs only")
@@ -1312,6 +1364,10 @@ class Node:
                 escrow_need[out_index] = (d.amount, d.spk())
 
         rest = list(range(len(tx.vout)))
+        for oi in succ:
+            if oi in escrow_need:
+                raise Invalid("bounded release: successor position names an escrow output")
+            rest.remove(oi)
         for oi, (amt, s) in escrow_need.items():
             if oi >= len(tx.vout) or (tx.vout[oi].value, tx.vout[oi].spk) != (amt, s):
                 raise Invalid("ES3: escrow output does not match its input")
@@ -1336,6 +1392,7 @@ class Node:
                 legacy_consensus_accepts(tx, prevouts)
             except Invalid as ex:
                 raise SoftForkViolation(f"rejected by pre-fork rules: {ex}")
+        self.caps = succ
         return sum(a for a, _ in prevouts) - sum(o.value for o in tx.vout)
 
     def _challenge(self, d: Descriptor, ctx_b: bytes, cdesc_b: bytes, other: list,
@@ -1439,10 +1496,11 @@ class Node:
                 blanks += self._blanks
                 if blanks > self.p.pair_blank_budget:   # §19 v2.5
                     raise Invalid("block: per-pair challenges exceed the blank-output budget")
+                caps = self.caps
                 for i in t.vin:
                     del self.utxos[(i.txid, i.vout)]
                 for j, o in enumerate(t.vout):
-                    self.utxos[(t.txid, j)] = Coin(o.value, o.spk, h)
+                    self.utxos[(t.txid, j)] = Coin(o.value, o.spk, h, caps.get(j))
         except Exception:
             self.utxos, self.headers = saved
             raise
