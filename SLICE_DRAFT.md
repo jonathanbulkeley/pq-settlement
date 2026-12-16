@@ -1,8 +1,19 @@
-# Draft, for review: escrowed releases with fixed slices (v2)
+# Draft, for review: escrowed releases with fixed slices (v2.2)
 
 **Status: text only, not implemented.** This draft is not part of revision 8.5. It builds on the held bounded-release draft (`REMAINDER_DRAFT.md`) and on per-pair E1 (ES8 §19 v2.3, on the branch `draft/per-pair-e1`; the §19 text is sent with this draft). Since v2.3 a pair must have the same form in both uses (direct pushes, a 0x83 signature), so any pair that can spend U directly can also challenge every piece of U. It writes down direction (a) from `REMAINDER_DRAFT.md`, using the cap that Faycal calls `L`. Faycal's with-evidence model (`FF-GardenFn/shrincs-plus-research`, `proposal/background/migration/rate-limit/with-evidence`, commit `27f88e4`) found no case in range where `L+` loses more than its expected loss `e`. Bruce (bruce-104) compared `L` with the running-allowance cap `C` in his own model and reached the same preference (Delving 3637).
 
-**Changes from v1, after review.** v2 adds the following:
+**Changes in v2.2, after a third review.** v2.2 makes six changes:
+
+- **A release of U must be signed SIGHASH\_ALL** (§3.1). A 0x83 signature covers only output i. When a release empties the coin, output i is not the successor, so an owner's public 0x83 pair could have authorized a release escrow and a D\_s that it never covered. SIGHASH\_ALL covers every output, including the release escrow, whose program commits to D\_s.
+- **Only P2PK and P2PKH coins are protected** (§3.0). Pieces can be challenged only by per-pair evidence, which exists for those two types alone. Other elliptic-curve coins keep revision 8.5's E5 and E3 rules and cannot be released, so none of them is left without a way to move.
+- **Every release happens at or after T**, stated as a rule rather than implied (§3.3).
+- **D\_s may not have escrow form** (§3.3), as revision 8.5.1 now requires of every escrow.
+- **A successor's challenge has no deadline**, stated as an amendment to §19's text (§6).
+- **The period rule is written out here** (§3.4), with boundary scenarios (§11).
+
+v2.2 also builds on §19 v2.4. A direct pair now funds its signed output alone, with U's surplus going to fee, which is the allocation §6 gives a challenge of a piece.
+
+**Changes from v1, after the first review.** v2 added the following:
 
 - a third path in the escrow-output rule (§4), so that release outputs are allowed;
 - a separate escrow evidence kind for releasing a successor, with its exact witness layout and signature message;
@@ -46,9 +57,11 @@ A 0x15 descriptor is invalid unless lo < hi ≤ V. A 0x16 descriptor is invalid 
 
 ## 3. Releasing
 
+**3.0 Which coins are protected (v2.2).** A coin is an *original* if it is P2PK or P2PKH and its coin height is below T on the active chain. A *successor* (class 0x16) is always protected. Only originals and successors can be released, and an original can then be spent only by an E1 rescue, either whole-transaction or per-pair, or by a release. Its E5 or E3 entry is refused, as in the held draft. Every other elliptic-curve coin, of any type or age, is unprotected and follows revision 8.5 unchanged. A release of such a coin is refused (`REL.NOT_PROTECTED`).
+
 There are two forms of release, depending on what is spent.
 
-**3.1 Releasing U itself.** U is an elliptic-curve input, so the release is a bundle entry (ES8 §6) of kind `EV_RELEASE` (0x06) at U's input position i. Its payload is x (8), out\_index (4) and D\_s (compact + bytes). U's own signature is validated as today (ES8 §7 step 2). U must be an original, meaning its coin height is below T on the active chain. The slice being released starts at lo = 0, and the cap is ceil(V / N).
+**3.1 Releasing U itself.** U is an elliptic-curve input, so the release is a bundle entry (ES8 §6) of kind `EV_RELEASE` (0x06) at U's input position i. Its payload is x (8), out\_index (4) and D\_s (compact + bytes). U's own signature is validated as today (ES8 §7 step 2), and its hash type must be SIGHASH\_ALL (`REL.SIGHASH`, v2.2). A 0x83 signature, which the prototype accepts for ordinary spends from §19, is refused here, because it would not cover the release escrow. U must be an original (§3.0). The slice being released starts at lo = 0, and the cap is ceil(V / N).
 
 **3.2 Releasing a successor.** A successor is an escrow-form output, not an elliptic-curve input, so it carries no bundle entry. It is spent with escrow evidence (ES8 §6), a new kind:
 
@@ -67,11 +80,21 @@ The successor's descriptor must hash to its program and be class 0x16. Its recor
 
 **3.3 Rules for both forms.** With lo the start of the released slice and V U's amount:
 
+0. **After the trigger (v2.2).** The release is in a block at height h ≥ T on the active chain (`REL.BEFORE_T`). A release of U also needs a bundle, which is not allowed before T anyway. A successor exists only after T, but the rule is stated for both forms.
 1. **Amount.** x must be positive and at most the cap (`REL.AMOUNT`).
-2. **Timing.** The period rule of the held draft is unchanged. A coin's birth period is that of its coin height, and U counts as born in period −1.
-3. **The release escrow.** The output at out\_index must equal (x, `OP_3 PUSH32 <TaggedHash("ES/escrow", RD)>`). RD is the 0x15 descriptor built from the spent coin's U fields, D\_s, lo and lo + x (`REL.ESCROW_OUTPUT`).
+2. **Timing.** The coin's period must be strictly later than its birth period (§3.4, `REL.PERIOD`).
+3. **The release escrow.** The output at out\_index must equal (x, `OP_3 PUSH32 <TaggedHash("ES/escrow", RD)>`). RD is the 0x15 descriptor built from the spent coin's U fields, D\_s, lo and lo + x (`REL.ESCROW_OUTPUT`). D\_s may not have escrow form (`DESC.DEST_ESCROW_FORM`, revision 8.5.1). Otherwise the 0x15 escrow's settlement would create an escrow-form output that names nothing.
 4. **The successor.** If lo + x < V, the output at position i must equal (V − lo − x, the program of the 0x16 descriptor built from the spent coin's U fields, the cap, and lo + x). If lo + x = V, output i, if it exists, must not have escrow form. out\_index must differ from i (`REL.SUCCESSOR_OUTPUT`).
 5. **No fee from the coin.** The coin's value is V − lo, which is exactly the sum of the two required outputs, so the coin funds no fee and no other output. The release's fee comes from other inputs, as ES4 already requires of an input that escrows. A fee taken from the coin would fall outside every window, as Faycal's `I-` row shows.
+
+**3.4 The period rule (copied from `REMAINDER_DRAFT.md`, unchanged).**
+
+- **Enabling.** The rule is on when the parameter N is set. N and the period length P must be positive integers.
+- **Periods.** Periods are P blocks long and aligned to T: period(h) = floor((h − T) / P).
+- **The cap.** It is ceil(V / N), derived from U's own amount, so nothing is marked at activation. A successor records the cap and passes it on unchanged.
+- **Birth periods.** A coin's birth period is period(e), where e is its coin height. An original counts as born in period −1.
+- **When a release is allowed.** A release at height h is allowed only if period(h) is strictly greater than the spent coin's birth period. So there is at most one release per coin per period, and the successor a release creates cannot be released until the next period.
+- **What N does and does not guarantee.** N sets the cap. It is not a minimum number of periods: when the cap rounds up, a coin can be emptied in fewer than N periods (V = 4, N = 3 gives a cap of 2, so two periods). Because periods are aligned, two releases can fall in consecutive blocks, one on each side of a period boundary.
 
 ## 4. The escrow-output rule (amends ES8 §4)
 
@@ -92,7 +115,7 @@ Here e is the release escrow's creation height on the active chain. A whole-tran
 
 ## 6. Challenging a piece (amends ES8 §19 and §9)
 
-The per-pair challenge 0x12 (§19) is extended to classes 0x15 and 0x16. Steps 1 to 6 of §19 are unchanged, and both use the U fields of the piece's descriptor. Step 5's signature hash uses U's recorded outpoint and scriptPubKey, so the same anchored pair reaches every piece of U.
+The per-pair challenge 0x12 (§19) is extended to classes 0x15 and 0x16. **§19's sentence "Valid only at height h < s (§7), against an escrow of any class" becomes:** "Valid at height h < s against an escrow of class 0x03, 0x05, 0x13 or 0x15, where s is that escrow's settlement height, and at any height after T against a class 0x16 successor, which has no settlement height." The anchor must still be below T on the active chain (§19 step 6). Steps 1 to 6 of §19 are unchanged, and both use the U fields of the piece's descriptor. Step 5's signature hash uses U's recorded outpoint and scriptPubKey, so the same anchored pair reaches every piece of U.
 
 For classes 0x15 and 0x16, steps 7 and 8 become:
 
@@ -128,13 +151,15 @@ Faycal's model needs W ≥ k + 2, where k is the number of consecutive blocks a 
 
 | Reason ID | Rule broken |
 | --- | --- |
+| `REL.BEFORE_T` | A release in a block below T (v2.2) |
+| `REL.PERIOD` | A release in the coin's birth period or earlier (§3.4) |
 | `REL.AMOUNT` | x is zero or above the cap |
 | `REL.ESCROW_OUTPUT` | The output at out\_index is not the required 0x15 escrow |
 | `REL.SUCCESSOR_OUTPUT` | Output i is not the required 0x16 successor, is an escrow-form output when none is required, or out\_index equals i |
 | `REL.OUTPUT_NAMED_TWICE` | One output is named by two releases, or by a release and a bundle entry |
-| `REL.SIGHASH` | A successor release's signature is not SIGHASH\_ALL |
+| `REL.SIGHASH` | A release signature, of U (§3.1) or of a successor (§3.2), that is not SIGHASH\_ALL |
 | `REL.SIG` | A successor release's signature does not verify |
-| `REL.NOT_PROTECTED` | A release of a coin that is not an original or a successor |
+| `REL.NOT_PROTECTED` | A release of a coin that is not an original or a successor, including any coin other than P2PK or P2PKH (§3.0) |
 | `REL.SPEND_KIND` | A piece spent by an evidence kind §5 refuses for its class |
 | `DESC.SLICE_RANGE` | A 0x15 or 0x16 descriptor breaks its range or field constraints |
 
@@ -148,7 +173,7 @@ Faycal's model needs W ≥ k + 2, where k is the number of consecutive blocks a 
 
 These become tests and, where they produce a transaction, vectors (`es8_vectors_slice_draft.json`, kept apart like the pair vectors). The vectors are generated by the prototype, so they follow the implementation rather than precede it. Every new rule will have a mutation in `mutate_es8.py`.
 
-- **Releases.** A release of U and then of each successor until the coin is empty. A release of x = 0, above the cap, and twice in one period. A wrong 0x15 or 0x16 output, a missing successor, a successor when lo + x = V, out\_index = i, and one output named twice. A coin that funds a fee.
+- **Releases.** A release of U and then of each successor until the coin is empty. A release of U signed 0x83, including one that empties the coin with the owner's pair as output i. A P2WPKH or Taproot coin, which is refused as a release and keeps E5 and E3. A release in the coin's birth period, in the next period's first block, and in the last block of a period followed by one in the first block of the next. A release in a block below T. A release whose D\_s has escrow form, for both forms. A release of x = 0, above the cap, and twice in one period. A wrong 0x15 or 0x16 output, a missing successor, a successor when lo + x = V, out\_index = i, and one output named twice. A coin that funds a fee.
 - **Successor signatures.** SIGHASH\_ALL against the wrong key, the wrong hash type, an empty signature, a P2PKH key with the wrong hash, a P2PK release with a key field, and a signature replayed onto another successor of the same coin.
 - **Challenges.** Bruce's example in both orders and with the stale-quote timing. p = 0 pieces. A piece settled before its challenge. Every piece challenged, totalling exactly v. Two pieces challenged in one transaction to the same destination (two outputs needed). A challenge of a 0x15 at e + W (refused) and at e + W − 1. A challenge of a successor long after T.
 - **Refused spends.** 0x10 against either class, 0x11 against a successor, 0x14 against a release escrow, and E3 against either class.
