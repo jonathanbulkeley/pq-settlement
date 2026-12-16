@@ -392,6 +392,28 @@ def pair_leaf(tx: "Tx", idx: int, prevout: tuple) -> bytes:
                             i.witness, o.value, o.spk)
 
 
+def pair_scriptsig(ss: bytes, prev_spk: bytes):
+    """Draft v2.3: the scriptSig of per-pair evidence, read as data in both uses (a direct 0x04
+    entry and a 0x12 challenge). It must be direct pushes only (a length byte up to 0x4b): one, the
+    signature, for P2PK; two, the signature then the key, for P2PKH. The signature's hash type must
+    be SINGLE|ANYONECANPAY. A pair is therefore valid evidence in both places or in neither."""
+    r = Reader(ss)
+
+    def push():
+        n = r.take(1)[0]
+        if n > 0x4b:
+            raise Invalid("pair evidence: scriptSig must be direct pushes")
+        return r.take(n)
+    sig = push()
+    pub = push() if is_p2pkh(prev_spk) else prev_spk[1:-1]
+    r.end()
+    if is_p2pkh(prev_spk) and hash160(pub) != prev_spk[3:23]:
+        raise Invalid("p2pkh: wrong key or sighash type")
+    if sig[-1:] != b"\x83":
+        raise Invalid("pair evidence: signature must be SINGLE|ANYONECANPAY")
+    return sig, pub
+
+
 def pair_challenge_payload(d: "Descriptor", tx: "Tx", idx: int, a: AnchorProof) -> bytes:
     """Draft: E's descriptor, then the pair as signed (position, version, locktime, sequence,
     scriptSig, witness, the output at the position), then the anchor proof."""
@@ -814,14 +836,25 @@ def sign_p2pkh(tx: "Tx", idx: int, key: PrivateKey, hash_type: int = 1):
     tx.vin[idx].script_sig = push(sig) + push(pub)
 
 
+def script_push(r: "Reader") -> bytes:
+    """Draft v2.3: one data push of a legacy scriptSig, as Bitcoin's interpreter reads it: a direct
+    push (0x00-0x4b), OP_PUSHDATA1, OP_PUSHDATA2 or OP_PUSHDATA4. Bitcoin's consensus rules accept
+    these in a P2PK or P2PKH scriptSig; minimal pushes are only relay policy. Any other opcode is
+    outside the prototype's subset (§18)."""
+    op = r.take(1)[0]
+    if op <= 0x4b:
+        return r.take(op)
+    if op in (0x4c, 0x4d, 0x4e):
+        return r.take(int.from_bytes(r.take({0x4c: 1, 0x4d: 2, 0x4e: 4}[op]), "little"))
+    raise Invalid("prototype: scriptSig opcode outside the push subset")
+
+
 def verify_p2pkh(tx: "Tx", idx: int, spk: bytes, witness: list):
     if witness:
         raise Invalid("p2pkh: unexpected witness")
     r = Reader(tx.vin[idx].script_sig)
-    n = r.take(1)[0]
-    sig = r.take(n)
-    n = r.take(1)[0]
-    pub = r.take(n)
+    sig = script_push(r)
+    pub = script_push(r)
     r.end()
     if hash160(pub) != spk[3:23] or sig[-1:] not in LEGACY_HT:
         raise Invalid("p2pkh: wrong key or sighash type")
@@ -853,8 +886,7 @@ def verify_p2pk(tx: "Tx", idx: int, spk: bytes, witness: list):
     if witness:
         raise Invalid("p2pk: unexpected witness")
     r = Reader(tx.vin[idx].script_sig)
-    n = r.take(1)[0]
-    sig = r.take(n)
+    sig = script_push(r)
     r.end()
     if sig[-1:] not in LEGACY_HT:
         raise Invalid("p2pk: wrong sighash type")
@@ -1013,6 +1045,7 @@ REASONS = {
     "p2pkh: wrong key or sighash type": "SIG.P2PKH_KEY",
     "p2pkh: bad signature": "SIG.P2PKH",
     "prototype: unsupported input type": "PROTO.INPUT_TYPE",
+    "prototype: scriptSig opcode outside the push subset": "PROTO.SCRIPTSIG_OPCODE",
     "legacy rules: output type not modelled": "PROTO.OUTPUT_TYPE",
     "duplicate input": "TX.DUPLICATE_INPUT",
     "missing or spent input": "TX.MISSING_INPUT",
@@ -1030,8 +1063,8 @@ REASONS = {
     "pair challenge anchored at or after the trigger": "PAIR.CHALLENGE_AFTER_T",
     "pair challenge: position beyond any possible transaction": "PAIR.INDEX_RANGE",
     "pair challenge: a P2PK or P2PKH input has no witness": "PAIR.WITNESS",
-    "pair challenge: signature must be SINGLE|ANYONECANPAY": "PAIR.SIGHASH",
-    "pair challenge: scriptSig must be direct pushes": "PAIR.SCRIPTSIG",
+    "pair evidence: signature must be SINGLE|ANYONECANPAY": "PAIR.SIGHASH",
+    "pair evidence: scriptSig must be direct pushes": "PAIR.SCRIPTSIG",
     "E3 commitment anchored before the trigger (use E1)": "CLASS.E3_BEFORE_T",
     "E3 commitment anchored above the declared bound": "CLASS.E3_ABOVE_BOUND",
     "E3 commitment younger than k": "CLASS.E3_YOUNGER_THAN_K",
@@ -1205,6 +1238,7 @@ class Node:
             if kind == EV_PAIR:
                 if not is_legacy(spk):
                     raise Invalid("pair rescue: P2PK or P2PKH inputs only")
+                pair_scriptsig(i.script_sig, spk)          # v2.3: the challenge's form, here too
                 a = pl[0]
                 self.check_anchor(a, pair_leaf(tx, idx, prevouts[idx]))
                 if a.height >= T:  # pair
@@ -1338,20 +1372,7 @@ class Node:
             raise Invalid("pair challenge: position beyond any possible transaction")
         if wit:
             raise Invalid("pair challenge: a P2PK or P2PKH input has no witness")
-        r = Reader(ss)
-
-        def push():                       # evidence format: a direct push only (length byte <= 0x4b)
-            n = r.take(1)[0]
-            if n > 0x4b:
-                raise Invalid("pair challenge: scriptSig must be direct pushes")
-            return r.take(n)
-        sig = push()
-        pub = push() if is_p2pkh(d.prev_spk) else d.prev_spk[1:-1]
-        r.end()
-        if is_p2pkh(d.prev_spk) and hash160(pub) != d.prev_spk[3:23]:
-            raise Invalid("p2pkh: wrong key or sighash type")
-        if sig[-1:] != b"\x83":
-            raise Invalid("pair challenge: signature must be SINGLE|ANYONECANPAY")
+        sig, pub = pair_scriptsig(ss, d.prev_spk)
         msg = single_acp_sighash(ver, d.txid, d.vout, d.prev_spk, seq, idx, ov, ospk, lt)
         try:
             ok = PublicKey(pub).verify(sig[:-1], msg, hasher=None)

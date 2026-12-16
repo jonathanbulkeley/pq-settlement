@@ -161,6 +161,32 @@ def scenarios():
     ch.mine_to(P.PT.T - 1)
     r.attempt("a per-pair rescue of a P2WPKH U", P.put_bundle(tx, 1, [(0, EV_PAIR, pair_payload(a))]), single=True)
     S.append(r.out)
+
+    # ---------------------------------------------------------------- v2.3: key encodings, one evidence form
+    ch = P.pair_chain(P.ENC_SPKS)
+    r = Rec("pair: key encodings and one evidence form (v2.3)", ch,
+            "owner 1 P2PK with a 65-byte key, owner 2 P2PKH of a 65-byte key, owner 3 P2PKH of a 33-byte key; "
+            "a pair must have the challenge's form (direct pushes, 0x83) to spend directly")
+    ch.mine_to(10)
+    tpl = P.enc_template()
+    proofs = P.anchored_pairs(ch, tpl, P.ENC_SPKS)
+    pd = P.enc_template()
+    pd.vin[0].script_sig = P.pushdata(b"\x4c", pd.vin[0].script_sig[1:])
+    pd_proofs = P.anchored_pairs(ch, pd, P.ENC_SPKS)
+    c_all = T.CARS.next(T.CAR_A)
+    all_tx = Tx([TxIn(*P.US[2]), TxIn(*c_all)], [TxOut(P.V - 1_000, T.DEST_A), TxOut(T.CAR_AMT - 300, e0_standin(T.CAR_A))])
+    all_coins = [(P.V, P.ENC_SPKS[2]), (T.CAR_AMT, e0_standin(T.CAR_A))]
+    sig_all = P.es8.ecdsa_sign(P.K3, P.es8.legacy_sighash(all_tx, 0, P.ENC_SPKS[2], 1)) + b"\x01"
+    all_tx.vin[0].script_sig = P.push1(sig_all) + P.push1(P.PUB33[2])
+    sign_e0(all_tx, 1, T.CAR_A, all_coins)
+    a_all = ch.anchor([P.pair_leaf(all_tx, 0, all_coins[0])])[0]
+    ch.mine_to(P.PT.T - 1)
+    tx, _, c = P.batch(pd, keep=(0,), spks=P.ENC_SPKS)
+    r.attempt("a direct pair whose signature is behind OP_PUSHDATA1", P.pairs_bundle(tx, c, pd_proofs, (0,)), single=True)
+    r.attempt("a direct pair signed SIGHASH_ALL", P.put_bundle(all_tx, 1, [(0, EV_PAIR, pair_payload(a_all))]), single=True)
+    tx, _, c = P.batch(tpl, keep=(0, 1, 2), spks=P.ENC_SPKS)
+    assert r.attempt("three pairs, one of each key encoding", P.pairs_bundle(tx, c, proofs, (0, 1, 2)))
+    S.append(r.out)
     return S
 
 
@@ -184,7 +210,7 @@ def statics():
 
 
 def run():
-    return {"spec": "ES8 §19 draft (per-pair E1), v2.2.1; not part of revision 8.5",
+    return {"spec": "ES8 §19 draft (per-pair E1), v2.3; not part of revision 8.5",
             "keys": {"owner_privkeys": ["41" * 32, "42" * 32, "43" * 32], "carrier_A_privkey": "aa" * 32,
                      "carrier_B_privkey": "bb" * 32},
             "scenarios": scenarios(), **statics()}

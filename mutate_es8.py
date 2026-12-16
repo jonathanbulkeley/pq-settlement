@@ -84,18 +84,20 @@ M = {
     "pair: challenge verifies U's signature": ('            ok = PublicKey(pub).verify(sig[:-1], msg, hasher=None)', '            ok = True'),
     "pair: challenge position bounded": ('if idx > MAX_PAIR_INDEX:', 'if False:'),
     "pair: challenge has no witness": ('        if wit:\n            raise Invalid("pair challenge', '        if False:\n            raise Invalid("pair challenge'),
-    "pair: challenge signature is 0x83": ('if sig[-1:] != b"\\x83":', 'if False:'),
-    "pair: challenge P2PKH key matches": ('if is_p2pkh(d.prev_spk) and hash160(pub) != d.prev_spk[3:23]:', 'if False:'),
+    "pair: evidence signature is 0x83": ('if sig[-1:] != b"\\x83":', 'if False:'),
+    "pair: evidence P2PKH key matches": ('if is_p2pkh(prev_spk) and hash160(pub) != prev_spk[3:23]:', 'if False:'),
     "v2.2: P2PK reads an empty signature safely": ('    if sig[-1:] not in LEGACY_HT:\n        raise Invalid("p2pk', '    if bytes([sig[-1]]) not in LEGACY_HT:\n        raise Invalid("p2pk'),
     "v2.2: P2PKH reads an empty signature safely": ('or sig[-1:] not in LEGACY_HT:', 'or bytes([sig[-1]]) not in LEGACY_HT:'),
     "v2.2: challenge reads an empty signature safely": ('if sig[-1:] != b"\\x83":', 'if bytes([sig[-1]]) != b"\\x83":'),
-    "v2.2.1: challenge scriptSig is direct pushes": ('            if n > 0x4b:', '            if False:'),
+    "v2.2.1: pair evidence scriptSig is direct pushes": ('        if n > 0x4b:', '        if False:'),
     "pair: direct hash covers the position": ('+ compact(idx + 1) + (u64(0xffffffffffffffff) + compact(0)) * idx', '+ compact(1)'),
     "pair: challenge checks the anchor": ('self.check_anchor(a, pair_leaf_fields(idx, d.txid, d.vout, seq, d.amount, d.prev_spk, ss, wit, ov, ospk))', 'pass'),
     "pair: challenge anchored before T": ('if T is None or a.height >= T:\n            raise Invalid("pair challenge', 'if False:\n            raise Invalid("pair challenge'),
     "pair: challenge output not escrow form": ('if is_escrow(ospk):', 'if False:'),
     "pair: challenge output within the escrow": ('if ov > d.amount:', 'if False:'),
     "pair: challenge within the window": ('if s <= h:  # pair', 'if False:'),
+    "v2.3: a direct pair has the evidence form": ('                pair_scriptsig(i.script_sig, spk)', '                pass'),
+    "v2.3: a legacy scriptSig may use OP_PUSHDATA": ('    if op in (0x4c, 0x4d, 0x4e):', '    if False:'),
 }
 here = pathlib.Path(__file__).parent
 alive = []

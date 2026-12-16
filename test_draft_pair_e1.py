@@ -512,7 +512,7 @@ def test_an_all_signed_pair_cannot_challenge(idx):
     a = anchored_at(ch, idx, ss)
     ch.mine_to(PT.T)
     t, d = thief_e5(ch, 0)
-    with pytest.raises(Invalid, match="must be SINGLE|ANYONECANPAY"):
+    with pytest.raises(Invalid, match="must be SINGLE.ANYONECANPAY"):
         ch.mine([challenge_with(ch, t, d, idx, ss, a)])
 
 
@@ -597,7 +597,7 @@ def test_malformed_signature_in_a_direct_pair_is_invalid(kind, ss, why):
 
 @pytest.mark.parametrize("kind,ss,why", CASES)
 def test_malformed_signature_in_a_pair_challenge_is_invalid(kind, ss, why):
-    why = "must be SINGLE|ANYONECANPAY" if "wrong" in why else why     # the challenge checks 0x83 itself
+    why = "must be SINGLE.ANYONECANPAY" if "wrong" in why else why     # the challenge checks 0x83 itself
     spk = spk_of(kind)
     ch = chain(coins=((U1, V, spk),), p=PT)
     ch.mine_to(10)
@@ -633,4 +633,127 @@ def test_a_pair_challenge_scriptsig_must_be_direct_pushes(prefix):
     ch.mine_to(PT.T)
     t, d = thief_e5(ch, 0)
     with pytest.raises(Invalid, match="must be direct pushes"):
+        ch.mine([challenge_with(ch, t, d, 0, ss, a)])
+
+
+# ================================================================== v2.3: one evidence form in both uses
+
+def pushdata(prefix, data):
+    n = len(data)
+    size = {b"\x4c": n.to_bytes(1, "little"), b"\x4d": n.to_bytes(2, "little"),
+            b"\x4e": n.to_bytes(4, "little")}[prefix]
+    return prefix + size + data
+
+
+@pytest.mark.parametrize("prefix", [b"\x4c", b"\x4d", b"\x4e"])
+def test_an_ordinary_p2pk_spend_with_a_pushdata_signature_is_accepted(prefix):
+    """Bitcoin's consensus rules accept OP_PUSHDATA1, 2 and 4 in a legacy scriptSig; the prototype
+    now reads them, for ordinary spends and in the pre-fork check."""
+    ch = pair_chain()
+    t = early_spend(0)
+    t.vin[0].script_sig = pushdata(prefix, t.vin[0].script_sig[1:])
+    ch.mine([t])
+    assert any(c.spk == DEST_B for c in ch.node.utxos.values())
+
+
+@pytest.mark.parametrize("prefix", [b"\x4c", b"\x4d"])
+def test_a_direct_pair_scriptsig_must_be_direct_pushes(prefix):
+    """v2.3: a pair anchored with a non-minimal push is a valid ordinary spend, but it could never
+    challenge, so it is refused as a direct pair too: valid evidence in both places or in neither."""
+    ch = pair_chain()
+    ch.mine_to(10)
+    tpl = pair_template()
+    tpl.vin[0].script_sig = pushdata(prefix, tpl.vin[0].script_sig[1:])
+    proofs = anchored_pairs(ch, tpl)
+    ch.mine_to(PT.T - 1)
+    tx, coins, cidx = batch(tpl, keep=(0,))
+    with pytest.raises(Invalid, match="must be direct pushes"):
+        ch.mine([pairs_bundle(tx, cidx, proofs, (0,))])
+    es8.legacy_consensus_accepts(tx, [(V, S1)] + coins[1:])   # the same input passes the old rules
+
+
+def test_an_all_signed_direct_pair_is_refused():
+    """v2.3: a pair signed SIGHASH_ALL (covering its carrier too) was accepted as a direct pair but
+    could never challenge, since a challenge rebuilds only the 0x83 hash. It is now refused in both."""
+    ch = pair_chain()
+    ch.mine_to(10)
+    c = CARS.next(CAR_A)
+    tx = Tx([TxIn(*US[0]), TxIn(*c)], [TxOut(V - 1_000, DEST_A), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+    coins = [(V, S1), (CAR_AMT, e0_standin(CAR_A))]
+    sign_p2pk(tx, 0, K1, S1, hash_type=0x01)
+    sign_e0(tx, 1, CAR_A, coins)
+    a = ch.anchor([pair_leaf(tx, 0, (V, S1))])[0]
+    ch.mine_to(PT.T - 1)
+    with pytest.raises(Invalid, match="must be SINGLE.ANYONECANPAY"):
+        ch.mine([put_bundle(tx, 1, [(0, EV_PAIR, pair_payload(a))])])
+
+
+# ================================================================== v2.3: key encodings
+
+PUB65 = tuple(k.public_key.format(compressed=False) for k in KEYS)
+PUB33 = tuple(k.public_key.format() for k in KEYS)
+# owner 1: P2PK with a 65-byte key; owner 2: P2PKH of a 65-byte key; owner 3: P2PKH of a 33-byte key
+ENC_SPKS = (p2pk(PUB65[0]), p2pkh(PUB65[1]), p2pkh(PUB33[2]))
+ENC_PUBS = (None, PUB65[1], PUB33[2])
+
+
+def push1(b):
+    return bytes([len(b)]) + b
+
+
+def enc_template():
+    tpl = Tx([TxIn(*u) for u in US], [TxOut(V - 1_000, DEST_A) for _ in range(3)])
+    for j in range(3):
+        sig = es8.ecdsa_sign(KEYS[j], es8.legacy_sighash(tpl, j, ENC_SPKS[j], 0x83)) + b"\x83"
+        tpl.vin[j].script_sig = push1(sig) + (push1(ENC_PUBS[j]) if ENC_PUBS[j] else b"")
+    return tpl
+
+
+def test_pairs_with_compressed_and_uncompressed_keys_spend_directly():
+    ch = pair_chain(ENC_SPKS)
+    ch.mine_to(10)
+    tpl = enc_template()
+    proofs = anchored_pairs(ch, tpl, ENC_SPKS)
+    ch.mine_to(PT.T - 1)
+    tx, _, c = batch(tpl, keep=(0, 1, 2), spks=ENC_SPKS)
+    ch.mine([pairs_bundle(tx, c, proofs, (0, 1, 2))])
+    assert paid(ch) == 3
+
+
+@pytest.mark.parametrize("j", [0, 1, 2])
+def test_pairs_with_each_key_encoding_challenge(j):
+    ch = pair_chain(ENC_SPKS)
+    ch.mine_to(10)
+    tpl = enc_template()
+    proofs = anchored_pairs(ch, tpl, ENC_SPKS)
+    ch.mine_to(PT.T)
+    etx, d = t8.escrowing(US[j], CLASS_E5, DEST_B, car_key=CAR_B, u_spk=ENC_SPKS[j], u_key=KEYS[j], amt=V)
+    if ENC_PUBS[j] and len(ENC_PUBS[j]) == 65:          # the escrowing spend signs with this encoding
+        sig = es8.ecdsa_sign(KEYS[j], es8.legacy_sighash(etx, 0, ENC_SPKS[j], 1)) + b"\x01"
+        etx.vin[0].script_sig = push1(sig) + push1(ENC_PUBS[j])
+        es8.sign_e0(etx, 1, CAR_B, [(V, ENC_SPKS[j]), (CAR_AMT, e0_standin(CAR_B))])
+    t = t8.with_bundle(etx, [(0, EV_NONE, e5_payload(0, DEST_B))])
+    ch.mine([t])
+    ch.mine([pair_challenge(t, d, tpl, j, proofs[j])])
+    assert paid(ch) == 1
+
+
+@pytest.mark.parametrize("j", [1, 2])
+def test_a_p2pkh_pair_carrying_the_other_encoding_of_its_key_is_refused(j):
+    """The key hash fixes the encoding: the right key in the other encoding does not match it."""
+    ch = pair_chain(ENC_SPKS)
+    ch.mine_to(10)
+    other = PUB33[j] if len(ENC_PUBS[j]) == 65 else PUB65[j]
+    h = es8.single_acp_sighash(2, US[j][0], US[j][1], ENC_SPKS[j], 0xfffffffd, 0, V - 1_000, DEST_A, 0)
+    ss = push1(es8.ecdsa_sign(KEYS[j], h) + b"\x83") + push1(other)
+    a = anchored_at(ch, 0, ss, u=US[j], spk=ENC_SPKS[j])
+    ch.mine_to(PT.T)
+    etx, d = t8.escrowing(US[j], CLASS_E5, DEST_B, car_key=CAR_B, u_spk=ENC_SPKS[j], u_key=KEYS[j], amt=V)
+    if len(ENC_PUBS[j]) == 65:
+        sig = es8.ecdsa_sign(KEYS[j], es8.legacy_sighash(etx, 0, ENC_SPKS[j], 1)) + b"\x01"
+        etx.vin[0].script_sig = push1(sig) + push1(ENC_PUBS[j])
+        es8.sign_e0(etx, 1, CAR_B, [(V, ENC_SPKS[j]), (CAR_AMT, e0_standin(CAR_B))])
+    t = t8.with_bundle(etx, [(0, EV_NONE, e5_payload(0, DEST_B))])
+    ch.mine([t])
+    with pytest.raises(Invalid, match="p2pkh: wrong key"):
         ch.mine([challenge_with(ch, t, d, 0, ss, a)])
