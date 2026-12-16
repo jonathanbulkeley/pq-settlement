@@ -1,6 +1,13 @@
-# Draft, for review: escrowed releases with fixed slices (v2.2)
+# Draft, for review: escrowed releases with fixed slices (v2.3)
 
 **Status: text only, not implemented.** This draft is not part of revision 8.5. It builds on the held bounded-release draft (`REMAINDER_DRAFT.md`) and on per-pair E1 (ES8 §19 v2.3, on the branch `draft/per-pair-e1`; the §19 text is sent with this draft). Since v2.3 a pair must have the same form in both uses (direct pushes, a 0x83 signature), so any pair that can spend U directly can also challenge every piece of U. It writes down direction (a) from `REMAINDER_DRAFT.md`, using the cap that Faycal calls `L`. Faycal's with-evidence model (`FF-GardenFn/shrincs-plus-research`, `proposal/background/migration/rate-limit/with-evidence`, commit `27f88e4`) found no case in range where `L+` loses more than its expected loss `e`. Bruce (bruce-104) compared `L` with the running-allowance cap `C` in his own model and reached the same preference (Delving 3637).
+
+**Changes in v2.3, after a fourth review.** All text, no rule changes:
+
+- §7 now states that a reorg moving T recomputes every release's period eligibility, even when T stays below the release.
+- §3.0 now states that a successor's protection depends on the releases that created it.
+- A new §12 lists what this draft changes in the main text when it is merged, including the refusal of E5 and E3 for originals.
+- §11 has more period and reorg scenarios.
 
 **Changes in v2.2, after a third review.** v2.2 makes six changes:
 
@@ -57,7 +64,7 @@ A 0x15 descriptor is invalid unless lo < hi ≤ V. A 0x16 descriptor is invalid 
 
 ## 3. Releasing
 
-**3.0 Which coins are protected (v2.2).** A coin is an *original* if it is P2PK or P2PKH and its coin height is below T on the active chain. A *successor* (class 0x16) is always protected. Only originals and successors can be released, and an original can then be spent only by an E1 rescue, either whole-transaction or per-pair, or by a release. Its E5 or E3 entry is refused, as in the held draft. Every other elliptic-curve coin, of any type or age, is unprotected and follows revision 8.5 unchanged. A release of such a coin is refused (`REL.NOT_PROTECTED`).
+**3.0 Which coins are protected (v2.2).** A coin is an *original* if it is P2PK or P2PKH and its coin height is below T on the active chain. A *successor* (class 0x16) is protected as long as it exists, and it exists only while every release in its ancestry is valid on the active chain (§7). A successor is never protected on its own account. Only originals and successors can be released, and an original can then be spent only by an E1 rescue, either whole-transaction or per-pair, or by a release. Its E5 or E3 entry is refused, as in the held draft. Every other elliptic-curve coin, of any type or age, is unprotected and follows revision 8.5 unchanged. A release of such a coin is refused (`REL.NOT_PROTECTED`).
 
 There are two forms of release, depending on what is spent.
 
@@ -139,6 +146,7 @@ Every condition here is a function of the active chain: U's coin height against 
 
 - **T moves above a release's height.** A release carries a bundle (§3.1) or spends a successor that only a post-trigger release can create (§3.2). A release at a height below the new T is therefore invalid, and so is every piece descended from it. The coin is U again.
 - **T moves to or below U's coin height.** U is no longer an original, so it cannot be released (`REL.NOT_PROTECTED`), and it is an ordinary post-trigger coin.
+- **T moves, but stays below a release.** Periods are aligned to T (§3.4), so a different T moves every period boundary, and every release's period test is recomputed against the active chain's T. A release can pass or fail the test on the new chain while staying after T. Example: P = 10, a successor born at 110 and released at 119. With T = 100 both heights are in period 1, so the release is refused (`REL.PERIOD`). With T = 101 they are in periods 0 and 1, so it is allowed. A release that fails is invalid, and so is every piece descended from it. Its parent is then unspent again, and the evidence reaches it as before.
 - **T moves below a pair's anchor height.** The pair is no longer E1 evidence, so it cannot challenge any piece (`PAIR.CHALLENGE_AFTER_T`).
 - **A reorg that removes a release.** Its release escrow and successor disappear with it. A challenge of either becomes invalid, as a challenge of a removed escrow does today (`test_reorg_removing_e_creation_block`). The evidence still reaches U.
 - **A reorg that drops a challenge.** This counts as keeping the challenge out, so the window has to cover the expected reorg depth (§8).
@@ -159,6 +167,7 @@ Faycal's model needs W ≥ k + 2, where k is the number of consecutive blocks a 
 | `REL.OUTPUT_NAMED_TWICE` | One output is named by two releases, or by a release and a bundle entry |
 | `REL.SIGHASH` | A release signature, of U (§3.1) or of a successor (§3.2), that is not SIGHASH\_ALL |
 | `REL.SIG` | A successor release's signature does not verify |
+| `REL.PROTECTED` | An E5 or E3 entry for an original, which only E1, per-pair E1 or a release may spend (§3.0; the held draft's `DRAFT.RL_PROTECTED`) |
 | `REL.NOT_PROTECTED` | A release of a coin that is not an original or a successor, including any coin other than P2PK or P2PKH (§3.0) |
 | `REL.SPEND_KIND` | A piece spent by an evidence kind §5 refuses for its class |
 | `DESC.SLICE_RANGE` | A 0x15 or 0x16 descriptor breaks its range or field constraints |
@@ -177,6 +186,23 @@ These become tests and, where they produce a transaction, vectors (`es8_vectors_
 - **Successor signatures.** SIGHASH\_ALL against the wrong key, the wrong hash type, an empty signature, a P2PKH key with the wrong hash, a P2PK release with a key field, and a signature replayed onto another successor of the same coin.
 - **Challenges.** Bruce's example in both orders and with the stale-quote timing. p = 0 pieces. A piece settled before its challenge. Every piece challenged, totalling exactly v. Two pieces challenged in one transaction to the same destination (two outputs needed). A challenge of a 0x15 at e + W (refused) and at e + W − 1. A challenge of a successor long after T.
 - **Refused spends.** 0x10 against either class, 0x11 against a successor, 0x14 against a release escrow, and E3 against either class.
-- **Reorgs.** T moving above a release, T moving to or below U's height, T moving below the pair's anchor, a removed release with a pending challenge, and a dropped challenge re-included.
+- **Reorgs.** T moving above a release, T moving to or below U's height, T moving below the pair's anchor, a removed release with a pending challenge, and a dropped challenge re-included. T moving but staying below every release: once when the period comparison is unchanged, once when it fails for U's first release, and once when it fails for a successor's release. A release that fails its period test after a reorg, with a later release descended from it, where both are rejected. A release re-included at a different height after a reorg, with its period recomputed.
 - **Descriptors.** Every range violation, a non-zero commit\_h, D\_s empty or non-empty against its class, trailing bytes, and a non-canonical compact size.
 - **Compatibility.** Every block passes the pre-fork rules (`Node.check_legacy`), and the published vectors and pair vectors are unchanged.
+
+## 12. Integration into the main text (when adopted)
+
+This draft stays separate while it is experimental. Merging it changes the following, in addition to the per-pair integration list at the end of ES8 §19:
+
+- **§1.** Add the definitions of *original*, *successor* and *piece* (§1 and §3.0 of this draft).
+- **§4.** The descriptor table gains classes 0x15 and 0x16 and their fields (§2). The escrow-output rule gains path (c), a release (§4). D\_s may not have escrow form in any class, as revision 8.5.1 already requires.
+- **§6.** The bundle table gains kind 0x06, `EV_RELEASE`, with payload x (8), out\_index (4) and D\_s (compact + bytes). §19's list already allocates 0x06 to it. The escrow-evidence table gains kind 0x14, the release of a successor (§3.2).
+- **§7.** Before step 3, add the following:
+  - A P2PK or P2PKH input whose coin height is below T is an original (§3.0).
+  - For an original, an E5 or E3 entry is refused (`REL.PROTECTED`). Only E1, per-pair E1 or a release is accepted.
+  - A release entry follows §3.1 and §3.3: SIGHASH\_ALL, h ≥ T, the period test of §3.4, the two named outputs, and no fee from the coin.
+- **§8.** Spending a 0x15 or 0x16 piece follows the table in §5. A 0x14 release follows §3.2 and §3.3.
+- **§9.** The outputs that a release names are removed before matching, like bundle-named escrow outputs. A challenge of a piece contributes (p, out\_i's scriptPubKey), or nothing when p is 0 (§6).
+- **§16.** The acceptance list gains the scenarios of §11.
+- **§17.** The `REL.*` and `DESC.SLICE_RANGE` reasons of §9.
+- **§19.** The challenge-height sentence changes as given in §6.
