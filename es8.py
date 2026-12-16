@@ -937,6 +937,7 @@ REASONS = {
     "O4: committed tx's only elliptic-curve input must be U": "CHAL.OTHER_EC_INPUT",
     "committed tx must be given without its evidence": "CHAL.HAS_BUNDLE",
     "E3 evidence must declare one commitment bound": "CHAL.E3_DESCRIPTOR",
+    "escrow destination may not have escrow form": "DESC.DEST_ESCROW_FORM",
     "E3 evidence anchored above its declared bound": "CHAL.E3_ABOVE_BOUND",
     "E3 challenge must be strictly older than the escrow's commitment": "CHAL.E3_NOT_OLDER",
     "E3 challenge commitment not k blocks older than the escrow": "CHAL.E3_NOT_K_OLDER",
@@ -1098,6 +1099,8 @@ class Node:
                 free_in += amount
             else:
                 out_index, dest = pl[0], pl[1]
+                if is_escrow(dest):                        # 8.5.1: a settlement could not name it (§4)
+                    raise Invalid("escrow destination may not have escrow form")
                 if kind == EV_COMMIT:
                     bound, change, a = pl[2], pl[3], pl[4]
                     check_change(tx, prevouts, change, e0_idx)
@@ -1170,6 +1173,8 @@ class Node:
             cd = Descriptor.parse(cdesc_b)
             if len(esc) != 1 or cd.cls != CLASS_E3 or outs[esc[0]][1] != cd.spk():   # §8 step 1
                 raise Invalid("E3 evidence must declare one commitment bound")
+            if is_escrow(cd.dest_spk):                                             # step 1, 8.5.1
+                raise Invalid("escrow destination may not have escrow form")
             if a.height > cd.commit_h:                                             # step 2
                 raise Invalid("E3 evidence anchored above its declared bound")
             if (cd.txid, cd.vout, cd.amount, cd.prev_spk) != (d.txid, d.vout, d.amount, d.prev_spk):

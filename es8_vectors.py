@@ -438,6 +438,24 @@ def scenarios():
     assert r.attempt("Alice's E3 spend, her commitment at her bound", T.e3_spend(tx_a3, d_a3, a_a3))
     S.append(r.out)
 
+    ch = T.chain()
+    r = Rec("8.5.1: an escrow destination with escrow form", ch,
+            "revision 8.5.1: D_s may not have escrow form, or the settlement would create an output §4 forbids")
+    ch.mine_to(T.P.T - 1)
+    t_esc, _ = T.e5_theft(ch, dest=T.ESC_DEST)
+    r.attempt("E5 spend whose D_s is OP_3 PUSH32", t_esc, single=True)
+    tx_a5, d_a5, a_a5 = T.commit_e3(ch, dest=T.ESC_DEST, car_key=T.CAR_A)
+    tx_b5, d_b5, a_b5 = T.commit_e3(ch, dest=T.DEST_B, car_key=T.CAR_B)
+    T.deep(ch, a_b5)
+    r.attempt("E3 spend whose D_s is OP_3 PUSH32", T.e3_spend(tx_a5, d_a5, a_a5), single=True)
+    sb5 = T.e3_spend(tx_b5, d_b5, a_b5)
+    assert r.attempt("Bob's E3 spend to an ordinary destination", sb5)
+    ch.mine([sb5])
+    out5, _ = T.reesc(ch, sb5, d_b5, d_a5)
+    r.attempt("E3 challenge whose committed D_s is OP_3 PUSH32",
+              T.challenge(sb5, d_b5, tx_a5, d_a5, a_a5, [out5], T.CAR_A), single=True)
+    S.append(r.out)
+
     return S, walk, walk85, forged_steps, collision_steps
 
 
@@ -506,7 +524,7 @@ def run():
                "outputs_reproduced": ["60,000 to DEST_A", "39,000 to U's script"], "fee_from_E": 1_000}
 
     must = [s for s in forged_steps if "attempt" in s] + [s for s in collision_steps if "attempt" in s]
-    return {"spec": "ES8 revision 8.5",
+    return {"spec": "ES8 revision 8.5.1",
             "keys": {"U_privkey": "11" * 32, "carrier_A_privkey": "aa" * 32, "carrier_B_privkey": "bb" * 32},
             "scenarios": S,
             "must_reproduce": [{"scenario": n, "attempt": s["attempt"], "txid": s["txid"], "expect": s["expect"],

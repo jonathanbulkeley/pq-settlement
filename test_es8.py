@@ -1895,3 +1895,42 @@ def test_bad_p2pk_signature_on_u_is_invalid(pk):
     tx.vin[0].script_sig = good[:-1] + b"\x81"                # only SIGHASH_ALL is modelled
     with pytest.raises(Invalid, match="p2pk"):
         ch.mine([with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+
+# ================================================================== 8.5.1: an escrow's destination may not have escrow form
+
+ESC_DEST = b"\x53\x20" + b"\x11" * 32        # escrow form, naming nothing
+
+
+def test_e5_with_an_escrow_form_destination_is_refused():
+    """Before 8.5.1 this spend was accepted, and its settlement created an escrow-form output that
+    no bundle entry and no 0x13 pair names, which §4 forbids. It is now refused when created."""
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    t, _ = e5_theft(ch, dest=ESC_DEST)
+    with pytest.raises(Invalid, match="escrow destination may not have escrow form"):
+        ch.mine([t])
+
+
+def test_e3_spend_with_an_escrow_form_destination_is_refused():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, d, a = commit_e3(ch, dest=ESC_DEST)
+    deep(ch, a)
+    with pytest.raises(Invalid, match="escrow destination may not have escrow form"):
+        ch.mine([e3_spend(tx, d, a)])
+
+
+def test_e3_challenge_whose_commitment_pays_an_escrow_form_destination_is_refused():
+    """The committed transaction is never validated itself, so the challenge checks CD's D_s: the
+    0x13 re-escrow would otherwise settle to an escrow-form output."""
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch, dest=ESC_DEST, car_key=CAR_A)
+    tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
+    deep(ch, a_b)
+    sb = e3_spend(tx_b, d_b, a_b)
+    ch.mine([sb])
+    out, _ = reesc(ch, sb, d_b, d_a)
+    with pytest.raises(Invalid, match="escrow destination may not have escrow form"):
+        ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [out], CAR_A)])

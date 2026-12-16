@@ -67,6 +67,8 @@ M = {
     "P2PK is an elliptic-curve input": ('return is_p2wpkh(spk) or is_p2pkh(spk) or is_p2pk(spk) or', 'return is_p2wpkh(spk) or is_p2pkh(spk) or'),
     "P2PK signature checked": ('        ok = PublicKey(spk[1:-1]).verify(sig[:-1], legacy_sighash(tx, idx, spk, 1), hasher=None)', '        ok = True'),
     "P2PK sighash type checked": ('    if sig[-1:] != b"\\x01":\n        raise Invalid("p2pk: wrong sighash type")', '    pass'),
+    "8.5.1: escrow entry D_s not escrow form": ('                if is_escrow(dest):', '                if False:'),
+    "8.5.1: E3 challenge CD's D_s not escrow form": ('            if is_escrow(cd.dest_spk):', '            if False:'),
     "8.5 settlement height in the hash": ('+ (u32(self.settle_h) if self.cls == CLASS_R else b""))', '+ b"")'),
 }
 here = pathlib.Path(__file__).parent
