@@ -32,7 +32,7 @@ says why. They are kept as a record and are not evidence about the current desig
 ## Check it in ten minutes
 
     pip install pytest
-    python3 -m pytest -q test_model_es.py test_es8.py      # 240 passed
+    python3 -m pytest -q test_model_es.py test_es8.py      # 246 passed
     python3 replay_vectors.py                              # 29 scenarios, 74 attempts, 0 mismatches
     python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (8.4 steps)
     cd independent_go && go run . .                       # second implementation (revision 8.4)
@@ -45,7 +45,7 @@ says why. They are kept as a record and are not evidence about the current desig
 | Settlement rules | `SPEC_ES.md`, revision 8.5 (draft) |
 | Byte-level rules | `ES8.md`, revision 8.5 (draft; not frozen until the Go round and real-node check are repeated) |
 | Vectors | `es8_vectors.json`, labelled 8.5, md5 `beb5a8d3216f8b7faf7210f04de484d0` (29 scenarios, 74 attempts) |
-| Prototype | `es8.py` and `model_es.py`: 240 tests, 63 and 33 rule mutations caught |
+| Prototype | `es8.py` and `model_es.py`: 246 tests, 63 and 33 rule mutations caught |
 | Second implementation | `independent_go/`: revision 8.4 only: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Not yet updated for 8.5 |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
 
@@ -61,8 +61,8 @@ elsewhere they use the prototype's model of today's script rules.
   fee across about 56,000 mutated transactions (`DIFFERENTIAL.md`). That agreement did not
   reveal the self-challenge flaw, because both followed the same flawed text; 8.5 fixes it, and
   the Go round has to be repeated.
-- For revision 8.5, the Python model and prototype pass 240 tests (230 when reviewed; ten bare
-  P2PK test cases were added after); an outside reviewer
+- For revision 8.5, the Python model and prototype pass 246 tests (230 when reviewed; ten bare
+  P2PK test cases and six canary-reorg tests were added after); an outside reviewer
   reproduced the tests, the vector replay and the vector file.
 - Every vector is checked against the prototype's model of today's script rules, and selected
   transaction types (an E3 spend and challenge, an E5 theft of a legacy coin and its settlement,

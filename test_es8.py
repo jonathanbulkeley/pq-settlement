@@ -740,6 +740,111 @@ def test_reorg_moving_the_canary_changes_t():
     assert any(c.spk[:2] == b"\x53\x20" for c in ch.node.utxos.values())
 
 
+CANARY = Params(T=None, W=20, k=20, d=0)
+
+
+def ordinary_spend(dest=DEST_B):
+    """U spent with no bundle and no escrow, as before the trigger."""
+    tx = Tx([TxIn(*U)], [TxOut(AMT - 500, dest)])
+    sign_p2wpkh(tx, 0, ALICE, AMT)
+    return tx
+
+
+@pytest.mark.parametrize("after", ["removed", "moved_later"])
+def test_canary_reorg_invalidates_a_bundled_spend_made_after_the_old_t(after):
+    """The canary at 105 sets T = 105 and an escrowing spend confirms at 106. A reorg that drops
+    the canary, or moves it to 107, makes the same block invalid; the ordinary form is valid there."""
+    ch = chain(p=CANARY)
+    ch.mine_to(104)
+    ch.mine(canary=True)                                     # 105
+    t, _ = e5_theft(ch)
+    ch.mine([t])                                             # 106
+    theft_block = ch.blocks[106]
+    new = [Block(), theft_block] + ([Block(canary=True)] if after == "moved_later" else [])
+    with pytest.raises(Invalid, match="not allowed before the trigger"):
+        ch.reorg(2, new)
+    assert ch.h == 105                                       # the replay stopped at the theft block
+    ch.mine([ordinary_spend()])                              # 106 on the new chain: no trigger yet
+    assert any(c.spk == DEST_B for c in ch.node.utxos.values())
+
+
+def test_canary_replaced_at_the_same_height_keeps_t():
+    """A different block carrying the canary at the same height leaves T unchanged."""
+    ch = chain(p=CANARY)
+    ch.mine_to(104)
+    ch.mine(canary=True)                                     # 105
+    t, _ = e5_theft(ch)
+    ch.mine([t])                                             # 106
+    other = Block(commit_txs=[es8.commitment_tx(b"\x07" * 32, 7)], canary=True)
+    assert other.root != ch.blocks[105].root
+    ch.reorg(2, [other, ch.blocks[106]])
+    assert any(c.spk[:2] == b"\x53\x20" for c in ch.node.utxos.values())
+
+
+def test_canary_moved_earlier_invalidates_an_ordinary_spend():
+    """An ordinary spend at 104 is valid with the canary at 105. Moving the canary to 102 makes it
+    a post-trigger spend without evidence; the bundled form is valid there."""
+    ch = chain(p=CANARY)
+    ch.mine_to(103)
+    ch.mine([ordinary_spend()])                              # 104
+    ch.mine(canary=True)                                     # 105
+    with pytest.raises(Invalid, match="without evidence bundle"):
+        ch.reorg(4, [Block(canary=True), Block(), ch.blocks[104]])
+    assert ch.h == 103
+    t, _ = e5_theft(ch)
+    ch.mine([t])                                             # 104 on the new chain: escrowed
+    assert any(c.spk[:2] == b"\x53\x20" for c in ch.node.utxos.values())
+
+
+def test_canary_reorg_turns_an_e3_commitment_into_invalid_e1_evidence_and_the_rescue_still_wins():
+    """Canary at 100. Alice's E3 commitment, anchored at 101, can challenge a theft at 104. A reorg
+    that moves the canary to 102 leaves her anchor below T, so the same evidence is read as E1, and
+    E1 evidence may not contain an escrow output (§8). It does not become a rescue. Her separate
+    rescue, anchored at 11, is E1 on both chains and still reclaims the coin."""
+    pc = Params(T=None, W=20, k=2, d=0)
+    ch = chain(p=pc)
+    ch.mine_to(10)
+    tx_r, a_r = rescue(ch)                                   # 11
+    ch.mine_to(99)
+    ch.mine(canary=True)                                     # 100: T = 100
+    tx_a, d_a, a_a = commit_e3(ch)                           # anchored at 101, bound 101
+    ch.mine_to(103)
+    t, d = e5_theft(ch)
+    ch.mine([t])                                             # 104, bound 101 <= 104 - k
+    out, _ = reesc(ch, t, d, d_a)
+    ch.node.validate(challenge(t, d, tx_a, d_a, a_a, [out], CAR_A), ch.h + 1)   # E3: valid
+    ch.reorg(5, [Block(), ch.blocks[101], Block(canary=True), Block(), ch.blocks[104]])
+    assert ch.h == 104 and ch.node.trigger() == 102
+    out, _ = reesc(ch, t, d, d_a)
+    with pytest.raises(Invalid, match="E1 evidence: no escrow outputs"):
+        ch.mine([challenge(t, d, tx_a, d_a, a_a, [out], CAR_A)])
+    rescue_outs = [TxOut(60_000, DEST_A), TxOut(39_000, SPK)]
+    ch.mine([challenge(t, d, tx_r, None, a_r, rescue_outs, CAR_A)])
+    assert any(c.spk == DEST_A and c.amount == 60_000 for c in ch.node.utxos.values())
+
+
+def test_canary_reorg_rebuilds_an_escrow_and_its_pending_challenge_at_the_new_height():
+    """Canary at 105; a theft escrows U at 106, so s = 126. A reorg re-mines the theft at 107, so
+    the escrow is rebuilt with s = 127. The owner's rescue challenge, presented at 126, is too late
+    on the first chain and valid on the active one."""
+    ch = chain(p=CANARY)
+    ch.mine_to(10)
+    tx_r, a_r = rescue(ch)                                   # 11
+    ch.mine_to(104)
+    ch.mine(canary=True)                                     # 105
+    t, d = e5_theft(ch)
+    ch.mine([t])                                             # 106
+    outs = [TxOut(60_000, DEST_A), TxOut(39_000, SPK)]
+    ch.mine_to(125)
+    with pytest.raises(Invalid, match="challenge after the window"):
+        ch.node.validate(challenge(t, d, tx_r, None, a_r, outs, CAR_A), 126)
+    theft_block = ch.blocks[106]
+    ch.reorg(ch.h - 105, [Block(), theft_block] + [Block() for _ in range(18)])
+    assert ch.h == 125 and ch.node.utxos[(t.txid, 0)].height == 107
+    ch.mine([challenge(t, d, tx_r, None, a_r, outs, CAR_A)])  # 126 < 127
+    assert any(c.spk == DEST_A and c.amount == 60_000 for c in ch.node.utxos.values())
+
+
 def test_reorg_removing_e_creation_block():
     ch, tx_a, d_a, a_a, sb, d_b = e3_race()
     ch.reorg(1, [Block()])                          # Bob's spend reorged out: E does not exist
