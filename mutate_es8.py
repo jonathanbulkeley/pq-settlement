@@ -96,6 +96,9 @@ M = {
     "pair: challenge output not escrow form": ('if is_escrow(ospk):', 'if False:'),
     "pair: challenge output within the escrow": ('if ov > d.amount:', 'if False:'),
     "pair: challenge within the window": ('if s <= h:  # pair', 'if False:'),
+    "v2.4: a direct pair's output is not escrow form": ('if is_escrow(dspk):', 'if False:'),
+    "v2.4: a direct pair's output within U's amount": ('if dv > amount:', 'if False:'),
+    "v2.4: a direct pair's surplus is fee": ('pair_out.append(idx)', 'free_in += amount'),
     "v2.3: a direct pair has the evidence form": ('                pair_scriptsig(i.script_sig, spk)', '                pass'),
     "v2.3: a legacy scriptSig may use OP_PUSHDATA": ('    if op in (0x4c, 0x4d, 0x4e):', '    if False:'),
 }

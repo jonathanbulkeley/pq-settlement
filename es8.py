@@ -1065,6 +1065,7 @@ REASONS = {
     "pair challenge: a P2PK or P2PKH input has no witness": "PAIR.WITNESS",
     "pair evidence: signature must be SINGLE|ANYONECANPAY": "PAIR.SIGHASH",
     "pair evidence: scriptSig must be direct pushes": "PAIR.SCRIPTSIG",
+    "pair: its signed output exceeds U's amount": "PAIR.OUTPUT_EXCEEDS",
     "E3 commitment anchored before the trigger (use E1)": "CLASS.E3_BEFORE_T",
     "E3 commitment anchored above the declared bound": "CLASS.E3_ABOVE_BOUND",
     "E3 commitment younger than k": "CLASS.E3_YOUNGER_THAN_K",
@@ -1199,7 +1200,7 @@ class Node:
         elif bundles:
             raise Invalid("evidence: bundle not allowed before the trigger or without EC inputs")
 
-        free_in, required, escrow_need = 0, [], {}
+        free_in, required, escrow_need, pair_out = 0, [], {}, []
         for idx, i in enumerate(tx.vin):
             amount, spk = prevouts[idx]
             coin = self.utxos[(i.txid, i.vout)]
@@ -1243,7 +1244,12 @@ class Node:
                 self.check_anchor(a, pair_leaf(tx, idx, prevouts[idx]))
                 if a.height >= T:  # pair
                     raise Invalid("rescue anchored after the trigger")
-                free_in += amount
+                dv, dspk = tx.vout[idx].value, tx.vout[idx].spk      # v2.4: as in a challenge
+                if is_escrow(dspk):
+                    raise Invalid("E1 evidence: no escrow outputs or descriptor allowed")
+                if dv > amount:
+                    raise Invalid("pair: its signed output exceeds U's amount")
+                pair_out.append(idx)          # U funds output i alone; U's surplus is fee
                 continue
             if kind in (EV_RESCUE, EV_COMMIT):
                 require_u_all(tx, idx, spk)                   # 8.5.2
@@ -1280,6 +1286,8 @@ class Node:
             if oi >= len(tx.vout) or (tx.vout[oi].value, tx.vout[oi].spk) != (amt, s):
                 raise Invalid("ES3: escrow output does not match its input")
             rest.remove(oi)
+        for oi in pair_out:              # v2.4: a direct pair's output is funded by its own U. No entry
+            rest.remove(oi)              # names it too: a pair's output never has escrow form, a named one does
         for amt, s in required:          # includes 0x13 re-escrow pairs (revision 8.5)
             hit = next((oi for oi in rest if (tx.vout[oi].value, tx.vout[oi].spk) == (amt, s)), None)
             if hit is None:

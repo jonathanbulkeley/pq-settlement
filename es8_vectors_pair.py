@@ -184,6 +184,11 @@ def scenarios():
     tx, _, c = P.batch(pd, keep=(0,), spks=P.ENC_SPKS)
     r.attempt("a direct pair whose signature is behind OP_PUSHDATA1", P.pairs_bundle(tx, c, pd_proofs, (0,)), single=True)
     r.attempt("a direct pair signed SIGHASH_ALL", P.put_bundle(all_tx, 1, [(0, EV_PAIR, pair_payload(a_all))]), single=True)
+    tx, coins_s, c = P.batch(tpl, keep=(0, 1, 2), spks=P.ENC_SPKS)
+    tx.vout[-1].value += 500
+    P.resign_carriers(tx, coins_s)
+    r.attempt("v2.4: the assembler moves 500 of U's unsigned surplus into its carrier change",
+              P.pairs_bundle(tx, c, proofs, (0, 1, 2)), single=True)
     tx, _, c = P.batch(tpl, keep=(0, 1, 2), spks=P.ENC_SPKS)
     assert r.attempt("three pairs, one of each key encoding", P.pairs_bundle(tx, c, proofs, (0, 1, 2)))
     S.append(r.out)
@@ -210,7 +215,7 @@ def statics():
 
 
 def run():
-    return {"spec": "ES8 §19 draft (per-pair E1), v2.3; not part of revision 8.5",
+    return {"spec": "ES8 §19 draft (per-pair E1), v2.4; not part of revision 8.5",
             "keys": {"owner_privkeys": ["41" * 32, "42" * 32, "43" * 32], "carrier_A_privkey": "aa" * 32,
                      "carrier_B_privkey": "bb" * 32},
             "scenarios": scenarios(), **statics()}

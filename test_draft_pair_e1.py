@@ -757,3 +757,53 @@ def test_a_p2pkh_pair_carrying_the_other_encoding_of_its_key_is_refused(j):
     ch.mine([t])
     with pytest.raises(Invalid, match="p2pkh: wrong key"):
         ch.mine([challenge_with(ch, t, d, 0, ss, a)])
+
+
+# ================================================================== v2.4: a direct pair funds its own output only
+
+def resign_carriers(tx, coins, key=CAR_A):
+    for j, (_, s) in enumerate(coins):
+        if s == e0_standin(key):
+            sign_e0(tx, j, key, coins)
+
+
+def test_a_direct_pairs_surplus_is_fee():
+    """U (50,000) pays its signed 49,000; the 1,000 it does not sign for goes to fee, as in a
+    challenge. With the carrier's 300, the fee is 1,300."""
+    ch, tpl, proofs = pair_setup()
+    tx, coins, cidx = batch(tpl, keep=(0,))
+    assert ch.node.validate(pairs_bundle(tx, cidx, proofs, (0,)), ch.h + 1) == 1_300
+
+
+def test_a_direct_pairs_surplus_cannot_fund_another_output():
+    """v2.4: before, the assembler could move U's unsigned 1,000 into its own carrier change."""
+    ch, tpl, proofs = pair_setup()
+    tx, coins, cidx = batch(tpl, keep=(0,))
+    tx.vout[-1].value += 500
+    resign_carriers(tx, coins)
+    with pytest.raises(Invalid, match="outputs exceed value from non-escrowed inputs"):
+        ch.mine([pairs_bundle(tx, cidx, proofs, (0,))])
+
+
+def test_a_direct_pair_signing_more_than_u_is_refused():
+    """v2.4: a pair whose signed output exceeds U's amount cannot challenge, so it cannot spend either."""
+    ch = pair_chain()
+    ch.mine_to(10)
+    tpl = pair_template(values=(V + 5, V - 1_000, V - 1_000))
+    proofs = anchored_pairs(ch, tpl)
+    ch.mine_to(PT.T - 1)
+    tx, coins, cidx = batch(tpl, keep=(0,))
+    with pytest.raises(Invalid, match="signed output exceeds U's amount"):
+        ch.mine([pairs_bundle(tx, cidx, proofs, (0,))])
+
+
+def test_a_direct_pair_to_an_escrow_form_output_is_refused():
+    esc = b"\x53\x20" + b"\x00" * 32
+    ch = pair_chain()
+    ch.mine_to(10)
+    tpl = pair_template(dests=(esc, DEST_A, DEST_A))
+    proofs = anchored_pairs(ch, tpl)
+    ch.mine_to(PT.T - 1)
+    tx, coins, cidx = batch(tpl, keep=(0,))
+    with pytest.raises(Invalid, match="E1 evidence: no escrow outputs"):
+        ch.mine([pairs_bundle(tx, cidx, proofs, (0,))])
