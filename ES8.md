@@ -416,10 +416,10 @@ Valid only at height h < s (§7), against an escrow of any class, like any E1 ev
 
 **Integration into the main text (when adopted).** This section is self-contained while it is a draft. Merging it changes the following, and nothing else:
 
-- **§6.** The bundle table gains kind 0x04 (per-pair E1; payload an anchor proof). The escrow-evidence table gains kind 0x12 (per-pair E1 challenge; payload as above). The reserved kinds 0x05 and 0x06 stay unused: 0x05 to avoid confusion with escrow class 0x05, and 0x06 for the held release draft.
-- **§7 step 3.** Add: "0x04 (P2PK or P2PKH U only): U's scriptSig has the evidence form (direct pushes, a 0x83 signature); output i exists; pair\_leaf is anchored below T. U may then fund outputs and fees."
+- **§6.** The bundle table gains kind 0x04 (per-pair E1; payload an anchor proof). The escrow-evidence table gains kind 0x12 (per-pair E1 challenge; payload as above). Kind 0x05 stays unused, to avoid confusion with escrow class 0x05. Kind 0x06 is allocated to `EV_RELEASE`, the held release draft (`REMAINDER_DRAFT.md`, `SLICE_DRAFT.md`), and no other draft may use it.
+- **§7 step 3.** Add: "0x04 (P2PK or P2PKH U only): U's scriptSig has the evidence form (direct pushes, a 0x83 signature); output i exists; pair\_leaf is anchored below T; output i has no escrow form and is worth at most U's amount. U funds output i alone: output i is removed before §9's matching, U's amount is not added to the value that funds other outputs, and U's surplus is fee (v2.4)."
 - **§8 step 3.** Add the 0x12 path as a third kind of challenge, beside E1 and E3, with steps 1–8 of this section. It is valid against escrows of every class, at h < s.
-- **§9.** A 0x12 challenge fixes one output, out\_i, in the list of required outputs at its escrow input's position. Its surplus goes to fee under the existing rule.
+- **§9.** A 0x12 challenge fixes one output, out\_i, in the list of required outputs at its escrow input's position. Its surplus goes to fee under the existing rule. A direct 0x04 pair's output i is removed before matching, like a bundle-named escrow output. It is funded by its own U alone, and U's surplus is fee.
 - **§11, §17, §18.** As already amended in this draft. The seven `PAIR.*` reasons and `PROTO.SCRIPTSIG_OPCODE` move into §17.
 - **§16.** The acceptance list gains the following:
   - a direct batch after an early spend;
