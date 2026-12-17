@@ -11,6 +11,13 @@ Covered: a batch of P2PK pairs signed SIGHASH_SINGLE|ANYONECANPAY after one owne
 0x83, mined before T; pair challenges of a P2PK E5 escrow at the window's last height, of a P2PKH
 E5 escrow, of an E3 escrow and of a 0x13 re-escrow.
 
+v2.5 and v2.5.1 add: ordinary spends with a high S, which consensus accepts and the new rules
+accept too (P2PK and P2PKH from v2.5; P2WPKH and a P2WSH 2-of-2 from v2.5.1, the claim that
+v2.5.1 rests on); a direct pair with a high S, which the new rules refuse (PAIR.HIGH_S) and an
+unmodified node accepts; and an assembler's whole-transaction leaf around an owner's 0x83 pair,
+with a genuinely signed carrier, whose challenge the new rules refuse (EV.U_SIGHASH, revision
+8.5.2) and an unmodified node accepts. Each step records what the new rules are expected to do.
+
 Usage:
   python3 realnode_pair_check.py /path/to/unmodified/bitcoind   # against Core on regtest
   python3 realnode_pair_check.py --simulate                     # dry run of the new-rules side only
@@ -30,13 +37,14 @@ from es8 import (CLASS_E3, CLASS_E5, CLASS_R, EV_CHALLENGE, EV_CHALLENGE_PAIR, E
                  EV_PAIR, AnchorProof, Coin, Descriptor, Invalid, Node, Params, Tx, TxIn, TxOut,
                  agg_branch, agg_root, bundle, challenge_payload, commit_leaf, e0_standin, e3_payload,
                  e5_payload, escrow_ev, legacy_consensus_accepts, merkle_branch, merkle_root, op_return,
-                 p2pk, p2pkh, p2wpkh, pair_challenge_payload, pair_leaf, pair_payload, sign_e0, sign_p2pk,
-                 sign_p2pkh)
+                 p2pk, p2pkh, p2wpkh, p2wsh, pair_challenge_payload, pair_leaf, pair_payload, sign_e0, sign_p2pk,
+                 sign_p2pkh, sign_p2wpkh, sign_p2wsh_sig, der_rs, SECP_N)
 from realnode_check import RPC, RPCPORT, desc
 
 K = {n: PrivateKey(bytes([b]) * 32) for n, b in (("P1", 0x41), ("P2", 0x42), ("P3", 0x43), ("P4", 0x44),
                                                   ("P5", 0x45), ("P6", 0x46), ("H2", 0x47),
-                                                  ("H3", 0x48), ("P7", 0x49), ("H4", 0x4a))}
+                                                  ("H3", 0x48), ("P7", 0x49), ("H4", 0x4a),
+                                                  ("P8", 0x4c), ("H5", 0x4d), ("P9", 0x4e), ("PA", 0x4f))}
 SPKS = {n: (p2pkh(k.public_key.format()) if n.startswith("H") else p2pk(k.public_key.format()))
         for n, k in K.items()}
 CAR_A, CAR_B = PrivateKey(bytes.fromhex("aa" * 32)), PrivateKey(bytes.fromhex("bb" * 32))
@@ -134,9 +142,35 @@ class Sim:
         pass
 
 
+# v2.5.1: segwit v0 coins spent with a high S
+KW, KM1, KM2, KPQ = (PrivateKey(bytes([b]) * 32) for b in (0x50, 0x51, 0x52, 0x53))
+MS = b"\x52" + b"\x21" + KM1.public_key.format() + b"\x21" + KM2.public_key.format() + b"\x52\xae"   # 2-of-2
+SEG = {"W1": p2wpkh(KW.public_key.format()), "M1": p2wsh(MS)}
+
+
+def high_s(der_sig_with_type: bytes) -> bytes:
+    """The same signature with S replaced by n - S (still valid under consensus)."""
+    r, s_ = der_rs(der_sig_with_type[:-1])
+    s_ = SECP_N - s_
+
+    def enc(v):
+        b = v.to_bytes((v.bit_length() + 7) // 8, "big")
+        return b"\x02" + bytes([len(b) + (b[0] >= 0x80)]) + (b"\x00" if b[0] >= 0x80 else b"") + b
+    body = enc(r) + enc(s_)
+    out = b"\x30" + bytes([len(body)]) + body + der_sig_with_type[-1:]
+    assert der_rs(out[:-1])[1] > SECP_N // 2
+    return out
+
+
+def high_s_scriptsig(ss: bytes) -> bytes:
+    sig = ss[1:1 + ss[0]]
+    hi = high_s(sig)
+    return bytes([len(hi)]) + hi + ss[1 + ss[0]:]
+
+
 def run(backend):
     be, results = backend, []
-    coins = {n: be.fund(s) + (s,) for n, s in SPKS.items()}
+    coins = {n: be.fund(s) + (s,) for n, s in list(SPKS.items()) + list(SEG.items())}
     cars = {}
     for key, tag in ((CAR_A, "A"), (CAR_B, "B")):
         for i in range(12):
@@ -144,7 +178,7 @@ def run(backend):
             cars[f"{tag}{i}"] = (op, amt, e0_standin(key), key)
     be.empty(100)
     tip = be.height()
-    p = Params(T=tip + 8, W=30, k=2)
+    p = Params(T=tip + 14, W=30, k=2)
     n = Node(p)
     for name, (op, amt, h, spk) in coins.items():
         n.utxos[op] = Coin(amt, spk, h)
@@ -161,7 +195,7 @@ def run(backend):
                 n.headers[h] = (be.root(h), False)
         n.height = be.height()
 
-    def mine(label, txs, new_rules=True):
+    def mine(label, txs, new_rules=True, expect="accepted"):
         sync()
         h = n.height + 1
         new = "n/a"
@@ -185,7 +219,8 @@ def run(backend):
                     n.utxos[(t.txid, j)] = Coin(o.value, o.spk, h)
         except RuntimeError as e:
             old, ids = f"rejected: {e}", None
-        results.append({"step": label, "height": h, "new_rules": new, "unmodified_core": old,
+        results.append({"step": label, "height": h, "new_rules": new, "new_rules_expected": expect,
+                        "unmodified_core": old,
                         "txids": [t.txid[::-1].hex() for t in txs],
                         "tx_hex": [t.ser().hex() for t in txs], **be.last_block})
         print(f"{label:62} new rules: {new:10} unmodified Core: {old}")
@@ -224,14 +259,30 @@ def run(backend):
     for j, x in enumerate(("P1", "P2", "P3")):
         sign_u(batch_tpl, j, x, 0x83)
     solo = {}
-    for x in ("P4", "H2", "P5", "P6", "H3"):
+    for x in ("P4", "H2", "P5", "P6", "H3", "P9"):
         t = Tx([TxIn(*coins[x][0])], [TxOut(amt(x) - 1_000, DEST_A)])
         sign_u(t, 0, x, 0x83)
         solo[x] = t
+    solo["P9"].vin[0].script_sig = high_s_scriptsig(solo["P9"].vin[0].script_sig)   # v2.5: a high-S pair
+    names = ("P1", "P2", "P3", "P4", "H2", "P5", "P6", "H3", "P9")
     leaves = [pair_leaf(batch_tpl, j, (amt(x), SPKS[x])) for j, x in enumerate(("P1", "P2", "P3"))] + \
-             [pair_leaf(solo[x], 0, (amt(x), SPKS[x])) for x in ("P4", "H2", "P5", "P6", "H3")]
-    proofs = anchor(leaves, "commitment transaction: 8 pair leaves under one root")
-    pf = dict(zip(("P1", "P2", "P3", "P4", "H2", "P5", "P6", "H3"), proofs))
+             [pair_leaf(solo[x], 0, (amt(x), SPKS[x])) for x in names[3:]]
+    proofs = anchor(leaves, f"commitment transaction: {len(leaves)} pair leaves under one root")
+    pf = dict(zip(names, proofs))
+
+    # v2.5 / 8.5.2: an assembler holding owner PA's 0x83 pair builds a whole-transaction leaf around
+    # it: PA's output (to PA's post-quantum key) declared as carrier change, PA's amount to itself.
+    # The carrier is genuinely signed over its declared prevout, so only U's hash type is wrong.
+    owner_pq = e0_standin(KPQ)
+    attacker = p2wpkh(PrivateKey(b"\xaa" * 32).public_key.format())
+    tpa = Tx([TxIn(*coins["PA"][0])], [TxOut(amt("PA") - 1_000, owner_pq)])
+    sign_u(tpa, 0, "PA", 0x83)
+    asm = Tx([TxIn(*coins["PA"][0], script_sig=tpa.vin[0].script_sig), TxIn(b"\x99" * 32, 0, witness=[b""])],
+             [tpa.vout[0], TxOut(amt("PA"), attacker)])
+    asm_other = [(amt("PA"), owner_pq)]
+    sign_e0(asm, 1, KPQ, [(amt("PA"), SPKS["PA"])] + asm_other)
+    asm_a = anchor([commit_leaf(asm, [(amt("PA"), SPKS["PA"])] + asm_other, (0,))],
+                   "commitment transaction: the assembler's whole-transaction leaf")[0]
 
     early = Tx([TxIn(*coins["P2"][0])], [TxOut(amt("P2") - 500, DEST_B)])
     sign_u(early, 0, "P2")
@@ -241,6 +292,23 @@ def run(backend):
         o83 = Tx([TxIn(*coins[x][0])], [TxOut(amt(x) - 500, DEST_B)])
         sign_u(o83, 0, x, 0x83)
         mine(label, [o83])
+
+    # v2.5 and v2.5.1: ordinary spends with a high S, which consensus accepts
+    o8 = Tx([TxIn(*coins["P8"][0])], [TxOut(amt("P8") - 500, DEST_B)])
+    sign_u(o8, 0, "P8")
+    o8.vin[0].script_sig = high_s_scriptsig(o8.vin[0].script_sig)
+    mine("ordinary P2PK spend with a high S (v2.5)", [o8])
+    o5 = Tx([TxIn(*coins["H5"][0])], [TxOut(amt("H5") - 500, DEST_B)])
+    sign_u(o5, 0, "H5")
+    o5.vin[0].script_sig = high_s_scriptsig(o5.vin[0].script_sig)
+    mine("ordinary P2PKH spend with a high S (v2.5)", [o5])
+    ow = Tx([TxIn(*coins["W1"][0])], [TxOut(amt("W1") - 500, DEST_B)])
+    sign_p2wpkh(ow, 0, KW, amt("W1"))
+    ow.vin[0].witness[0] = high_s(ow.vin[0].witness[0])
+    mine("ordinary P2WPKH spend with a high S (v2.5.1)", [ow])
+    om = Tx([TxIn(*coins["M1"][0])], [TxOut(amt("M1") - 500, DEST_B)])
+    om.vin[0].witness = [b""] + [high_s(sign_p2wsh_sig(om, 0, k, MS, amt("M1"))) for k in (KM1, KM2)] + [MS]
+    mine("ordinary P2WSH 2-of-2 spend, both signatures with a high S (v2.5.1)", [om])
 
     be.empty(p.T - 1 - be.height())
     sync()
@@ -264,6 +332,14 @@ def run(backend):
     sign_e0(h3, 1, c_key, [(amt("H3"), SPKS["H3"]), (c_amt, c_spk)])
     mine("P2PKH pair spent directly (0x04)", [with_bundle(h3, 1, [(0, EV_PAIR, pair_payload(pf["H3"]))])])
 
+    # ---- v2.5: a direct pair with a high S is refused by the new rules; consensus accepts it
+    c_op, c_amt, c_spk, c_key = take("A")
+    h9 = Tx([TxIn(*coins["P9"][0], script_sig=solo["P9"].vin[0].script_sig), TxIn(*c_op)],
+            [solo["P9"].vout[0], TxOut(c_amt - 1_000, c_spk)])
+    sign_e0(h9, 1, c_key, [(amt("P9"), SPKS["P9"]), (c_amt, c_spk)])
+    mine("direct pair whose signature has a high S (0x04, v2.5)",
+         [with_bundle(h9, 1, [(0, EV_PAIR, pair_payload(pf["P9"]))])], expect="rejected (PAIR.HIGH_S)")
+
     # ---- E5 thefts of P4 (P2PK) and H2 (P2PKH), then pair challenges
     def e5(name):
         op, a_, spk, key = take("B")
@@ -276,6 +352,13 @@ def run(backend):
     def pair_ch(esc, idx, d, tpl, j, proof):
         w = escrow_ev(EV_CHALLENGE_PAIR, pair_challenge_payload(d, tpl, j, proof))
         return Tx([TxIn(esc.txid, idx, witness=[w])], [tpl.vout[j]])
+
+    # ---- 8.5.2: the assembler's challenge of a thief's E5 escrow of PA, through its own leaf
+    tpa_e, dpa = e5("PA")
+    mine("thief's E5 escrow of PA (P2PK)", [tpa_e])
+    wa = escrow_ev(EV_CHALLENGE, challenge_payload(dpa, asm, None, asm_other, asm_a, (0,)))
+    mine("assembler's challenge through its whole-transaction leaf, U signed 0x83 (8.5.2)",
+         [Tx([TxIn(tpa_e.txid, 0, witness=[wa])], [TxOut(amt("PA"), attacker)])], expect="rejected (EV.U_SIGHASH)")
 
     t4, d4 = e5("P4")
     mine("thief's E5 escrow of P4 (P2PK)", [t4])
@@ -339,11 +422,14 @@ def main(argv):
     with open(name, "w") as f:
         json.dump(out, f, indent=1)
     both = [r for r in results if r["new_rules"] == "accepted" and r["unmodified_core"] == "accepted"]
+    tight = [r for r in results if r["new_rules"].startswith("rejected") and r["unmodified_core"] == "accepted"
+             and r["new_rules_expected"] != "accepted"]
     skipped = [r for r in results if r["new_rules"] == "n/a"]
-    rejected = [r for r in results if r not in both and r not in skipped]
-    print(f"{len(both)}/{len(results)} steps accepted by both; {len(rejected)} rejected by either; {len(skipped)} not checked under the new rules"
-          + (f"; rejected: {[r['step'] for r in rejected]}" if rejected else "")
-          + (f"; not checked: {[r['step'] for r in skipped]}" if skipped else ""))
+    unexpected = [r for r in results if r not in both and r not in tight and r not in skipped]
+    unexpected += [r for r in both if r["new_rules_expected"] != "accepted"]
+    print(f"{len(both)}/{len(results)} steps accepted by both; {len(tight)} refused by the new rules as expected and accepted by "
+          f"unmodified Core (the rules only tighten); {len(skipped)} not checked under the new rules; "
+          f"{len(unexpected)} unexpected" + (f": {[r['step'] for r in unexpected]}" if unexpected else ""))
     print(f"per-step txids, raw transactions, block hashes and raw blocks"
           + ("" if headers is None else f", and {len(headers)} raw headers for heights {lo}..{lo + len(headers) - 1}") + f": {name}")
     return out
