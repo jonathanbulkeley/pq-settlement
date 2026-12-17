@@ -35,7 +35,7 @@ says why. They are kept as a record and are not evidence about the current desig
     python3 -m pytest -q test_model_es.py test_es8.py      # 258 passed
     python3 replay_vectors.py                              # 32 scenarios, 83 attempts, 0 mismatches
     python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (8.4 steps)
-    cd independent_go && go test ./... && go run . .      # second implementation (8.5.2; §19 v2.5 in go test)
+    cd independent_go && go test ./... && go run . .      # second implementation (8.5.2; §19 v2.5.1 in go test)
     ./run_all.sh                                           # tests, replay, vector regeneration and both mutation runs
 
 ## Release status
@@ -46,7 +46,7 @@ says why. They are kept as a record and are not evidence about the current desig
 | Byte-level rules | `ES8.md`, revision 8.5 (draft; not frozen until the real-node check is repeated) |
 | Vectors | `es8_vectors.json`, labelled 8.5.2, md5 `1a55e6fea145c6256e91f64a3c57c351` (32 scenarios, 83 attempts; the 29 of 8.5 and the one of 8.5.1 unchanged) |
 | Prototype | `es8.py` and `model_es.py`: 258 tests, 68 and 33 rule mutations caught |
-| Second implementation | `independent_go/`: revision 8.5.2 and, on this branch, §19 v2.5: 83/83 scenario attempts (739 checks, 0 failures) and 35/35 pair attempts; about 66,900 mutated attempts with no outcome or fee disagreement (`DIFFERENTIAL.md`, round 3) |
+| Second implementation | `independent_go/`: revision 8.5.2 and, on this branch, §19 v2.5.1: 83/83 scenario attempts (739 checks, 0 failures) and 37/37 pair attempts; about 66,900 mutated attempts with no outcome or fee disagreement (`DIFFERENTIAL.md`, round 3) |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
 
 The tests cover the classes E1, E3 and E5 on P2WPKH, P2WSH, Taproot key-path, legacy P2PKH and

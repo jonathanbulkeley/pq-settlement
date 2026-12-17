@@ -1,5 +1,5 @@
 {
- "spec": "ES8 \u00a719 draft (per-pair E1), v2.5; not part of revision 8.5",
+ "spec": "ES8 \u00a719 draft (per-pair E1), v2.5.1; not part of revision 8.5",
  "keys": {
   "owner_privkeys": [
    "4141414141414141414141414141414141414141414141414141414141414141",
@@ -2499,7 +2499,7 @@
      "block": {
       "txs": [],
       "commit_txs": [
-       "0200000001c0d40100000000000000000000000000000000000000000000000000000000000000000000fdffffff010000000000000000226a203272646d6db57ec27f0343f559a8df72a648bce6bc6543288e00011a618d516000000000",
+       "0200000001c0d40100000000000000000000000000000000000000000000000000000000000000000000fdffffff010000000000000000226a20da5dcbcdba68ba8286eb2a3ef758d2cd304dac9cd61b6cc7367778c8708f087e00000000",
        "0200000001c1d40100000000000000000000000000000000000000000000000000000000000000000000fdffffff010000000000000000226a20000000000000000000000000000000000000000000000000000000000000000000000000",
        "0200000001c2d40100000000000000000000000000000000000000000000000000000000000000000000fdffffff010000000000000000226a20000000000000000000000000000000000000000000000000000000000000000000000000"
       ],
@@ -2547,12 +2547,248 @@
     {
      "attempt": "the assembler's challenge: owner 1's 0x83 pair in a whole-transaction leaf, paying itself",
      "height": 103,
-     "tx": "02000000000101d1c3f7c207497e93dde4a78727548716e5b441d284583aaffaaad88ed54dcfb00000000000fdffffff0150c3000000000000160014aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01fd8a024553455601106cd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d00000000050c3000000000000232102eec7245d6b7d2ccb30380bfbe2a3648cd7a942653f5aa340edcea1f283686619ac051600143bc28d6d92d9073fb5e3adf481795eaf446bceed00000000fd340102000000000102d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d00000000049483045022100c2805391d78393f2a77d5500ff8192c96627762f29f171e812b2493a25abde9e02201752f4b0cc2505d67ad03c34e718b6cf962f6aca9d533bf788d82ff58ae2403383fdffffff99999999999999999999999999999999999999999999999999999999999999990000000000fdffffff0268bf0000000000002254202c0b7cf95324a07d05398b240174dc0c2be444d96b159aa6c7f7b1e66868099150c3000000000000160014aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0001400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000150c30000000000002254202c0b7cf95324a07d05398b240174dc0c2be444d96b159aa6c7f7b1e66868099101000c0000005e0200000001c0d40100000000000000000000000000000000000000000000000000000000000000000000fdffffff010000000000000000226a203272646d6db57ec27f0343f559a8df72a648bce6bc6543288e00011a618d51600000000000000000000000000002b57d6065e5a9b3e3d26ede106e76d78dc3496ffb9a3ccacdce8126d60a152774175e502fd28b4e2b79ba902db6c9b59e4ae96fe19a2d560e3133d898a2393f200000000000000000",
+     "tx": "02000000000101d1c3f7c207497e93dde4a78727548716e5b441d284583aaffaaad88ed54dcfb00000000000fdffffff0150c3000000000000160014aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01fd8a024553455601106cd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d00000000050c3000000000000232102eec7245d6b7d2ccb30380bfbe2a3648cd7a942653f5aa340edcea1f283686619ac051600143bc28d6d92d9073fb5e3adf481795eaf446bceed00000000fd340102000000000102d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d00000000049483045022100c2805391d78393f2a77d5500ff8192c96627762f29f171e812b2493a25abde9e02201752f4b0cc2505d67ad03c34e718b6cf962f6aca9d533bf788d82ff58ae2403383fdffffff99999999999999999999999999999999999999999999999999999999999999990000000000fdffffff0268bf0000000000002254202c0b7cf95324a07d05398b240174dc0c2be444d96b159aa6c7f7b1e66868099150c3000000000000160014aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00014066724a824b685a4382a507f5ba35e2c9fe54a5f77bff6baa29e3d9b9afd8dd6f127f4f1f1e5f65f3f6a8876c04b668509a24ae2dd42cb7f96c90072f4cdd7f2200000000000150c30000000000002254202c0b7cf95324a07d05398b240174dc0c2be444d96b159aa6c7f7b1e66868099101000c0000005e0200000001c0d40100000000000000000000000000000000000000000000000000000000000000000000fdffffff010000000000000000226a20da5dcbcdba68ba8286eb2a3ef758d2cd304dac9cd61b6cc7367778c8708f087e0000000000000000000000000002b57d6065e5a9b3e3d26ede106e76d78dc3496ffb9a3ccacdce8126d60a152774175e502fd28b4e2b79ba902db6c9b59e4ae96fe19a2d560e3133d898a2393f200000000000000000",
      "txid": "2cf5de4b1fe0d3658640eb080164d6eb3063bc6d30f47bb10f87e6b07c80f2f7",
      "expect": "invalid",
      "reason": "EV.U_SIGHASH",
      "message": "whole-transaction evidence: U must be signed SIGHASH_ALL",
-     "single_violation": false,
+     "single_violation": true,
+     "pre_fork_rules": "accepted"
+    }
+   ]
+  },
+  {
+   "name": "high S in segwit v0 (v2.5.1)",
+   "note": "consensus accepts a high S in every ECDSA input; LOW_S is relay policy, so these ordinary spends are valid",
+   "params": {
+    "T": 100,
+    "W": 20,
+    "k": 20,
+    "d": 0
+   },
+   "funding": [
+    {
+     "txid": "0101010101010101010101010101010101010101010101010101010101010101",
+     "vout": 0,
+     "amount": 100000,
+     "spk": "0014fc7250a211deddc70ee5a2738de5f07817351cef"
+    },
+    {
+     "txid": "0202020202020202020202020202020202020202020202020202020202020202",
+     "vout": 0,
+     "amount": 100000,
+     "spk": "0020b462ba979c529c86168b0ce81cc406efc5018c205448d28d78253851e1e762c0"
+    },
+    {
+     "txid": "00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "01aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "04aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "05aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "06aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "07aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "08aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "09aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "00bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "01bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "02bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "03bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "04bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "05bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "06bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "07bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "08bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "09bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0dbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0ebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    }
+   ],
+   "steps": [
+    {
+     "attempt": "an ordinary P2WPKH spend with a high S",
+     "height": 0,
+     "tx": "0200000000010101010101010101010101010101010101010101010101010101010101010101010000000000fdffffff01ac840100000000001600143bc28d6d92d9073fb5e3adf481795eaf446bceed024830450220185ed920aa1e1e983bec7b8fef28079d96c3ea39f1af89022092103905f6a10902210092b0dbdce55debf94094407f9a7b00c9bed208827c7049232fa736186bb578710121034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa00000000",
+     "txid": "433dea8103f2901f69156456cf1f99a8c0a5cc4c0162bd6f7ecd9116ac4c6dee",
+     "expect": "valid",
+     "fee": 500,
+     "pre_fork_rules": "accepted"
+    },
+    {
+     "attempt": "an ordinary P2WSH 2-of-2 spend with two high-S signatures",
+     "height": 0,
+     "tx": "0200000000010102020202020202020202020202020202020202020202020202020202020202020000000000fdffffff01ac840100000000001600143bc28d6d92d9073fb5e3adf481795eaf446bceed0400493046022100af1b67b2efce1b0a706511cf002029071d298c7464fedf5c4003b82f1e599b57022100d29c18c819848e1c1ce896b598a85646f3b08e9ba362a45bd65f4d8a371f7de801483045022075f66562025e16b734a9ef752315b522c89ec2e409875b7c359c2cbdcf520263022100cb02617a4da41748f69b17bbf8a504119330355b6dcb36e6ae84153202db7f8f014a7453885221032c0b7cf95324a07d05398b240174dc0c2be444d96b159aa6c7f7b1e66868099121029ac20335eb38768d2052be1dbbc3c8f6178407458e51e6b4ad22f1d91758895b52ae00000000",
+     "txid": "81e0a517e582e714b041ffc2574f6e2f20164143b55a49e812ffa12718dfaf55",
+     "expect": "valid",
+     "fee": 500,
      "pre_fork_rules": "accepted"
     }
    ]

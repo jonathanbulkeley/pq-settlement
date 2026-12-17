@@ -207,6 +207,9 @@ def scenarios():
     c5 = Tx([TxIn(*P.US[0], script_sig=tpl5.vin[0].script_sig), TxIn(b"\x99" * 32, 0, witness=[b"\x00" * 64])],
             [tpl5.vout[0], TxOut(P.V, attacker)])
     other5 = [(P.V, owner_pq)]
+    # v2.5.1: the carrier is signed over its declared prevout (with the stand-in key of owner_pq), so
+    # U's 0x83 signature is the only rule the challenge breaks (EV.U_SIGHASH); in v2.5 it was zeros
+    sign_e0(c5, 1, P.PrivateKey(b"\x44" * 32), [(P.V, P.S1)] + other5)
     a5 = ch.anchor([P.es8.commit_leaf(c5, [(P.V, P.S1)] + other5, (0,))])[0]
     ch.mine_to(P.PT.T - 1)
     tx, _, c = P.batch(hs, keep=(0,))
@@ -216,7 +219,20 @@ def scenarios():
     t5b, d5b = P.thief_e5(ch, 0)
     r.attempt("the assembler's challenge: owner 1's 0x83 pair in a whole-transaction leaf, paying itself",
               Tx([TxIn(t5b.txid, 0, witness=[P.escrow_ev(P.es8.EV_CHALLENGE,
-                  P.es8.challenge_payload(d5b, c5, None, other5, a5, (0,)))])], [TxOut(P.V, attacker)]))
+                  P.es8.challenge_payload(d5b, c5, None, other5, a5, (0,)))])], [TxOut(P.V, attacker)]), single=True)
+    S.append(r.out)
+
+    # ---------------------------------------------------------------- v2.5.1: high S in segwit v0
+    u2 = (b"\x02" * 32, 0)
+    ch = T.chain(coins=((T.U, T.AMT, T.SPK), (u2, T.AMT, T.WSH)))
+    r = Rec("high S in segwit v0 (v2.5.1)", ch,
+            "consensus accepts a high S in every ECDSA input; LOW_S is relay policy, so these ordinary spends are valid")
+    w = T.ordinary_spend()
+    w.vin[0].witness[0] = P.high_s_sig(w.vin[0].witness[0])
+    assert r.attempt("an ordinary P2WPKH spend with a high S", w)
+    m = Tx([TxIn(*u2)], [TxOut(T.AMT - 500, T.DEST_B)])
+    m.vin[0].witness = [b""] + [P.high_s_sig(P.es8.sign_p2wsh_sig(m, 0, k, T.MS, T.AMT)) for k in (T.K1, T.K2)] + [T.MS]
+    assert r.attempt("an ordinary P2WSH 2-of-2 spend with two high-S signatures", m)
     S.append(r.out)
     return S
 
@@ -241,7 +257,7 @@ def statics():
 
 
 def run():
-    return {"spec": "ES8 §19 draft (per-pair E1), v2.5; not part of revision 8.5",
+    return {"spec": "ES8 §19 draft (per-pair E1), v2.5.1; not part of revision 8.5",
             "keys": {"owner_privkeys": ["41" * 32, "42" * 32, "43" * 32], "carrier_A_privkey": "aa" * 32,
                      "carrier_B_privkey": "bb" * 32},
             "scenarios": scenarios(), **statics()}

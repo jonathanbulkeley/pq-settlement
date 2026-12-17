@@ -672,7 +672,7 @@ def run_p2wsh(tx: Tx, idx: int, witness: list, spk: bytes, amount: int):
             return False
         digest = bip143_sighash_code(tx, idx, script, amount)
         try:
-            return PublicKey(pub).verify(sig[:-1], digest, hasher=None)
+            return PublicKey(pub).verify(der_low_s(sig[:-1]), digest, hasher=None)   # v2.5.1
         except Exception:
             return False
 
@@ -756,7 +756,7 @@ def verify_p2wpkh(tx: Tx, idx: int, witness: list, spk: bytes, amount: int):
         raise Invalid("p2wpkh: wrong key or sighash type")
     digest = bip143_sighash(tx, idx, spk[2:], amount)
     try:
-        ok = PublicKey(pub).verify(sig[:-1], digest, hasher=None)
+        ok = PublicKey(pub).verify(der_low_s(sig[:-1]), digest, hasher=None)   # v2.5.1
     except Exception:
         ok = False
     if not ok:
@@ -862,8 +862,9 @@ def der_rs(sig: bytes):
 
 
 def der_low_s(sig: bytes) -> bytes:
-    """§19 v2.5: Bitcoin's consensus accepts a high S in a legacy input (LOW_S is relay policy);
-    libsecp256k1 does not, so normalise S before verifying, as Core does. Not strict DER: unchanged."""
+    """§19 v2.5: Bitcoin's consensus accepts a high S in any ECDSA input (LOW_S is relay policy);
+    libsecp256k1 does not, so normalise S before verifying, as Core does. Used by every ECDSA
+    verifier: P2PK and P2PKH (v2.5), P2WPKH and P2WSH CHECKSIG (v2.5.1). Not strict DER: unchanged."""
     rs = der_rs(sig)
     if rs is None or rs[1] <= SECP_N // 2:
         return sig

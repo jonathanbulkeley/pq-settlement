@@ -834,6 +834,36 @@ def test_an_assemblers_whole_transaction_leaf_around_an_owners_pair_is_refused()
         ch.mine([steal])
 
 
+@pytest.mark.parametrize("hash_type", [0x83, 0x01])
+def test_the_assemblers_leaf_with_a_genuine_carrier_breaks_only_the_sighash_rule(hash_type):
+    """v2.5.1: the same attack with the carrier genuinely signed over its declared prevout. Signed
+    0x83 (the owner's pair), only EV.U_SIGHASH refuses it; the vector is single-violation. Signed
+    ALL over the same transaction, the challenge is valid: the owner signed every output."""
+    from es8 import EV_CHALLENGE, challenge_payload, commit_leaf
+    pq = PrivateKey(b"\x44" * 32)
+    owner_pq = e0_standin(pq)
+    attacker = b"\x00\x14" + b"\xaa" * 20
+    ch = pair_chain()
+    ch.mine_to(10)
+    tpl = pair_template(dests=(owner_pq, DEST_A, DEST_A))
+    c = Tx([TxIn(*US[0], script_sig=tpl.vin[0].script_sig), TxIn(b"\x99" * 32, 0, witness=[b""])],
+           [tpl.vout[0], TxOut(V, attacker)])
+    if hash_type == 0x01:
+        sign_p2pk(c, 0, K1, S1)
+    other = [(V, owner_pq)]
+    sign_e0(c, 1, pq, [(V, S1)] + other)
+    a = ch.anchor([commit_leaf(c, [(V, S1)] + other, (0,))])[0]
+    ch.mine_to(PT.T)
+    t, d = thief_e5(ch, 0)
+    steal = Tx([TxIn(t.txid, 0, witness=[escrow_ev(EV_CHALLENGE, challenge_payload(d, c, None, other, a, (0,)))])],
+               [TxOut(V, attacker)])
+    if hash_type == 0x83:
+        with pytest.raises(Invalid, match="U must be signed SIGHASH_ALL"):
+            ch.mine([steal])
+    else:
+        ch.mine([steal])
+
+
 def to_high_s(der: bytes) -> bytes:
     r, s = es8.der_rs(der)
     s = es8.SECP_N - s
@@ -858,6 +888,40 @@ def test_an_ordinary_p2pk_spend_with_a_high_s_signature_is_accepted():
     t.vin[0].script_sig = high_s_scriptsig(t.vin[0].script_sig)
     assert es8.der_rs(t.vin[0].script_sig[1:-1])[1] > es8.SECP_N // 2
     ch.mine([t])
+
+
+def high_s_sig(sig: bytes) -> bytes:
+    return to_high_s(sig[:-1]) + sig[-1:]
+
+
+def test_an_ordinary_p2pkh_spend_with_a_high_s_signature_is_accepted():
+    """v2.5: both legacy verifiers normalise S (P2PK above; P2PKH here, with a 33-byte key)."""
+    ch = pair_chain(ENC_SPKS)
+    t = Tx([TxIn(*US[2])], [TxOut(V - 500, DEST_B)])
+    sig = high_s_sig(es8.ecdsa_sign(K3, es8.legacy_sighash(t, 0, ENC_SPKS[2], 1)) + b"\x01")
+    assert es8.der_rs(sig[:-1])[1] > es8.SECP_N // 2
+    t.vin[0].script_sig = push1(sig) + push1(PUB33[2])
+    ch.mine([t])
+
+
+def test_an_ordinary_p2wpkh_spend_with_a_high_s_signature_is_accepted():
+    """v2.5.1: consensus accepts a high S in segwit v0 too (BIP146 LOW_S is policy), so the
+    P2WPKH verifier normalises S as the legacy ones do."""
+    ch = t8.chain()
+    tx = t8.ordinary_spend()
+    tx.vin[0].witness[0] = high_s_sig(tx.vin[0].witness[0])
+    assert es8.der_rs(tx.vin[0].witness[0][:-1])[1] > es8.SECP_N // 2
+    ch.mine([tx])
+
+
+def test_an_ordinary_p2wsh_multisig_spend_with_high_s_signatures_is_accepted():
+    """v2.5.1: the P2WSH interpreter's CHECKSIG, used by CHECKMULTISIG, normalises S."""
+    ch = t8.chain(coins=((t8.U, t8.AMT, t8.WSH),))
+    tx = Tx([TxIn(*t8.U)], [TxOut(t8.AMT - 500, DEST_B)])
+    sigs = [high_s_sig(es8.sign_p2wsh_sig(tx, 0, k, t8.MS, t8.AMT)) for k in (t8.K1, t8.K2)]
+    assert all(es8.der_rs(x[:-1])[1] > es8.SECP_N // 2 for x in sigs)
+    tx.vin[0].witness = [b""] + sigs + [t8.MS]
+    ch.mine([tx])
 
 
 def test_a_direct_pair_with_a_high_s_signature_is_refused():
