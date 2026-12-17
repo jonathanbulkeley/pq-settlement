@@ -13,7 +13,7 @@ from dataclasses import replace
 import test_es8 as T
 from es8 import (CLASS_E5, EV_NONE, EV_RESCUE, Block, Invalid, Params, Tx, TxIn, TxOut, agg_branch,
                  agg_climb, agg_root, bundle, commit_leaf, committed_form, e0_standin, e1_payload,
-                 e5_payload, legacy_consensus_accepts, op_return, reason_id, tagged, u64, varbytes)
+                 e5_payload, legacy_consensus_accepts, op_return, reason_id, sign_p2tr, tagged, u64, varbytes)
 
 
 def block_json(b):
@@ -456,6 +456,42 @@ def scenarios():
               T.challenge(sb5, d_b5, tx_a5, d_a5, a_a5, [out5], T.CAR_A), single=True)
     S.append(r.out)
 
+    ch = T.chain()
+    r = Rec("8.5.2: whole-transaction evidence reaches no further than the owner signed", ch,
+            "revision 8.5.2: a committed transaction's carriers must verify against their declared prevouts, and "
+            "U must be signed SIGHASH_ALL in E1, E3 and challenge evidence (Faycal, Delving 3637/27)")
+    ch.mine_to(10)
+    r6, a6 = T.pq_rescue(ch)
+    other6 = [(99_000, T.PQ_DEST)]
+    a6h = ch.anchor([commit_leaf(r6, [(T.AMT, T.SPK)] + other6, (0,))])[0]
+    t6, d6 = T.stolen_after(ch)
+    r.attempt("a holder's second leaf relabels the owner's destination as carrier change",
+              T.present(t6, d6, r6, other6, a6h, (0,), [TxOut(39_000, T.SPK), TxOut(T.CAR_AMT - 300, e0_standin(T.CAR_A))]),
+              single=True)
+    assert r.attempt("the owner's own leaf", T.present(t6, d6, r6, [(T.CAR_AMT, e0_standin(T.CAR_A))], a6, (2,),
+                                                       [TxOut(60_000, T.PQ_DEST), TxOut(39_000, T.SPK)]))
+    S.append(r.out)
+
+    ch = T.chain(coins=T.TR_COIN)
+    r = Rec("8.5.2: a Taproot U in whole-transaction evidence must be signed SIGHASH_ALL", ch,
+            "revision 8.5.2: NONE, SINGLE and ANYONECANPAY leave parts of the transaction unsigned")
+    ch.mine_to(10)
+    tx81, a81 = T.tr_rescue(ch, 0x81)
+    tx00, a00 = T.tr_rescue(ch, 0x00)
+    own = Tx([TxIn(*T.U)], [TxOut(99_000, T.DEST_A)])
+    sign_p2tr(own, 0, T.TR_TWEAKED, [(T.AMT, T.TR_SPK)], 0x02)
+    forged = Tx([TxIn(*T.U, witness=list(own.vin[0].witness))], [TxOut(T.AMT, T.ATTACKER)])
+    af = ch.anchor([commit_leaf(forged, [(T.AMT, T.TR_SPK)], ())])[0]
+    ch.mine_to(T.P.T - 1)
+    r.attempt("an E1 rescue whose U is signed ALL|ANYONECANPAY",
+              T.with_bundle(tx81, [(0, EV_RESCUE, e1_payload(a81, T.dchange(tx81)))]), single=True)
+    tn, dn = T.e5_theft(ch, u_spk=T.TR_SPK, u_key=T.TR_TWEAKED)
+    assert r.attempt("a thief's E5 spend of the Taproot U", tn)
+    ch.mine([tn])
+    r.attempt("a challenge from a holder of the owner's SIGHASH_NONE signature, paying itself",
+              T.present(tn, dn, forged, [], af, (), [TxOut(T.AMT, T.ATTACKER)]), single=True)
+    S.append(r.out)
+
     return S, walk, walk85, forged_steps, collision_steps
 
 
@@ -524,7 +560,7 @@ def run():
                "outputs_reproduced": ["60,000 to DEST_A", "39,000 to U's script"], "fee_from_E": 1_000}
 
     must = [s for s in forged_steps if "attempt" in s] + [s for s in collision_steps if "attempt" in s]
-    return {"spec": "ES8 revision 8.5.1",
+    return {"spec": "ES8 revision 8.5.2",
             "keys": {"U_privkey": "11" * 32, "carrier_A_privkey": "aa" * 32, "carrier_B_privkey": "bb" * 32},
             "scenarios": S,
             "must_reproduce": [{"scenario": n, "attempt": s["attempt"], "txid": s["txid"], "expect": s["expect"],

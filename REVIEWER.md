@@ -17,11 +17,11 @@ review, not a proposal ready for deployment.
 ## How to check the claims
 
     pip install pytest                  # coincurve optional; a pure-Python fallback is included
-    python3 -m pytest -q test_model_es.py test_es8.py      # 249 passed
+    python3 -m pytest -q test_model_es.py test_es8.py      # 258 passed
     python3 mutate_es.py                                   # 33/33 rule mutations caught
-    python3 mutate_es8.py                                  # 65/65 rule mutations caught
-    python3 replay_vectors.py                              # 30 scenarios, 78 attempts, 0 mismatches
-    md5sum es8_vectors.json                                # 66f54a56869ef2449ad0e0555c817174
+    python3 mutate_es8.py                                  # 68/68 rule mutations caught
+    python3 replay_vectors.py                              # 32 scenarios, 83 attempts, 0 mismatches
+    md5sum es8_vectors.json                                # 1a55e6fea145c6256e91f64a3c57c351
     python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.4 steps)
 
     cd independent_go && go test ./... && go run . .      # second implementation, revision 8.4: 681/681

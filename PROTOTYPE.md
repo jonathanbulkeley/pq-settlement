@@ -1,4 +1,4 @@
-# Model and ES8 prototype: files and expected results (revision 8.5.1)
+# Model and ES8 prototype: files and expected results (revision 8.5.2)
 
 The normative texts are `ES8.md` (byte level) and `SPEC_ES.md` (settlement rules). Everything else is
 an implementation of them; where the code and the texts disagree, that is a bug to report.
@@ -18,16 +18,16 @@ No network access is needed. `secp.py` uses coincurve when installed and otherwi
 secp256k1 (slow, not constant-time, test use only). `ES8_PURE=1` forces the fallback.
 `python3 -c "import secp; secp.check_fallback()"` compares the two when coincurve is present.
 
-Expected results for revision 8.5.1 (16 December 2026), with either backend:
+Expected results for revision 8.5.2 (17 December 2026), with either backend:
 
 | Check | Result |
 |---|---|
 | `test_model_es.py` | 102 passed |
-| `test_es8.py` | 147 passed |
+| `test_es8.py` | 156 passed |
 | `mutate_es.py` | 33/33 killed |
-| `mutate_es8.py` | 65/65 killed |
-| `replay_vectors.py` | 30 scenarios, 78 attempts, 0 mismatches |
-| `es8_vectors.json` md5 | 66f54a56869ef2449ad0e0555c817174 (revision 8.5.1) |
+| `mutate_es8.py` | 68/68 killed |
+| `replay_vectors.py` | 32 scenarios, 83 attempts, 0 mismatches |
+| `es8_vectors.json` md5 | 1a55e6fea145c6256e91f64a3c57c351 (revision 8.5.2) |
 
 Revision 8.4.5 (tag `v8.4.5`) gave 82, 105, 27/27, 51/51 and md5 b1d5ba385b671f9f9f9bff1ebab3081e.
 The abstract model represents a committed transaction as spending U alone; multi-input committed

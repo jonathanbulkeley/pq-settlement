@@ -808,6 +808,30 @@ def verify_input(tx: "Tx", idx: int, witness: list, prevouts: list):
         raise Invalid("prototype: unsupported input type")
 
 
+def u_hash_type(tx: "Tx", idx: int, spk: bytes) -> int:
+    """Revision 8.5.2: the hash type of U's signature, read from its witness or scriptSig. Called
+    only after U's signature has verified, so the encoding is already known to be valid."""
+    if len(spk) == 34 and spk[:2] == b"\x51\x20":
+        w = list(tx.vin[idx].witness)
+        if len(w) >= 2 and w[-1][:1] == b"\x50":
+            w.pop()
+        return 0x01 if len(w[0]) == 64 else w[0][64]          # 64 bytes is SIGHASH_DEFAULT (ALL)
+    if is_p2pk(spk) or is_p2pkh(spk):
+        r = Reader(tx.vin[idx].script_sig)
+        return r.take(r.take(1)[0])[-1]
+    if is_p2wpkh(spk):
+        return tx.vin[idx].witness[0][-1]
+    return 0x01                                                # P2WSH: CHECKSIG accepts ALL only
+
+
+def require_u_all(tx: "Tx", idx: int, spk: bytes):
+    """Revision 8.5.2: in whole-transaction evidence (E1 0x01, E3 0x02, challenge 0x10) U must be
+    signed SIGHASH_ALL. Any other type leaves outputs or inputs unsigned, which a holder of the
+    owner's signature before T could fill in and anchor."""
+    if u_hash_type(tx, idx, spk) != 0x01:
+        raise Invalid("whole-transaction evidence: U must be signed SIGHASH_ALL")
+
+
 def is_ec(spk: bytes) -> bool:
     return is_p2wpkh(spk) or is_p2pkh(spk) or is_p2pk(spk) or (len(spk) == 34 and spk[:2] in (b"\x00\x20", b"\x51\x20"))
 
@@ -919,6 +943,8 @@ REASONS = {
     "missing or spent input": "TX.MISSING_INPUT",
     "carrier: witness must be <sig> or <sig> <bundle>": "CARRIER.WITNESS",
     "carrier: bad signature": "CARRIER.SIGNATURE",
+    "committed tx: a carrier's signature does not verify against its declared prevout": "CHAL.CARRIER_SIGNATURE",
+    "whole-transaction evidence: U must be signed SIGHASH_ALL": "EV.U_SIGHASH",
     "escrow spend: witness must be exactly the evidence item": "ESCROW.WITNESS",
     "escrow spend: descriptor does not match the escrow output": "ESCROW.DESCRIPTOR",
     "settlement before W": "ESCROW.EARLY_SETTLEMENT",
@@ -1090,6 +1116,8 @@ class Node:
                 free_in += amount
                 continue
             kind, pl = entries[idx]
+            if kind in (EV_RESCUE, EV_COMMIT):
+                require_u_all(tx, idx, spk)                   # 8.5.2
             if kind == EV_RESCUE:
                 change, a = pl
                 check_change(tx, prevouts, change, e0_idx)
@@ -1163,8 +1191,13 @@ class Node:
         if any(len(c.vin[j].witness) != 1 for j in range(len(c.vin)) if j != uj):
             raise Invalid("committed tx must be given without its evidence")
         verify_input(c, uj, c.vin[uj].witness, cprev)        # U's signature, U's prevout
+        require_u_all(c, uj, d.prev_spk)                      # 8.5.2
         check_change(c, cprev, change, [j for j in range(len(c.vin)) if j != uj])
         self.check_anchor(a, commit_leaf(c, cprev, change))   # binds prevouts and change list
+        for j in range(len(c.vin)):     # 8.5.2: each carrier's signature, read as data over the declared
+            if j != uj and not verify_schnorr(cprev[j][1][2:], c.vin[j].witness[0],       # prevouts, after
+                                              bip341_sighash(c, j, cprev, 0)):            # the anchor check
+                raise Invalid("committed tx: a carrier's signature does not verify against its declared prevout")
         outs = [(o.value, o.spk) for k, o in enumerate(c.vout) if k not in change]
         esc = [k for k, (_, s) in enumerate(outs) if is_escrow(s)]
         if T is None or a.height >= T:                         # E3 evidence

@@ -1934,3 +1934,76 @@ def test_e3_challenge_whose_commitment_pays_an_escrow_form_destination_is_refuse
     out, _ = reesc(ch, sb, d_b, d_a)
     with pytest.raises(Invalid, match="escrow destination may not have escrow form"):
         ch.mine([challenge(sb, d_b, tx_a, d_a, a_a, [out], CAR_A)])
+
+
+# ================================================================== 8.5.2: whole-transaction evidence is the owner's own
+# (Faycal, Delving 3637/27). Anyone can anchor a leaf, so evidence built from an owner's signature
+# by someone else must not reach further than the owner signed.
+
+TR_COIN = ((U, AMT, TR_SPK),)
+ATTACKER = b"\x00\x14" + b"\xaa" * 20
+
+
+def test_a_holder_relabelling_the_owners_destination_as_change_is_refused():
+    """A holder of the owner's SIGHASH_ALL rescue anchors a second leaf over it, declaring a
+    carrier prevout that pays PQ_DEST and listing output 0 as change. Before 8.5.2 the owner's
+    60,000 dropped out of the required outputs and went to fee. The carrier's signature does not
+    verify against the declared prevout. The owner's own leaf still works."""
+    ch = chain()
+    ch.mine_to(10)
+    r, a = pq_rescue(ch)
+    other = [(99_000, PQ_DEST)]
+    a_h = ch.anchor([commit_leaf(r, [(AMT, SPK)] + other, (0,))])[0]
+    t, d = stolen_after(ch)
+    variant = present(t, d, r, other, a_h, (0,), [TxOut(39_000, SPK), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+    with pytest.raises(Invalid, match="carrier's signature does not verify"):
+        ch.node.validate(variant, ch.h + 1)
+    ch.mine([present(t, d, r, [(CAR_AMT, e0_standin(CAR_A))], a, (2,),
+                     [TxOut(60_000, PQ_DEST), TxOut(39_000, SPK)])])
+
+
+def tr_rescue(ch, ht):
+    c = CARS.next(CAR_A)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(99_000, DEST_A), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+    coins = [(AMT, TR_SPK), (CAR_AMT, e0_standin(CAR_A))]
+    sign_p2tr(tx, 0, TR_TWEAKED, coins, ht)
+    sign_e0(tx, 1, CAR_A, coins)
+    return tx, ch.anchor([leaf(tx)])[0]
+
+
+@pytest.mark.parametrize("ht", [0x00, 0x01])
+def test_a_taproot_rescue_signed_all_is_accepted(ht):
+    ch = chain(coins=TR_COIN)
+    ch.mine_to(10)
+    tx, a = tr_rescue(ch, ht)
+    ch.mine_to(P.T - 1)
+    ch.mine([with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, dchange(tx)))])])
+
+
+@pytest.mark.parametrize("ht", [0x02, 0x03, 0x81, 0x82, 0x83])
+def test_a_taproot_rescue_not_signed_all_is_refused(ht):
+    """8.5.2: a NONE, SINGLE or ANYONECANPAY signature on U leaves outputs or inputs that the
+    owner did not sign, which a holder of the signature could fill in before anchoring."""
+    ch = chain(coins=TR_COIN)
+    ch.mine_to(10)
+    tx, a = tr_rescue(ch, ht)
+    ch.mine_to(P.T - 1)
+    with pytest.raises(Invalid, match="U must be signed SIGHASH_ALL"):
+        ch.mine([with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, dchange(tx)))])])
+
+
+def test_a_holder_of_a_sighash_none_signature_cannot_challenge_with_outputs_of_its_own():
+    """The owner signed U with SIGHASH_NONE, which commits no outputs. A holder builds a committed
+    transaction spending U alone and paying itself, anchors it before T, and challenges a thief's
+    escrow. Before 8.5.2 the challenge paid the holder; now U must be signed SIGHASH_ALL."""
+    ch = chain(coins=TR_COIN)
+    ch.mine_to(10)
+    own = Tx([TxIn(*U)], [TxOut(99_000, DEST_A)])
+    sign_p2tr(own, 0, TR_TWEAKED, [(AMT, TR_SPK)], 0x02)
+    forged = Tx([TxIn(*U, witness=list(own.vin[0].witness))], [TxOut(AMT, ATTACKER)])
+    a = ch.anchor([commit_leaf(forged, [(AMT, TR_SPK)], ())])[0]
+    ch.mine_to(P.T - 1)
+    t, d = e5_theft(ch, u_spk=TR_SPK, u_key=TR_TWEAKED)
+    ch.mine([t])
+    with pytest.raises(Invalid, match="U must be signed SIGHASH_ALL"):
+        ch.node.validate(present(t, d, forged, [], a, (), [TxOut(AMT, ATTACKER)]), ch.h + 1)
