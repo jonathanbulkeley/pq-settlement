@@ -2,6 +2,8 @@
 
 **Status: text only, not implemented.** This draft is not part of revision 8.5. It builds on the held bounded-release draft (`REMAINDER_DRAFT.md`) and on per-pair E1 (ES8 §19 v2.3, on the branch `draft/per-pair-e1`; the §19 text is sent with this draft). Since v2.3 a pair must have the same form in both uses (direct pushes, a 0x83 signature), so any pair that can spend U directly can also challenge every piece of U. It writes down direction (a) from `REMAINDER_DRAFT.md`, using the cap that Faycal calls `L`. Faycal's with-evidence model (`FF-GardenFn/shrincs-plus-research`, `proposal/background/migration/rate-limit/with-evidence`, commit `27f88e4`) found no case in range where `L+` loses more than its expected loss `e`. Bruce (bruce-104) compared `L` with the running-allowance cap `C` in his own model and reached the same preference (Delving 3637).
 
+**Base (17 December 2026).** This draft now sits on revision 8.5.2 and §19 v2.5. In whole-transaction evidence U must be signed SIGHASH\_ALL, and a committed transaction's carriers must verify against their declared prevouts. Per-pair evidence must have a low S, and a block's 0x12 challenges have a budget. Those rules apply unchanged to challenges of pieces (§6). Each piece's challenge counts its position against the block budget, like any 0x12 challenge.
+
 **Changes in v2.3, after a fourth review.** All text, no rule changes:
 
 - §7 now states that a reorg moving T recomputes every release's period eligibility, even when T stays below the release.
