@@ -1,0 +1,25 @@
+# Differential round 3, rerun 2026-12-17 with diff_round.sh (mutants unmarked); Go source as at 758ba6b
+## ./diff_round.sh main   (es8_vectors.json, md5 1a55e6fea145c6256e91f64a3c57c351)
+seed 11: rows 6723, valid 98, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 12: rows 6723, valid 121, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 13: rows 6723, valid 111, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 14: rows 6723, valid 97, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 15: rows 6723, valid 102, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 16: rows 6723, valid 100, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 17: rows 6723, valid 107, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+## ./diff_round.sh pair /tmp/pair_v2_5.json   (git show 758ba6b:es8_vectors_pair_draft.json, md5 6fac771b1e3408f58a69a7844ce66f70)
+seed 11: rows 2835, valid 16, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 12: rows 2835, valid 17, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 13: rows 2835, valid 13, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 14: rows 2835, valid 17, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 15: rows 2835, valid 14, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 16: rows 2835, valid 14, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 17: rows 2835, valid 17, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+## ./diff_round.sh pair es8_vectors_pair_draft.json   (v2.5.1, md5 3c6063decbc3fee6ed3410e226a52d4b)
+seed 11: rows 2997, valid 18, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 12: rows 2997, valid 19, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 13: rows 2997, valid 15, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 14: rows 2997, valid 19, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 15: rows 2997, valid 16, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 16: rows 2997, valid 16, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0
+seed 17: rows 2997, valid 19, verdict disagreements 0, fee disagreements 0, Go FAIL lines 0

@@ -15,7 +15,7 @@ the hash-based signature work under way.
 
 ## Revision 8.5 (draft, 9 December 2026)
 
-Revision 8.5 fixes a flaw found on 8 December 2026: under 8.4.5 a spender could challenge his own escrow with his own post-trigger commitment and settle in the next block, which defeated pre-trigger evidence and lower declared bounds. In 8.5 such a challenge moves the coins into a new escrow that ends at the same height (`ES8.md` §8–§9). The Python model and prototype implement 8.5: 240 tests, every rule mutation caught (33 and 63), 29 vector scenarios replayed with no mismatches; an outside reviewer reproduced the tests and vectors. An independent Go implementation, written from the specification alone, now reproduces revision 8.5.2; on this branch it also implements the per-pair draft (§19 v2.5) (`independent_go/`, `DIFFERENTIAL.md`). **Not yet done for 8.5:** the real-node check against an unmodified Bitcoin Core node (`realnode_results.json` is from 8.4). 8.5 is not frozen until it passes.
+Revision 8.5 fixes a flaw found on 8 December 2026: under 8.4.5 a spender could challenge his own escrow with his own post-trigger commitment and settle in the next block, which defeated pre-trigger evidence and lower declared bounds. In 8.5 such a challenge moves the coins into a new escrow that ends at the same height (`ES8.md` §8–§9). The Python model and prototype implement 8.5: 240 tests, every rule mutation caught (33 and 63), 29 vector scenarios replayed with no mismatches; an outside reviewer reproduced the tests and vectors. An independent Go implementation, written from the specification alone, now reproduces revision 8.5.2; on this branch it also implements the per-pair draft (§19 v2.5, written from that text; v2.5.1 changes no rule, and it passes v2.5.1's vectors unchanged) (`independent_go/`, `DIFFERENTIAL.md`). **Not yet done for 8.5:** the real-node check against an unmodified Bitcoin Core node (`realnode_results.json` is from 8.4). 8.5 is not frozen until it passes.
 
 ## Read in this order
 
@@ -35,7 +35,7 @@ says why. They are kept as a record and are not evidence about the current desig
     python3 -m pytest -q test_model_es.py test_es8.py      # 258 passed
     python3 replay_vectors.py                              # 32 scenarios, 83 attempts, 0 mismatches
     python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (8.4 steps)
-    cd independent_go && go test ./... && go run . .      # second implementation (8.5.2; §19 v2.5.1 in go test)
+    cd independent_go && go test ./... && go run . .      # second implementation (8.5.2; §19 pair vectors in go test)
     ./run_all.sh                                           # tests, replay, vector regeneration and both mutation runs
 
 ## Release status
@@ -46,7 +46,7 @@ says why. They are kept as a record and are not evidence about the current desig
 | Byte-level rules | `ES8.md`, revision 8.5 (draft; not frozen until the real-node check is repeated) |
 | Vectors | `es8_vectors.json`, labelled 8.5.2, md5 `1a55e6fea145c6256e91f64a3c57c351` (32 scenarios, 83 attempts; the 29 of 8.5 and the one of 8.5.1 unchanged) |
 | Prototype | `es8.py` and `model_es.py`: 258 tests, 68 and 33 rule mutations caught |
-| Second implementation | `independent_go/`: revision 8.5.2 and, on this branch, §19 v2.5.1: 83/83 scenario attempts (739 checks, 0 failures) and 37/37 pair attempts; about 66,900 mutated attempts with no outcome or fee disagreement (`DIFFERENTIAL.md`, round 3) |
+| Second implementation | `independent_go/`: revision 8.5.2 and, on this branch, §19 v2.5 (v2.5.1 changes no rule): 83/83 scenario attempts (739 checks, 0 failures); 37/37 pair attempts of v2.5.1, with the code unchanged since it passed v2.5's 35. Differential round 3: 87,885 mutated rows over the 8.5.2, v2.5 and v2.5.1 vectors, with no verdict or fee disagreement (`DIFFERENTIAL.md`) |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
 
 The tests cover the classes E1, E3 and E5 on P2WPKH, P2WSH, Taproot key-path, legacy P2PKH and

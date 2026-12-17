@@ -52,15 +52,19 @@ review, not a proposal ready for deployment.
   whose names begin `8.5`.
 - A second implementation in Go, written from `ES8.md` and `VECTORS.md` alone, reproduced every
   revision 8.4 vector, and after an update from the 8.5.2 text reproduces every 8.5.2 vector;
-  on this branch it also implements §19 v2.5.1 and reproduces its 37 pair attempts. Over three
-  rounds of mutated transactions (about 123,000), the two implementations agree on every
+  on this branch it also implements §19 v2.5 and, unchanged, reproduces the 37 pair attempts of
+  v2.5.1 (which changes no rule). Over three rounds of mutated transactions (about 144,000; round
+  3 covers the 8.5.2, v2.5 and v2.5.1 vectors separately), the two implementations agree on every
   valid/invalid outcome and every fee (`DIFFERENTIAL.md`).
 
 ## What has not been shown
 
 - **No Bitcoin Core implementation.** Both implementations are models outside Core.
 - **No person has reviewed the second implementation.** It was written by a separate AI model
-  working only from the specification; its value is that it did not see the prototype.
+  working only from the specification; its value is that it did not see the prototype. After it
+  delivered the code committed here, its author was sent the v2.5.1 diff and bundle by mistake,
+  which contain prototype code; the committed code predates that and is unchanged
+  (`independent_go/PROVENANCE.md`). Any further independent work starts with a new author.
 - **Not covered:** Taproot script-path spends, segwit v0 sighash modes other than SIGHASH_ALL,
   the E2 (PACT) class, relay policy and package relay for carriers, and miner incentives.
 - **Deployment gate:** the design needs the future post-quantum output type to provide an

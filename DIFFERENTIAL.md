@@ -1,6 +1,6 @@
 # Differential test: prototype against the independent Go implementation
 
-Rounds 1 and 2 were for revisions 8.3 and 8.4. Round 3 is for revision 8.5.2 and the per-pair draft (§19 v2.5), after the Go implementation was updated from their text in stages, with each stage reviewed before the next.
+Rounds 1 and 2 were for revisions 8.3 and 8.4. Round 3 is for revision 8.5.2 and the per-pair draft (§19 v2.5, then v2.5.1), after the Go implementation was updated from their text in stages, with each stage reviewed before the next.
 
 `diff_fuzz.py` mutates every attempt in `es8_vectors.json` (bit and byte flips inside evidence,
 truncated and extended evidence, changed output values, dropped, duplicated or swapped outputs,
@@ -13,6 +13,7 @@ same format. The Go implementation in `independent_go/` then replays that file.
 | 2 | 8.4 | 33,453 (7 seeds), 534 valid | 0 | 0 |
 | 3 | 8.5.2 | 47,061 (7 seeds), 736 valid | 0 | 0 |
 | 3 | §19 v2.5 | 19,845 (7 seeds), 108 valid | 0 | 0 |
+| 3 | §19 v2.5.1 | 20,979 (7 seeds), 122 valid | 0 | 0 |
 
 The round-1 disagreement was an ambiguity in revision 8.3, not a bug in either implementation:
 both readings fitted the text, and the Go author confirmed this independently when asked to cite
@@ -27,19 +28,28 @@ What this does not show: mutations reach only what they can reach. Neither imple
 Bitcoin Core, and agreement between two implementations is evidence of a clear specification,
 not proof that the design is secure.
 
-Round 3 counts scenario attempts, the 83 or 35 originals included, over seeds 11 to 17 at 80
-mutants an attempt. Every Go failure in it is a reason difference on a mutant both reject.
+Round 3 counts replayed rows, the originals included (83, 35 or 37 attempts, each with 80
+mutants), over seeds 11 to 17. The v2.5 row uses the pair vectors as they were at commit
+`758ba6b`, before v2.5.1 changed one attempt and added two; the v2.5.1 row uses the current file.
+The v2.5.1 row was added after the review of v2.5.1; the Go code is the same in all three rows.
 
-Reproduce round 3 on a scratch copy, since it overwrites the vectors in `independent_go/`:
+Until v2.5.1, `diff_fuzz.py` marked every mutant `single_violation`, so the Go runner reported
+reason differences on mutants that break several rules as failures (about 250 a seed in the
+first run of round 3, each checked to be a reason difference only). Mutants are now unmarked: the
+replay compares the verdict and, when valid, the fee, and the rerun of round 3 has no Go failure
+lines at all. The counts above are from that rerun and equal the first run's.
 
-    python3 diff_fuzz.py 11 80 independent_go/es8_vectors.json
-    cd independent_go && go run . . | grep ATTEMPT_RESULT   # compare expected= with actual=, and the fees
+The per-seed output is in `differential_round3.txt`. Reproduce round 3 (each row takes a few minutes; `diff_round.sh` works in a scratch copy and
+prints, per seed, the rows, the valid rows, the verdict and fee disagreements, and the Go
+runner's failure lines):
 
-For the pair vectors, copy `es8_vectors_pair_draft.json` over `es8_vectors.json` in the scratch
-copy (`diff_fuzz.py` reads that name), write the mutants to `es8_vectors_pair_draft.json`, and run
-`go test -v -run TestStageBStep3PairVectorAttempts` in `independent_go/`.
+    ./diff_round.sh main
+    git show 758ba6b:es8_vectors_pair_draft.json > /tmp/pair_v2_5.json
+    ./diff_round.sh pair /tmp/pair_v2_5.json
+    ./diff_round.sh pair es8_vectors_pair_draft.json
 
-Reproduce round 2:
+Rounds 1 and 2 used the revision 8.4 Go implementation, which this tree no longer holds; to
+rerun them, check out tag `v8.4.5`, where these instructions applied:
 
     python3 diff_fuzz.py 11 80 independent_go/es8_vectors.json
     cd independent_go && go run . . | grep -c FAIL     # failures are reason-only; see above

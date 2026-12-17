@@ -2,10 +2,14 @@
 of the implementer kit). Mutates every attempt in es8_vectors.json (evidence bit and byte flips,
 truncation and extension, output value changes, dropped, duplicated or swapped outputs, witness
 items removed or added), has es8.py judge each mutant, and writes a vectors file in the same
-format with every mutant marked single_violation. Verdict or fee differences are findings;
-reason differences on mutants that break several rules are not (check order is not normative).
+format. A mutant may break several rules, so none is marked single_violation (until round 3 all
+were, which made reason differences show as failures): an implementation replaying the file then
+compares only the verdict and, when valid, the fee. Verdict or fee differences are findings;
+reason differences are not (check order is not normative).
 
-Usage: python3 diff_fuzz.py SEED PER_ATTEMPT OUT.json
+Usage: python3 diff_fuzz.py SEED PER_ATTEMPT OUT.json [SOURCE.json]
+SOURCE defaults to es8_vectors.json beside this script; for the pair vectors pass
+es8_vectors_pair_draft.json (or a historical copy of it).
 """
 import json, random, sys, copy
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
@@ -14,7 +18,8 @@ from replay_vectors import blk
 
 R = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 30
-v = json.load(open(str(__import__("pathlib").Path(__file__).with_name("es8_vectors.json"))))
+v = json.load(open(sys.argv[4] if len(sys.argv) > 4 else
+                   str(__import__("pathlib").Path(__file__).with_name("es8_vectors.json"))))
 
 def mutants(raw):
     out = []
@@ -78,7 +83,7 @@ for sc in v["scenarios"]:
                     fee, got, why = None, "invalid", "PYEXC:" + type(e).__name__
                 stats[got] += 1
                 n = dict(attempt=st["attempt"] + " | MUT " + tag, height=st["height"], tx=hx,
-                         txid=tx.txid[::-1].hex(), expect=got, single_violation=True, reason=why)
+                         txid=tx.txid[::-1].hex(), expect=got, single_violation=False, reason=why)
                 if got == "valid": n["fee"] = fee
                 steps.append(n)
     sc["steps"] = steps

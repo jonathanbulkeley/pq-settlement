@@ -52,3 +52,4 @@ for name, (old, new) in MUTANTS.items():
         if not killed:
             survivors.append(name)
 print(f"{len(MUTANTS) - len(survivors)}/{len(MUTANTS)} killed")
+sys.exit(1 if survivors else 0)

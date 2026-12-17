@@ -21,3 +21,9 @@ One line differs from the archive: `stage8_test.go` reads the pair vectors from 
 Rerun from a clean extraction before committing, with Go 1.24 and no network access: `go vet` clean; `go test -count=1 ./...` 23/23 PASS; `go run . .` output byte-identical to `runs/STAGE_A_RUN.txt` (SHA-256 `7313d68d…`); the 35 pair-vector result lines byte-identical to `runs/PAIR_VECTOR_SUMMARY.txt`.
 
 The implementation was written from the specification and vectors only, through stages A and B, and was never given the Python prototype. No person has reviewed this code. It uses `math/big` for secp256k1, is not constant-time, and is for verification only.
+
+## Exposure after delivery
+
+After delivering this archive, the implementer's chat was sent, by mistake, the v2.5.1 diff and git bundle (17 December 2026), which contain prototype code (`es8.py`, its tests and its mutation list). It was told to disregard them and made no change: the archive it re-checked afterwards has the same SHA-256 (`7f3ab41e…`), and no commit after `758ba6b` changes this directory. The independence claim above describes how this code was produced. It does not hold for that author's later work, so any further independent implementation starts in a new chat that has never seen the prototype.
+
+`runs/` holds the implementer's own outputs, against the v2.5 pair vectors (35 attempts). The repository's rerun against the v2.5.1 vectors, with this code unchanged, is `runs/REPO_RERUN_v2_5_1.txt`.

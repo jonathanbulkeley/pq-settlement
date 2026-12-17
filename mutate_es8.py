@@ -127,3 +127,4 @@ for name, (old, new) in M.items():
         print(f"{'killed' if k else 'SURVIVED':8} {name}")
         alive += [] if k else [name]
 print(f"{len(M) - len(alive)}/{len(M)} killed")
+sys.exit(1 if alive else 0)
