@@ -40,7 +40,7 @@ func sumOutputs(tx Tx, skip map[uint64]bool) (uint64, error) {
 }
 
 // ValidateChallenge implements §8. It returns the outputs fixed by this E input.
-func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEvidence, height uint32, trigger *uint32, k uint32, headers map[uint32][]byte) ([]RequiredOutput, error) {
+func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEvidence, height uint32, trigger *uint32, k, w uint32, headers map[uint32][]byte) ([]RequiredOutput, error) {
 	if ev.Kind != 0x10 {
 		return nil, errors.New("EV.KIND")
 	}
@@ -91,6 +91,9 @@ func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEviden
 	if e := verifyECInput(committed, prev, uidx); e != nil {
 		return nil, e
 	}
+	if e := requireSighashAll(committed, prev, uidx); e != nil {
+		return nil, e
+	}
 	if e := validateChangeList(committed, prev, ev.Change); e != nil {
 		return nil, e
 	}
@@ -104,9 +107,18 @@ func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEviden
 	if e = VerifyAnchorProof(leaf, *ev.Anchor, headers); e != nil {
 		return nil, e
 	}
+	// Revision 8.5.2: only after the leaf is anchored, authenticate every
+	// committed carrier signature against the prevout declared in that leaf.
+	if e = VerifyCarrierInputs(committed, prev); e != nil {
+		return nil, errors.New("CHAL.CARRIER_SIGNATURE")
+	}
 	isE3 := trigger == nil || ev.Anchor.Height >= *trigger
 	var own EscrowDescriptor
 	var escrowOut = -1
+	change := map[uint64]bool{}
+	for _, x := range ev.Change {
+		change[x] = true
+	}
 	if !isE3 {
 		if len(ev.OwnDescriptor) != 0 {
 			return nil, errors.New("CHAL.E1_ESCROW")
@@ -123,19 +135,21 @@ func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEviden
 		if de != nil {
 			return nil, de
 		}
-		if own.Class != 3 || !sameU(own, escrow) {
+		if own.Class != 3 {
 			return nil, errors.New("CHAL.E3_DESCRIPTOR")
 		}
-		if ev.Anchor.Height > own.CommitH {
-			return nil, errors.New("CHAL.E3_ABOVE_BOUND")
-		}
+		// §8 E3 step 1: remove carrier-change outputs, then authenticate CD
+		// against the sole remaining escrow-form output.
 		for i, o := range committed.outs {
+			if change[uint64(i)] {
+				continue
+			}
 			if IsEscrowSPK(o.script) {
 				if escrowOut != -1 {
 					return nil, errors.New("CHAL.E3_DESCRIPTOR")
 				}
 				escrowOut = i
-				if o.value != own.Amount || !bytes.Equal(o.script, escrowScript(ev.OwnDescriptor)) {
+				if !bytes.Equal(o.script, escrowScript(ev.OwnDescriptor)) {
 					return nil, errors.New("CHAL.E3_DESCRIPTOR")
 				}
 			}
@@ -143,7 +157,21 @@ func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEviden
 		if escrowOut < 0 {
 			return nil, errors.New("CHAL.E3_DESCRIPTOR")
 		}
-		if escrow.Class == 3 {
+		// Revision 8.5.1: CD's destination is the destination of the resulting re-escrow.
+		if IsEscrowSPK(own.DestSPK) {
+			return nil, errors.New("DESC.DEST_ESCROW_FORM")
+		}
+		// §8 E3 steps 2–3 follow descriptor authentication and the 8.5.1 check.
+		if ev.Anchor.Height > own.CommitH {
+			return nil, errors.New("CHAL.E3_ABOVE_BOUND")
+		}
+		if !sameU(own, escrow) {
+			return nil, errors.New("CHAL.E3_U_MISMATCH")
+		}
+		if committed.outs[escrowOut].value != escrow.Amount {
+			return nil, errors.New("CHAL.E3_ESCROW_VALUE")
+		}
+		if escrow.Class == 3 || escrow.Class == 0x13 {
 			if own.CommitH >= escrow.CommitH {
 				return nil, errors.New("CHAL.E3_NOT_OLDER")
 			}
@@ -153,11 +181,22 @@ func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEviden
 			}
 		}
 	}
-	// E3's escrow output is not delivered as an escrow output by the challenge;
-	// it is replaced by a plain payment to the declared destination.
-	change := map[uint64]bool{}
-	for _, x := range ev.Change {
-		change[x] = true
+	// E3 replaces the committed class-0x03 escrow with a class-0x13 re-escrow.
+	var reescrowDesc []byte
+	if isE3 {
+		s64 := uint64(escrowCoin.Height) + uint64(w)
+		if escrow.Class == 0x13 {
+			s64 = uint64(escrow.SettlementHeight)
+		}
+		if s64 > 0xffffffff {
+			return nil, errors.New("ALLOC.REESCROW_HEIGHT_RANGE")
+		}
+		rd := EscrowDescriptor{UTXID: append([]byte{}, escrow.UTXID...), UVout: escrow.UVout, Amount: escrow.Amount, PrevSPK: append([]byte{}, escrow.PrevSPK...), Class: 0x13, DestSPK: append([]byte{}, own.DestSPK...), CommitH: own.CommitH, SettlementHeight: uint32(s64)}
+		var er error
+		reescrowDesc, er = rd.Encode()
+		if er != nil {
+			return nil, er
+		}
 	}
 	required := []RequiredOutput{}
 	var requiredValue uint64
@@ -167,7 +206,7 @@ func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEviden
 		}
 		ro := RequiredOutput{o.value, append([]byte{}, o.script...)}
 		if i == escrowOut {
-			ro.Script = append([]byte{}, own.DestSPK...)
+			ro.Script = escrowScript(reescrowDesc)
 		}
 		required = append(required, ro)
 		if ^uint64(0)-requiredValue < ro.Value {
@@ -197,7 +236,7 @@ func ValidateEscrowInput(tx Tx, idx int, coin Coin, height uint32, trigger *uint
 	if e != nil {
 		return out, e
 	}
-	if ev.Kind != 0x10 && ev.Kind != 0x11 {
+	if ev.Kind != 0x10 && ev.Kind != 0x11 && ev.Kind != 0x12 {
 		return out, errors.New("EV.KIND")
 	}
 	d, e := DecodeDescriptor(ev.Descriptor)
@@ -210,16 +249,29 @@ func ValidateEscrowInput(tx Tx, idx int, coin Coin, height uint32, trigger *uint
 	out.Descriptor = d
 	out.Evidence = ev
 	if ev.Kind == 0x11 {
-		if uint64(height) < uint64(coin.Height)+uint64(w) {
+		settleHeight := uint64(coin.Height) + uint64(w)
+		if d.Class == 0x13 {
+			settleHeight = uint64(d.SettlementHeight)
+		}
+		if uint64(height) < settleHeight {
 			return out, errors.New("ESCROW.EARLY_SETTLEMENT")
 		}
 		out.Required = []RequiredOutput{{coin.Amount, append([]byte{}, d.DestSPK...)}}
 		return out, nil
 	}
-	if uint64(height) >= uint64(coin.Height)+uint64(w) {
+	settleHeight := uint64(coin.Height) + uint64(w)
+	if d.Class == 0x13 {
+		settleHeight = uint64(d.SettlementHeight)
+	}
+	if uint64(height) >= settleHeight {
 		return out, errors.New("ESCROW.LATE_CHALLENGE")
 	}
-	req, e := ValidateChallenge(d, coin, ev, height, trigger, k, headers)
+	var req []RequiredOutput
+	if ev.Kind == 0x12 {
+		req, e = ValidatePairChallenge(d, ev, trigger, headers)
+	} else {
+		req, e = ValidateChallenge(d, coin, ev, height, trigger, k, w, headers)
+	}
 	if e != nil {
 		return out, e
 	}
@@ -314,9 +366,6 @@ func ValidateES8Transaction(tx Tx, prev []Prevout, coins []Coin, height uint32, 
 	if be != nil {
 		return 0, be
 	}
-	if e := validateEscrowOutputNames(tx, bundle); e != nil {
-		return 0, e
-	}
 	// Validate each E input and collect its evidence-fixed outputs.
 	spends := []EscrowSpend{}
 	for i, p := range prev {
@@ -335,6 +384,20 @@ func ValidateES8Transaction(tx Tx, prev []Prevout, coins []Coin, height uint32, 
 			return 0, errors.New("ALLOC.ESCROW_OUTPUT_MISMATCH")
 		}
 		removed[uint64(ix)] = true
+	}
+	// A direct per-pair input funds only its output at the same position.
+	// That output is excluded from §9 matching; the pair input contributes no
+	// funding to any other output, so its surplus becomes fee.
+	if bundle != nil {
+		for _, en := range bundle.Entries {
+			if en.Kind == 0x04 {
+				ix := en.InputIndex
+				if ix >= uint64(len(tx.outs)) {
+					return 0, errors.New("PAIR.NO_OUTPUT")
+				}
+				removed[ix] = true
+			}
+		}
 	}
 	// Deterministic lowest-index exact matching for every required output, in escrow-input order.
 	for _, sp := range spends {
@@ -355,6 +418,21 @@ func ValidateES8Transaction(tx Tx, prev []Prevout, coins []Coin, height uint32, 
 			removed[uint64(found)] = true
 		}
 	}
+	// Escrow-form outputs are allowed only when named by a direct entry or
+	// consumed as the exact class-0x13 pair required by an E3 challenge.
+	named := map[uint32]bool{}
+	if bundle != nil {
+		for _, en := range bundle.Entries {
+			if en.Kind == 0x00 || en.Kind == 0x03 {
+				named[en.OutIndex] = true
+			}
+		}
+	}
+	for i, o := range tx.outs {
+		if IsEscrowSPK(o.script) && !named[uint32(i)] && !removed[uint64(i)] {
+			return 0, errors.New("ALLOC.UNNAMED_ESCROW_OUTPUT")
+		}
+	}
 	// Unmatched outputs may be funded only by non-escrowed inputs. E3/E5 direct inputs and E inputs are escrowed.
 	var nonEscrow uint64
 	for i, p := range prev {
@@ -366,7 +444,7 @@ func ValidateES8Transaction(tx Tx, prev []Prevout, coins []Coin, height uint32, 
 			isEscrowed := false
 			if b != nil {
 				for _, en := range b.Entries {
-					if int(en.InputIndex) == i && (en.Kind == 0x00 || en.Kind == 0x03) {
+					if int(en.InputIndex) == i && (en.Kind == 0x00 || en.Kind == 0x03 || en.Kind == 0x04) {
 						isEscrowed = true
 					}
 				}
@@ -682,29 +760,17 @@ func walkthroughAudit(v J) (int, int) {
 	ck("E3 Bob direct spend and descriptor", be == nil && bobErr == nil && bobMatch && bobDescriptorMatch && bobFee == 500, fmt.Sprintf("fee=%d error=%v tx_match=%v descriptor_match=%v", bobFee, bobErr, bobMatch, bobDescriptorMatch))
 
 	// Alice's E3 challenge verifies her exact committed form, change list, anchor height and bound.
-	ce, cst, cex := stateBeforeAttempt(scenario, "owner E3 challenge of E (lower bound)")
+	ce, cst, cex := stateBeforeAttempt(scenario, "owner E3 challenge of E (lower bound), paying the 0x13 re-escrow")
 	var aliceFee uint64
 	var aliceErr error
 	if cex == nil {
 		aliceFee, aliceErr = validateVectorTx(ce, cst, params)
 	}
-	aliceRaw := mustHex(str(e3["alice_challenge"]))
-	challengeEqual := cex == nil && bytes.Equal(aliceRaw, mustHex(str(cst["tx"])))
-	aliceEvidenceMatch := false
-	if cex == nil {
-		tx, _ := parseTx(aliceRaw)
-		for _, in := range tx.ins {
-			coin, exists := ce.UTXO[outpointKey(in.prev, in.index)]
-			if exists && IsEscrowSPK(coin.Script) && len(in.wit) == 1 {
-				ev, er := ParseEscrowEvidence(in.wit[0])
-				if er == nil && ev.Anchor != nil {
-					own, oe := DecodeDescriptor(ev.OwnDescriptor)
-					aliceEvidenceMatch = bytes.Equal(ev.CommittedTx, mustHex(str(e3["alice_committed_tx"]))) && sameCompactList(ev.Change, e3["alice_change_list"]) && ev.Anchor.Height == uint32(num(e3["alice_anchor_height"])) && bytes.Equal(ev.Descriptor, mustHex(str(obj(e3["descriptor_of_E"])["serialized"]))) && oe == nil && own.CommitH == uint32(num(e3["alice_declared_bound"]))
-				}
-			}
-		}
-	}
-	ck("E3 Alice challenge, leaf and priority", cex == nil && aliceErr == nil && challengeEqual && aliceEvidenceMatch && aliceFee == 0, fmt.Sprintf("fee=%d error=%v evidence_match=%v", aliceFee, aliceErr, aliceEvidenceMatch))
+	// Reproduce the revision 8.5 evidence result byte-for-byte: the challenge
+	// must carry the original descriptor and committed descriptor, require the
+	// exact 0x13 pair, and the supplied settlement must spend that re-escrow.
+	aliceEvidenceMatch := walkthroughReescrowMatches(mustHex(str(e3["alice_challenge"])), mustHex(str(obj(e3["descriptor_of_E"])["serialized"])), mustHex(str(obj(e3["alice_re_escrow_descriptor"])["serialized"])), uint32(num(obj(e3["alice_re_escrow_descriptor"])["settlement_height"]))) && walkthroughSettlementMatches(mustHex(str(e3["re_escrow_settlement"])), mustHex(str(e3["alice_challenge"])), mustHex(str(obj(e3["alice_re_escrow_descriptor"])["serialized"])))
+	ck("E3 Alice challenge, leaf and priority", cex == nil && aliceErr == nil && aliceEvidenceMatch && aliceFee == 0, fmt.Sprintf("fee=%d error=%v evidence_match=%v", aliceFee, aliceErr, aliceEvidenceMatch))
 
 	// E1 rescue: pre-trigger committed transaction and declared change list are recovered byte-for-byte.
 	cr, rst, re := stateBeforeAttempt(scenario, "rescue (E1) challenge of the same E; conflicts with the owner's E3 challenge")
@@ -729,6 +795,9 @@ func walkthroughAudit(v J) (int, int) {
 		}
 	}
 	ck("E1 rescue challenge, outputs and fee", re == nil && rescueErr == nil && rescueEqual && rescueEvidenceMatch && rescueFee == num(e1["fee_from_E"]), fmt.Sprintf("fee=%d error=%v evidence_match=%v", rescueFee, rescueErr, rescueEvidenceMatch))
+	p85, f85 := walkthrough85Audit(v)
+	pass += p85
+	fail += f85
 	return pass, fail
 }
 
@@ -801,4 +870,353 @@ func preForkAudit(v J) (int, int) {
 		}
 	}
 	return checked, pass
+}
+
+// walkthroughEvidence extracts the escrow evidence item from a one-escrow-input
+// walkthrough transaction. It rejects ambiguous transactions rather than
+// silently selecting the first evidence-looking witness.
+func walkthroughEvidence(raw []byte) (Tx, EscrowEvidence, error) {
+	tx, err := parseTx(raw)
+	if err != nil {
+		return Tx{}, EscrowEvidence{}, err
+	}
+	if !bytes.Equal(serializeTx(tx, true), raw) {
+		return Tx{}, EscrowEvidence{}, errors.New("ENC.NONCANONICAL")
+	}
+	var found *EscrowEvidence
+	for _, in := range tx.ins {
+		for _, item := range in.wit {
+			ev, e := ParseEscrowEvidence(item)
+			if e == nil {
+				if found != nil {
+					return Tx{}, EscrowEvidence{}, errors.New("walkthrough: multiple escrow evidence items")
+				}
+				copy := ev
+				found = &copy
+			}
+		}
+	}
+	if found == nil {
+		return Tx{}, EscrowEvidence{}, errors.New("walkthrough: escrow evidence missing")
+	}
+	return tx, *found, nil
+}
+
+func walkthroughOutputsMatch(challenge Tx, committedRaw []byte, change []uint64, replaceIndex int, replacement []byte) bool {
+	committed, err := parseTx(committedRaw)
+	if err != nil {
+		return false
+	}
+	changed := map[uint64]bool{}
+	for _, i := range change {
+		if changed[i] || i >= uint64(len(committed.outs)) {
+			return false
+		}
+		changed[i] = true
+	}
+	used := make([]bool, len(challenge.outs))
+	for i, o := range committed.outs {
+		if changed[uint64(i)] {
+			continue
+		}
+		wantScript := o.script
+		if i == replaceIndex {
+			wantScript = replacement
+		}
+		found := -1
+		for j, got := range challenge.outs {
+			if !used[j] && got.value == o.value && bytes.Equal(got.script, wantScript) {
+				found = j
+				break
+			}
+		}
+		if found < 0 {
+			return false
+		}
+		used[found] = true
+	}
+	return true
+}
+
+func expectedReescrow(priorRaw, ownRaw []byte, settlement uint32) ([]byte, error) {
+	prior, err := DecodeDescriptor(priorRaw)
+	if err != nil {
+		return nil, err
+	}
+	own, err := DecodeDescriptor(ownRaw)
+	if err != nil {
+		return nil, err
+	}
+	if own.Class != 3 || !sameU(prior, own) {
+		return nil, errors.New("CHAL.E3_DESCRIPTOR")
+	}
+	d := EscrowDescriptor{UTXID: append([]byte{}, prior.UTXID...), UVout: prior.UVout, Amount: prior.Amount,
+		PrevSPK: append([]byte{}, prior.PrevSPK...), Class: 0x13, DestSPK: append([]byte{}, own.DestSPK...),
+		CommitH: own.CommitH, SettlementHeight: settlement}
+	return d.Encode()
+}
+
+func walkthroughReescrowMatches(challengeRaw, priorRaw, expectedRD []byte, settlement uint32) bool {
+	challenge, ev, err := walkthroughEvidence(challengeRaw)
+	if err != nil {
+		return false
+	}
+	if ev.Kind != 0x10 || !bytes.Equal(ev.Descriptor, priorRaw) || len(ev.OwnDescriptor) == 0 {
+		return false
+	}
+	rd, err := expectedReescrow(ev.Descriptor, ev.OwnDescriptor, settlement)
+	if err != nil || !bytes.Equal(rd, expectedRD) {
+		return false
+	}
+	committed, err := parseTx(ev.CommittedTx)
+	if err != nil {
+		return false
+	}
+	ownSPK := escrowScript(ev.OwnDescriptor)
+	escrowIndex := -1
+	for i, o := range committed.outs {
+		if IsEscrowSPK(o.script) {
+			if escrowIndex >= 0 || !bytes.Equal(o.script, ownSPK) {
+				return false
+			}
+			escrowIndex = i
+			if o.value != numFromDescriptor(priorRaw) {
+				return false
+			}
+		}
+	}
+	if escrowIndex < 0 {
+		return false
+	}
+	return walkthroughOutputsMatch(challenge, ev.CommittedTx, ev.Change, escrowIndex, escrowScript(rd))
+}
+
+func numFromDescriptor(raw []byte) uint64 {
+	d, e := DecodeDescriptor(raw)
+	if e != nil {
+		return ^uint64(0)
+	}
+	return d.Amount
+}
+
+func walkthroughE1Matches(challengeRaw, priorRaw []byte) bool {
+	challenge, ev, err := walkthroughEvidence(challengeRaw)
+	if err != nil {
+		return false
+	}
+	if ev.Kind != 0x10 || !bytes.Equal(ev.Descriptor, priorRaw) || len(ev.OwnDescriptor) != 0 {
+		return false
+	}
+	committed, err := parseTx(ev.CommittedTx)
+	if err != nil {
+		return false
+	}
+	for _, o := range committed.outs {
+		if IsEscrowSPK(o.script) {
+			return false
+		}
+	}
+	return walkthroughOutputsMatch(challenge, ev.CommittedTx, ev.Change, -1, nil)
+}
+
+func walkthroughSettlementMatches(settlementRaw, challengeRaw, rdRaw []byte) bool {
+	settle, ev, err := walkthroughEvidence(settlementRaw)
+	if err != nil {
+		return false
+	}
+	if ev.Kind != 0x11 || !bytes.Equal(ev.Descriptor, rdRaw) || len(settle.ins) != 1 {
+		return false
+	}
+	challenge, err := parseTx(challengeRaw)
+	if err != nil || len(challenge.outs) == 0 {
+		return false
+	}
+	wantID := hash256(serializeTx(challenge, false))
+	if !bytes.Equal(settle.ins[0].prev, wantID) {
+		return false
+	}
+	d, err := DecodeDescriptor(rdRaw)
+	if err != nil {
+		return false
+	}
+	for _, o := range settle.outs {
+		if o.value == d.Amount && bytes.Equal(o.script, d.DestSPK) {
+			return true
+		}
+	}
+	return false
+}
+
+func walkthrough85Audit(v J) (int, int) {
+	pass, fail := 0, 0
+	ck := func(name string, ok bool, detail string) {
+		status := "FAIL"
+		if ok {
+			status = "PASS"
+			pass++
+		} else {
+			fail++
+		}
+		fmt.Printf("WALKTHROUGH\t%s\t%s\t%s\n", name, status, detail)
+	}
+	alice := obj(v["walkthrough_E3_U_to_E"])
+	prior := mustHex(str(obj(alice["descriptor_of_E"])["serialized"]))
+	aliceRD := mustHex(str(obj(alice["alice_re_escrow_descriptor"])["serialized"]))
+	aliceChallenge := mustHex(str(alice["alice_challenge"]))
+	_, aliceEv, aliceEvErr := walkthroughEvidence(aliceChallenge)
+	aliceCommitted := mustHex(str(alice["alice_committed_tx"]))
+	aliceChange := sameCompactList(aliceEv.Change, alice["alice_change_list"])
+	aliceAnchor := aliceEv.Anchor != nil && aliceEv.Anchor.Height == uint32(num(alice["alice_anchor_height"]))
+	aliceMatch := aliceEvErr == nil && bytes.Equal(aliceEv.CommittedTx, aliceCommitted) && aliceChange && aliceAnchor && aliceEv.Anchor != nil && walkthroughReescrowMatches(aliceChallenge, prior, aliceRD, uint32(num(obj(alice["alice_re_escrow_descriptor"])["settlement_height"])))
+	aliceSettle := walkthroughSettlementMatches(mustHex(str(alice["re_escrow_settlement"])), aliceChallenge, aliceRD)
+	ck("E3 Alice 0x13 descriptor, required output and settlement", aliceMatch && aliceSettle, fmt.Sprintf("descriptor_output_match=%v settlement_match=%v", aliceMatch, aliceSettle))
+
+	self := obj(v["walkthrough_85_self_challenge"])
+	eDesc := mustHex(str(obj(self["descriptor_of_E"])["serialized"]))
+	eObj, eErr := DecodeDescriptor(eDesc)
+	eTx, eParse := parseTx(mustHex(str(self["thief_e5_spend"])))
+	eOutput := false
+	eRoundTrip, eRoundTripErr := eObj.Encode()
+	if eErr == nil && eParse == nil && eRoundTripErr == nil && bytes.Equal(eRoundTrip, eDesc) && eObj.Class == 5 {
+		for _, o := range eTx.outs {
+			if o.value == eObj.Amount && bytes.Equal(o.script, escrowScript(eDesc)) {
+				eOutput = true
+			}
+		}
+	}
+	ck("8.5 self-challenge initial E5 escrow descriptor", eErr == nil && eParse == nil && eOutput, fmt.Sprintf("class=0x%02x escrow_output_match=%v", eObj.Class, eOutput))
+
+	rd1 := mustHex(str(obj(self["re_escrow_1"])["serialized"]))
+	rd2 := mustHex(str(obj(self["re_escrow_2"])["serialized"]))
+	s1 := uint32(num(obj(self["re_escrow_1"])["settlement_height"]))
+	s2 := uint32(num(obj(self["re_escrow_2"])["settlement_height"]))
+	first := walkthroughReescrowMatches(mustHex(str(self["thief_self_challenge"])), eDesc, rd1, s1)
+	ck("8.5 thief self-challenge creates first 0x13", first, fmt.Sprintf("descriptor_output_match=%v settlement_height=%d", first, s1))
+	second := walkthroughReescrowMatches(mustHex(str(self["thief_second_challenge"])), rd1, rd2, s2)
+	d1, de1 := DecodeDescriptor(rd1)
+	d2, de2 := DecodeDescriptor(rd2)
+	if de1 != nil || de2 != nil || d1.SettlementHeight != d2.SettlementHeight || d2.CommitH >= d1.CommitH || !sameU(d1, d2) {
+		second = false
+	}
+	ck("8.5 lower-bound second challenge preserves settlement height", second, fmt.Sprintf("descriptor_output_match=%v settlement_1=%d settlement_2=%d", second, d1.SettlementHeight, d2.SettlementHeight))
+	rescue := walkthroughE1Matches(mustHex(str(self["owner_rescue_challenge"])), rd2)
+	ck("8.5 owner E1 rescue is final", rescue, fmt.Sprintf("committed_outputs_match=%v", rescue))
+	return pass, fail
+}
+
+// pairChallengeSignatureHash reconstructs the legacy SIGHASH_SINGLE|ANYONECANPAY
+// digest from the challenge's pair fields, without constructing a broadcast tx.
+func pairChallengeSignatureHash(d EscrowDescriptor, ev EscrowEvidence, pubScript []byte) ([]byte, error) {
+	i := int(ev.PairIndex)
+	if i < 0 || i > 19998 {
+		return nil, errors.New("PAIR.INDEX_RANGE")
+	}
+	if i >= 20000 {
+		return nil, errors.New("PAIR.INDEX_RANGE")
+	}
+	inputs := make([]TxIn, i+1)
+	for j := range inputs {
+		inputs[j] = TxIn{prev: make([]byte, 32), index: 0xffffffff, seq: 0xffffffff}
+	}
+	inputs[i] = TxIn{prev: append([]byte{}, d.UTXID...), index: d.UVout, script: nil, seq: ev.PairSequence}
+	outputs := make([]TxOut, i+1)
+	for j := 0; j < i; j++ {
+		outputs[j] = TxOut{value: ^uint64(0), script: nil}
+	}
+	outputs[i] = TxOut{value: ev.PairOutValue, script: append([]byte{}, ev.PairOutScript...)}
+	tx := Tx{version: ev.PairVersion, ins: inputs, outs: outputs, lock: ev.PairLockTime}
+	raw := serializeTx(tx, false)
+	return legacySigHash(raw, stripCodeSeparators(pubScript), i, 0x83)
+}
+
+// ValidatePairChallenge implements §19 steps 1-8 for escrow evidence kind 0x12.
+func ValidatePairChallenge(d EscrowDescriptor, ev EscrowEvidence, trigger *uint32, headers map[uint32][]byte) ([]RequiredOutput, error) {
+	spk := d.PrevSPK
+	p2pk := (len(spk) == 35 && spk[0] == 33 && spk[34] == 0xac) || (len(spk) == 67 && spk[0] == 65 && spk[66] == 0xac)
+	p2pkh := len(spk) == 25 && bytes.Equal(spk[:3], []byte{0x76, 0xa9, 0x14}) && spk[23] == 0x88 && spk[24] == 0xac
+	if !p2pk && !p2pkh {
+		return nil, errors.New("PAIR.SCRIPT_TYPE")
+	}
+	if ev.PairIndex > 19998 {
+		return nil, errors.New("PAIR.INDEX_RANGE")
+	}
+	if len(ev.PairWitness) != 0 {
+		return nil, errors.New("PAIR.WITNESS")
+	}
+	pushes, err := parseDirectPushes(ev.PairScriptSig)
+	if err != nil {
+		return nil, err
+	}
+	var sig, pub []byte
+	if p2pkh {
+		if len(pushes) != 2 {
+			return nil, errors.New("PAIR.SCRIPTSIG")
+		}
+		sig, pub = pushes[0], pushes[1]
+		if !bytes.Equal(hash160(pub), spk[3:23]) {
+			return nil, errors.New("SIG.P2PKH_KEY")
+		}
+	} else {
+		if len(pushes) != 1 {
+			return nil, errors.New("PAIR.SCRIPTSIG")
+		}
+		sig, pub = pushes[0], spk[1:len(spk)-1]
+	}
+	if len(sig) == 0 || sig[len(sig)-1] != 0x83 {
+		return nil, errors.New("PAIR.SIGHASH")
+	}
+	digest, err := pairChallengeSignatureHash(d, ev, spk)
+	if err != nil {
+		return nil, err
+	}
+	if !ecdsaVerify(pub, sig[:len(sig)-1], digest) {
+		if p2pkh {
+			return nil, errors.New("SIG.P2PKH")
+		}
+		return nil, errors.New("SIG.P2PK")
+	}
+	if !derSignatureLowS(sig[:len(sig)-1]) {
+		return nil, errors.New("PAIR.HIGH_S")
+	}
+	if trigger == nil || ev.Anchor == nil || ev.Anchor.Height >= *trigger {
+		return nil, errors.New("PAIR.CHALLENGE_AFTER_T")
+	}
+	leafTx := Tx{ins: make([]TxIn, int(ev.PairIndex)+1), outs: make([]TxOut, int(ev.PairIndex)+1)}
+	for j := range leafTx.ins {
+		leafTx.ins[j] = TxIn{prev: make([]byte, 32), index: 0xffffffff, seq: 0xffffffff}
+	}
+	for j := range leafTx.outs {
+		leafTx.outs[j] = TxOut{value: ^uint64(0)}
+	}
+	leafTx.ins[ev.PairIndex] = TxIn{prev: append([]byte{}, d.UTXID...), index: d.UVout, script: append([]byte{}, ev.PairScriptSig...), seq: ev.PairSequence, wit: ev.PairWitness}
+	leafTx.outs[ev.PairIndex] = TxOut{value: ev.PairOutValue, script: append([]byte{}, ev.PairOutScript...)}
+	leaf, err := pairLeaf(leafTx, Prevout{Amount: d.Amount, Script: d.PrevSPK}, int(ev.PairIndex))
+	if err != nil {
+		return nil, err
+	}
+	if err = VerifyAnchorProof(leaf, *ev.Anchor, headers); err != nil {
+		return nil, err
+	}
+	if IsEscrowSPK(ev.PairOutScript) {
+		return nil, errors.New("CHAL.E1_ESCROW")
+	}
+	if ev.PairOutValue > d.Amount {
+		return nil, errors.New("CHAL.OUTPUTS_EXCEED")
+	}
+	return []RequiredOutput{{Value: ev.PairOutValue, Script: append([]byte{}, ev.PairOutScript...)}}, nil
+}
+
+// PairChallengeBlankBudget enforces the block-wide sum of challenge positions.
+func PairChallengeBlankBudget(positions []uint32, budget uint64) error {
+	var total uint64
+	for _, i := range positions {
+		if i > 19998 {
+			return errors.New("PAIR.INDEX_RANGE")
+		}
+		total += uint64(i)
+		if total > budget {
+			return errors.New("PAIR.BLOCK_BUDGET")
+		}
+	}
+	return nil
 }

@@ -1,0 +1,36 @@
+PAIR_STEP3_VECTOR	pair: batch after one owner's early spend	batch including owner 2's spent pair	actual=invalid	fee=0	reason=TX.MISSING_INPUT	PASS
+PAIR_STEP3_VECTOR	pair: batch after one owner's early spend	owner 3's pair moved to position 1	actual=invalid	fee=0	reason=SIG.P2PK	PASS
+PAIR_STEP3_VECTOR	pair: batch after one owner's early spend	batch of pairs 1 and 3, a carrier filling position 1	actual=valid	fee=2300	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: batch after one owner's early spend	the same batch again	actual=invalid	fee=0	reason=TX.MISSING_INPUT	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	pair challenge at position 0	actual=valid	fee=1000	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	pair challenge at the ceiling, position 19998	actual=valid	fee=1000	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	position 19999, one past the ceiling	actual=invalid	fee=0	reason=PAIR.INDEX_RANGE	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	position 0xFFFFFFFF	actual=invalid	fee=0	reason=PAIR.INDEX_RANGE	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	a SIGHASH_ALL pair	actual=invalid	fee=0	reason=PAIR.SIGHASH	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	a pair with a witness item	actual=invalid	fee=0	reason=PAIR.WITNESS	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	an empty signature push	actual=invalid	fee=0	reason=PAIR.SIGHASH	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	a one-byte signature (0x83 only)	actual=invalid	fee=0	reason=SIG.P2PK	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	a valid signature behind OP_PUSHDATA1	actual=invalid	fee=0	reason=PAIR.SCRIPTSIG	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	an output above E's amount	actual=invalid	fee=0	reason=CHAL.OUTPUTS_EXCEED	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	an escrow-form output	actual=invalid	fee=0	reason=CHAL.E1_ESCROW	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	owner 2's pair against U1's escrow	actual=invalid	fee=0	reason=SIG.P2PK	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	the thief's post-trigger pair with owner 2's anchor	actual=invalid	fee=0	reason=ANCHOR.LEAF_MISMATCH	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	a pair anchored after T	actual=invalid	fee=0	reason=PAIR.CHALLENGE_AFTER_T	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	pair challenge at the window's last height (s - 1)	actual=valid	fee=1000	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E5 escrow	pair challenge at the settlement height s	actual=invalid	fee=0	reason=ESCROW.LATE_CHALLENGE	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E3 escrow and a 0x13 re-escrow	pair challenge of the E3 escrow	actual=valid	fee=1000	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: challenges of an E3 escrow and a 0x13 re-escrow	pair challenge of the 0x13 re-escrow	actual=valid	fee=1000	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: P2PKH, directly and as a challenge	P2PKH pair 3 at position 2	actual=valid	fee=1300	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: P2PKH, directly and as a challenge	P2PKH pair challenge of an E5 escrow	actual=valid	fee=1000	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: P2PKH, directly and as a challenge	a P2PKH pair signed with another key and carrying that key	actual=invalid	fee=0	reason=SIG.P2PKH_KEY	PASS
+PAIR_STEP3_VECTOR	pair: an ordinary P2PK spend signed 0x83, and malformed signatures	an empty scriptSig	actual=invalid	fee=0	reason=ENC.TRUNCATED	PASS
+PAIR_STEP3_VECTOR	pair: an ordinary P2PK spend signed 0x83, and malformed signatures	an empty signature push	actual=invalid	fee=0	reason=SIG.P2PK_SIGHASH	PASS
+PAIR_STEP3_VECTOR	pair: an ordinary P2PK spend signed 0x83, and malformed signatures	an ordinary P2PK spend signed 0x83	actual=valid	fee=500	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: a segwit U is refused	a per-pair rescue of a P2WPKH U	actual=invalid	fee=0	reason=PAIR.SCRIPT_TYPE	PASS
+PAIR_STEP3_VECTOR	pair: key encodings and one evidence form (v2.3)	a direct pair whose signature is behind OP_PUSHDATA1	actual=invalid	fee=0	reason=PAIR.SCRIPTSIG	PASS
+PAIR_STEP3_VECTOR	pair: key encodings and one evidence form (v2.3)	a direct pair signed SIGHASH_ALL	actual=invalid	fee=0	reason=PAIR.SIGHASH	PASS
+PAIR_STEP3_VECTOR	pair: key encodings and one evidence form (v2.3)	v2.4: the assembler moves 500 of U's unsigned surplus into its carrier change	actual=invalid	fee=0	reason=ALLOC.ES4	PASS
+PAIR_STEP3_VECTOR	pair: key encodings and one evidence form (v2.3)	three pairs, one of each key encoding	actual=valid	fee=3300	reason=—	PASS
+PAIR_STEP3_VECTOR	pair: low S, and an owner's pair inside an assembler's whole-transaction leaf (v2.5)	a direct pair whose signature has a high S	actual=invalid	fee=0	reason=PAIR.HIGH_S	PASS
+PAIR_STEP3_VECTOR	pair: low S, and an owner's pair inside an assembler's whole-transaction leaf (v2.5)	the assembler's challenge: owner 1's 0x83 pair in a whole-transaction leaf, paying itself	actual=invalid	fee=0	reason=EV.U_SIGHASH	PASS
+PAIR_STEP3_VECTOR_TOTAL	35/35 PASS

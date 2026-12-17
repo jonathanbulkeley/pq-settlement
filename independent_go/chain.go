@@ -146,6 +146,29 @@ func (c *ChainState) applyBlock(b SimBlock, record bool) error {
 		}
 		ids = append(ids, hash256(serializeTx(tx, false)))
 	}
+	// v2.5 block-wide work cap: sum the positions of all kind-0x12
+	// challenges in this block before applying any transaction.
+	var pairPositions []uint32
+	for _, raw := range b.Txs {
+		tx, er := parseTx(raw)
+		if er != nil {
+			return er
+		}
+		for i, in := range tx.ins {
+			coin, ok := c.UTXO[outpointKey(in.prev, in.index)]
+			if !ok || !IsEscrowSPK(coin.Script) || len(in.wit) != 1 {
+				continue
+			}
+			ev, er := ParseEscrowEvidence(in.wit[0])
+			if er == nil && ev.Kind == 0x12 {
+				pairPositions = append(pairPositions, ev.PairIndex)
+			}
+			_ = i
+		}
+	}
+	if er := PairChallengeBlankBudget(pairPositions, 80000); er != nil {
+		return er
+	}
 	root := bitcoinMerkleRoot(ids)
 	b.MerkleRoot = root
 	c.Headers[b.Height] = append([]byte{}, root...)
@@ -332,7 +355,7 @@ func chainSmokeChecks(v J) (int, int) {
 	}
 	all := arr(v["scenarios"])
 	totalAttempts := 0
-	allOK := len(all) == 26
+	allOK := len(all) == 32
 	for _, sv := range all {
 		c, n, e := replayChainSkeleton(obj(sv))
 		totalAttempts += n
@@ -343,7 +366,7 @@ func chainSmokeChecks(v J) (int, int) {
 			fmt.Printf("CHAIN_REPLAY\t%s\tOK\tblocks=%d attempts=%d trigger=%s\n", str(obj(sv)["name"]), len(c.Blocks), n, triggerLabel(c))
 		}
 	}
-	ck(allOK && totalAttempts == 59)
+	ck(allOK && totalAttempts == 83)
 	var canaryReorgOK bool
 	for _, sv := range all {
 		if str(obj(sv)["name"]) == "reorg: canary moves the trigger" {

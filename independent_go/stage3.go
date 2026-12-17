@@ -9,20 +9,21 @@ import (
 )
 
 type EscrowDescriptor struct {
-	UTXID   []byte // internal byte order
-	UVout   uint32
-	Amount  uint64
-	PrevSPK []byte
-	Class   byte
-	DestSPK []byte
-	CommitH uint32
+	UTXID            []byte // internal byte order
+	UVout            uint32
+	Amount           uint64
+	PrevSPK          []byte
+	Class            byte
+	DestSPK          []byte
+	CommitH          uint32
+	SettlementHeight uint32 // class 0x13 only
 }
 
 func (d EscrowDescriptor) Encode() ([]byte, error) {
 	if len(d.UTXID) != 32 {
 		return nil, errors.New("descriptor txid length")
 	}
-	if d.Class != 3 && d.Class != 5 {
+	if d.Class != 3 && d.Class != 5 && d.Class != 0x13 {
 		return nil, errors.New("DESC.CLASS")
 	}
 	if d.Class == 3 && d.CommitH == 0 {
@@ -30,6 +31,9 @@ func (d EscrowDescriptor) Encode() ([]byte, error) {
 	}
 	if d.Class == 5 && d.CommitH != 0 {
 		return nil, errors.New("DESC.E5_BOUND")
+	}
+	if d.Class == 0x13 && d.CommitH == 0 {
+		return nil, errors.New("DESC.E13_BOUND")
 	}
 	b := append([]byte{}, d.UTXID...)
 	b = append(b, u32(uint64(d.UVout))...)
@@ -40,6 +44,9 @@ func (d EscrowDescriptor) Encode() ([]byte, error) {
 	b = append(b, compact(uint64(len(d.DestSPK)))...)
 	b = append(b, d.DestSPK...)
 	b = append(b, u32(uint64(d.CommitH))...)
+	if d.Class == 0x13 {
+		b = append(b, u32(uint64(d.SettlementHeight))...)
+	}
 	return b, nil
 }
 func DecodeDescriptor(b []byte) (EscrowDescriptor, error) {
@@ -112,10 +119,17 @@ func DecodeDescriptor(b []byte) (EscrowDescriptor, error) {
 		return d, e
 	}
 	d.CommitH = binary.LittleEndian.Uint32(x)
+	if d.Class == 0x13 {
+		x, e = takeN(4)
+		if e != nil {
+			return d, e
+		}
+		d.SettlementHeight = binary.LittleEndian.Uint32(x)
+	}
 	if p != len(b) {
 		return d, errors.New("ENC.TRAILING")
 	}
-	if d.Class != 3 && d.Class != 5 {
+	if d.Class != 3 && d.Class != 5 && d.Class != 0x13 {
 		return d, errors.New("DESC.CLASS")
 	}
 	if d.Class == 3 && d.CommitH == 0 {
@@ -123,6 +137,9 @@ func DecodeDescriptor(b []byte) (EscrowDescriptor, error) {
 	}
 	if d.Class == 5 && d.CommitH != 0 {
 		return d, errors.New("DESC.E5_BOUND")
+	}
+	if d.Class == 0x13 && d.CommitH == 0 {
+		return d, errors.New("DESC.E13_BOUND")
 	}
 	return d, nil
 }

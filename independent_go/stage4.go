@@ -36,6 +36,14 @@ type EscrowEvidence struct {
 	OtherPrevouts []Prevout
 	Change        []uint64
 	Anchor        *AnchorProof
+	PairIndex     uint32
+	PairVersion   uint32
+	PairLockTime  uint32
+	PairSequence  uint32
+	PairScriptSig []byte
+	PairWitness   [][]byte
+	PairOutValue  uint64
+	PairOutScript []byte
 }
 
 type evReader struct {
@@ -144,6 +152,12 @@ func parseBundleEntryPayload(kind byte, payload []byte) (EvidenceEntry, error) {
 		if er != nil {
 			return e, er
 		}
+		e.Anchor, er = r.anchorRemainder()
+		if er != nil {
+			return e, er
+		}
+	case 0x04: // per-pair E1: anchor proof only
+		var er error
 		e.Anchor, er = r.anchorRemainder()
 		if er != nil {
 			return e, er
@@ -284,6 +298,58 @@ func parseEscrowPayload(kind byte, payload []byte) (EscrowEvidence, error) {
 			return out, e
 		}
 		out.Descriptor = d
+	case 0x12:
+		var e error
+		out.Descriptor, e = r.varbytes()
+		if e != nil {
+			return out, e
+		}
+		out.PairIndex, e = r.u32()
+		if e != nil {
+			return out, e
+		}
+		out.PairVersion, e = r.u32()
+		if e != nil {
+			return out, e
+		}
+		out.PairLockTime, e = r.u32()
+		if e != nil {
+			return out, e
+		}
+		out.PairSequence, e = r.u32()
+		if e != nil {
+			return out, e
+		}
+		out.PairScriptSig, e = r.varbytes()
+		if e != nil {
+			return out, e
+		}
+		n, er := r.compact()
+		if er != nil {
+			return out, er
+		}
+		if n > 1000 {
+			return out, errors.New("ENC.TRUNCATED")
+		}
+		for j := uint64(0); j < n; j++ {
+			x, er := r.varbytes()
+			if er != nil {
+				return out, er
+			}
+			out.PairWitness = append(out.PairWitness, x)
+		}
+		out.PairOutValue, e = r.u64()
+		if e != nil {
+			return out, e
+		}
+		out.PairOutScript, e = r.varbytes()
+		if e != nil {
+			return out, e
+		}
+		out.Anchor, e = r.anchorRemainder()
+		if e != nil {
+			return out, e
+		}
 	default:
 		return out, errors.New("EV.KIND")
 	}
@@ -323,6 +389,9 @@ func IsEllipticCurveSPK(spk []byte) bool {
 		return false
 	}
 	if len(spk) == 25 && bytes.Equal(spk[:3], []byte{0x76, 0xa9, 0x14}) && spk[23] == 0x88 && spk[24] == 0xac {
+		return true
+	}
+	if (len(spk) == 35 && spk[0] == 33 && spk[34] == 0xac) || (len(spk) == 67 && spk[0] == 65 && spk[66] == 0xac) {
 		return true
 	}
 	if len(spk) == 22 && spk[0] == 0 && spk[1] == 20 {

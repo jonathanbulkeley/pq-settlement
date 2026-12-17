@@ -257,8 +257,14 @@ func ecdsaVerify(pub, der, msg []byte) bool {
 	}
 	r := int32(der[4:rp])
 	s := int32(der[rp+2:])
-	if r.Sign() == 0 || s.Sign() == 0 || r.Cmp(secN) >= 0 || s.Cmp(secN) >= 0 || s.Cmp(new(big.Int).Rsh(new(big.Int).Set(secN), 1)) > 0 {
+	if r.Sign() == 0 || s.Sign() == 0 || r.Cmp(secN) >= 0 || s.Cmp(secN) >= 0 {
 		return false
+	}
+	// Bitcoin Core's legacy consensus verification normalises high S before
+	// ECDSA verification. Per-pair evidence adds its own low-S rule later.
+	halfN := new(big.Int).Rsh(new(big.Int).Set(secN), 1)
+	if s.Cmp(halfN) > 0 {
+		s.Sub(secN, s)
 	}
 	w := new(big.Int).ModInverse(s, secN)
 	if w == nil {

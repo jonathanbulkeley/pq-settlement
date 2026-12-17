@@ -24,14 +24,14 @@ review, not a proposal ready for deployment.
     md5sum es8_vectors.json                                # 1a55e6fea145c6256e91f64a3c57c351
     python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.4 steps)
 
-    cd independent_go && go test ./... && go run . .      # second implementation, revision 8.4: 681/681
+    cd independent_go && go test ./... && go run . .      # second implementation, 8.5.2: 739 PASS, 0 FAIL
 
 ## What has been shown
 
 - **Revision 8.5 (9 December 2026).** The checks above for the tests, the vector replay and
-  the vector file were reproduced by an outside reviewer on the 8.5 package. The mutation runs,
-  the real-node check and the Go implementation have not been reproduced or updated for 8.5;
-  the bullets below describe revision 8.4.
+  the vector file were reproduced by an outside reviewer on the 8.5 package. The mutation runs
+  and the real-node check have not been reproduced for 8.5; the Go implementation has been
+  updated for 8.5.2 (below). The real-node bullets describe revision 8.4.
 
 - For revision 8.4, every check above was reproduced on 6 December 2026 on a second machine (Google Cloud
   e2-standard-4, Ubuntu 24.04, Python 3.12.3, pytest 7.4.4, Go 1.22.2, the pure-Python secp256k1
@@ -51,8 +51,10 @@ review, not a proposal ready for deployment.
   his own escrow to settle at once (revision 8.4.5), is closed in 8.5 and pinned by the scenarios
   whose names begin `8.5`.
 - A second implementation in Go, written from `ES8.md` and `VECTORS.md` alone, reproduced every
-  revision 8.4 vector; it has not yet been updated for 8.5. On about 56,000 mutated transactions over two rounds, the two implementations agree on
-  every valid/invalid outcome and every fee (`DIFFERENTIAL.md`).
+  revision 8.4 vector, and after an update from the 8.5.2 text reproduces every 8.5.2 vector;
+  on this branch it also implements §19 v2.5 and reproduces its 35 pair attempts. Over three
+  rounds of mutated transactions (about 123,000), the two implementations agree on every
+  valid/invalid outcome and every fee (`DIFFERENTIAL.md`).
 
 ## What has not been shown
 
