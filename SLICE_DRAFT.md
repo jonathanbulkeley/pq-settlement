@@ -18,7 +18,7 @@
 
 v2.4 extends the fixed-slice rule from one output to a list of outputs, and E3 against pieces stays refused. **The restored protection is conditional.** The rescue's anchor must stay below T on the active chain. The piece must exist, meaning every release in its ancestry is valid there. A challenge of a 0x15 escrow must be included before e + W. The evidence must pass revision 8.5.2's checks: U signed SIGHASH\_ALL, and carriers verified. Decision 2 in §10 is reversed. §5, §11 and §12 follow.
 
-**Base (17 December 2026).** This draft now sits on revision 8.5.2 and §19 v2.5. In whole-transaction evidence U must be signed SIGHASH\_ALL, and a committed transaction's carriers must verify against their declared prevouts. Per-pair evidence must have a low S, and a block's 0x12 challenges have a budget. Those rules apply unchanged to challenges of pieces (§6). Each piece's challenge counts its position against the block budget, like any 0x12 challenge.
+**Base (17 December 2026).** This draft now sits on revision 8.5.2 and §19 v2.5. In whole-transaction evidence U must be signed SIGHASH\_ALL, and a committed transaction's carriers must verify against their declared prevouts. Per-pair evidence must have a low S, and a block's 0x12 challenges have a budget. Those rules apply unchanged to challenges of pieces (§6). Each piece's challenge counts its position against the block budget, like any 0x12 challenge. Since the rebase of 17 December it sits on §19 v2.5.1, which changes no rule: the prototype's P2WPKH and P2WSH verifiers also normalise a high S, as consensus requires, and the independent Go implementation of 8.5.2 and §19 is on the base branch. Nothing here depends on either.
 
 **Changes in v2.3, after a fourth review.** All text, no rule changes:
 
