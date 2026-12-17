@@ -22,7 +22,7 @@ review, not a proposal ready for deployment.
     python3 mutate_es8.py                                  # 68/68 rule mutations caught
     python3 replay_vectors.py                              # 32 scenarios, 83 attempts, 0 mismatches
     md5sum es8_vectors.json                                # 1a55e6fea145c6256e91f64a3c57c351
-    python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.4 steps)
+    python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.5.2)
 
     cd independent_go && go test ./... && go run . .      # second implementation, 8.5.2: 739 PASS, 0 FAIL
 
@@ -30,8 +30,11 @@ review, not a proposal ready for deployment.
 
 - **Revision 8.5 (9 December 2026).** The checks above for the tests, the vector replay and
   the vector file were reproduced by an outside reviewer on the 8.5 package. The mutation runs
-  and the real-node check have not been reproduced for 8.5; the Go implementation has been
-  updated for 8.5.2 (below). The real-node bullets describe revision 8.4.
+  have not been reproduced for 8.5 by the reviewer; the Go implementation has been updated
+  for 8.5.2 (below). The real-node checks were repeated on 17 December 2026 on a fresh Google
+  Cloud VM (e2-standard-2, Ubuntu 24.04, Python 3), against the official Bitcoin Core v32.1.0
+  tarball checked against its `SHA256SUMS`: `realnode_results.json` for revision 8.5.2 and
+  `realnode_pair_results.json` for §19 v2.5.1.
 
 - For revision 8.4, every check above was reproduced on 6 December 2026 on a second machine (Google Cloud
   e2-standard-4, Ubuntu 24.04, Python 3.12.3, pytest 7.4.4, Go 1.22.2, the pure-Python secp256k1
