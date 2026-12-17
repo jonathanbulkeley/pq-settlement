@@ -39,9 +39,11 @@ first run of round 3, each checked to be a reason difference only). Mutants are 
 replay compares the verdict and, when valid, the fee, and the rerun of round 3 has no Go failure
 lines at all. The counts above are from that rerun and equal the first run's.
 
-The per-seed output is in `differential_round3.txt`. Reproduce round 3 (each row takes a few minutes; `diff_round.sh` works in a scratch copy and
+The per-seed output is in `differential_round3.txt`. `diff_round.sh` works in a scratch copy and
 prints, per seed, the rows, the valid rows, the verdict and fee disagreements, and the Go
-runner's failure lines):
+runner's failure lines. It fails closed: it stops with exit 1 if a seed replays other than 81
+rows per attempt, if any verdict or fee disagreement or Go failure line appears, or if the Go
+command exits non-zero. Reproduce round 3 (each row takes a few minutes):
 
     ./diff_round.sh main
     git show 758ba6b:es8_vectors_pair_draft.json > /tmp/pair_v2_5.json
