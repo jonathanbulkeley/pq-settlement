@@ -18,6 +18,13 @@ unmodified node accepts; and an assembler's whole-transaction leaf around an own
 with a genuinely signed carrier, whose challenge the new rules refuse (EV.U_SIGHASH, revision
 8.5.2) and an unmodified node accepts. Each step records what the new rules are expected to do.
 
+After the review of the real-node run: the same leaf shape with U signed SIGHASH_ALL and the
+committed carrier's signature zeroed, whose challenge the new rules refuse only for the carrier
+signature (CHAL.CARRIER_SIGNATURE, revision 8.5.2) and an unmodified node accepts. A twin leaf with
+a genuine carrier signature is anchored in the same block, and its challenge is validated under
+the new rules (not mined) as the positive control. The script exits 1 if any step's new-rules
+outcome differs from the expected one.
+
 Usage:
   python3 realnode_pair_check.py /path/to/unmodified/bitcoind   # against Core on regtest
   python3 realnode_pair_check.py --simulate                     # dry run of the new-rules side only
@@ -44,7 +51,8 @@ from realnode_check import RPC, RPCPORT, desc
 K = {n: PrivateKey(bytes([b]) * 32) for n, b in (("P1", 0x41), ("P2", 0x42), ("P3", 0x43), ("P4", 0x44),
                                                   ("P5", 0x45), ("P6", 0x46), ("H2", 0x47),
                                                   ("H3", 0x48), ("P7", 0x49), ("H4", 0x4a),
-                                                  ("P8", 0x4c), ("H5", 0x4d), ("P9", 0x4e), ("PA", 0x4f))}
+                                                  ("P8", 0x4c), ("H5", 0x4d), ("P9", 0x4e), ("PA", 0x4f),
+                                                  ("PB", 0x54))}
 SPKS = {n: (p2pkh(k.public_key.format()) if n.startswith("H") else p2pk(k.public_key.format()))
         for n, k in K.items()}
 CAR_A, CAR_B = PrivateKey(bytes.fromhex("aa" * 32)), PrivateKey(bytes.fromhex("bb" * 32))
@@ -284,6 +292,24 @@ def run(backend):
     asm_a = anchor([commit_leaf(asm, [(amt("PA"), SPKS["PA"])] + asm_other, (0,))],
                    "commitment transaction: the assembler's whole-transaction leaf")[0]
 
+    # 8.5.2: the same shape for PB with U signed SIGHASH_ALL (so U's hash type is right) and the
+    # committed carrier's signature zeroed; and its twin with a genuine carrier signature
+    pb_other = [(amt("PB"), owner_pq)]
+    pb_prev = [(amt("PB"), SPKS["PB"])] + pb_other
+
+    def pb_leaf_tx(genuine):
+        t = Tx([TxIn(*coins["PB"][0]), TxIn(b"\x98" * 32, 0, witness=[b""])],
+               [TxOut(amt("PB") - 1_000, owner_pq), TxOut(amt("PB"), attacker)])
+        sign_u(t, 0, "PB", 1)
+        if genuine:
+            sign_e0(t, 1, KPQ, pb_prev)
+        else:
+            t.vin[1].witness = [b"\x00" * 64]
+        return t
+    pb_bad, pb_good = pb_leaf_tx(False), pb_leaf_tx(True)
+    pb_a_bad, pb_a_good = anchor([commit_leaf(pb_bad, pb_prev, (0,)), commit_leaf(pb_good, pb_prev, (0,))],
+                                 "commitment transaction: a leaf with a zeroed carrier signature, and its twin")
+
     early = Tx([TxIn(*coins["P2"][0])], [TxOut(amt("P2") - 500, DEST_B)])
     sign_u(early, 0, "P2")
     mine("owner 2 spends P2 early, before T (ordinary, SIGHASH_ALL)", [early])
@@ -360,6 +386,26 @@ def run(backend):
     mine("assembler's challenge through its whole-transaction leaf, U signed 0x83 (8.5.2)",
          [Tx([TxIn(tpa_e.txid, 0, witness=[wa])], [TxOut(amt("PA"), attacker)])], expect="rejected (EV.U_SIGHASH)")
 
+    # ---- 8.5.2: a challenge through the leaf whose committed carrier signature is zeroed
+    tpb_e, dpb = e5("PB")
+    mine("thief's E5 escrow of PB (P2PK)", [tpb_e])
+
+    def pb_challenge(leaf_tx, a):
+        w = escrow_ev(EV_CHALLENGE, challenge_payload(dpb, leaf_tx, None, pb_other, a, (0,)))
+        return Tx([TxIn(tpb_e.txid, 0, witness=[w])], [TxOut(amt("PB"), attacker)])
+    sync()
+    try:
+        n.validate(pb_challenge(pb_good, pb_a_good), n.height + 1)
+        control = "accepted"
+    except Invalid as e:
+        control = f"rejected: {e}"
+    print(f"{'  positive control (not mined): the twin with a genuine carrier signature':62} new rules: {control}")
+    mine("challenge through a leaf whose committed carrier signature is zeroed, U signed ALL (8.5.2)",
+         [pb_challenge(pb_bad, pb_a_bad)], expect="rejected (CHAL.CARRIER_SIGNATURE)")
+    results[-1]["positive_control_genuine_carrier"] = control
+    if control != "accepted":
+        results[-1]["new_rules_expected"] = "positive control failed: " + control
+
     t4, d4 = e5("P4")
     mine("thief's E5 escrow of P4 (P2PK)", [t4])
     e4 = n.height
@@ -430,10 +476,12 @@ def main(argv):
     print(f"{len(both)}/{len(results)} steps accepted by both; {len(tight)} refused by the new rules as expected and accepted by "
           f"unmodified Core (the rules only tighten); {len(skipped)} not checked under the new rules; "
           f"{len(unexpected)} unexpected" + (f": {[r['step'] for r in unexpected]}" if unexpected else ""))
+    if unexpected:
+        print("FAILED: a step's new-rules outcome differs from the expected one")
     print(f"per-step txids, raw transactions, block hashes and raw blocks"
           + ("" if headers is None else f", and {len(headers)} raw headers for heights {lo}..{lo + len(headers) - 1}") + f": {name}")
-    return out
+    return out, bool(unexpected)
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    sys.exit(1 if main(sys.argv)[1] else 0)
