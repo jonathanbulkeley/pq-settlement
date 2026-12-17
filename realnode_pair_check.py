@@ -23,7 +23,8 @@ committed carrier's signature zeroed, whose challenge the new rules refuse only 
 signature (CHAL.CARRIER_SIGNATURE, revision 8.5.2) and an unmodified node accepts. A twin leaf with
 a genuine carrier signature is anchored in the same block, and its challenge is validated under
 the new rules (not mined) as the positive control. The script exits 1 if any step's new-rules
-outcome differs from the expected one.
+outcome differs from the expected one, a refusal included whose reason identifier is not the
+expected one, or if the positive control is not accepted.
 
 Usage:
   python3 realnode_pair_check.py /path/to/unmodified/bitcoind   # against Core on regtest
@@ -45,7 +46,7 @@ from es8 import (CLASS_E3, CLASS_E5, CLASS_R, EV_CHALLENGE, EV_CHALLENGE_PAIR, E
                  agg_branch, agg_root, bundle, challenge_payload, commit_leaf, e0_standin, e3_payload,
                  e5_payload, escrow_ev, legacy_consensus_accepts, merkle_branch, merkle_root, op_return,
                  p2pk, p2pkh, p2wpkh, p2wsh, pair_challenge_payload, pair_leaf, pair_payload, sign_e0, sign_p2pk,
-                 sign_p2pkh, sign_p2wpkh, sign_p2wsh_sig, der_rs, SECP_N)
+                 sign_p2pkh, sign_p2wpkh, sign_p2wsh_sig, der_rs, SECP_N, reason_id)
 from realnode_check import RPC, RPCPORT, desc
 
 K = {n: PrivateKey(bytes([b]) * 32) for n, b in (("P1", 0x41), ("P2", 0x42), ("P3", 0x43), ("P4", 0x44),
@@ -206,14 +207,14 @@ def run(backend):
     def mine(label, txs, new_rules=True, expect="accepted"):
         sync()
         h = n.height + 1
-        new = "n/a"
+        new, why = "n/a", None
         if new_rules:
             try:
                 for t in txs:
                     n.validate(t, h)
                 new = "accepted"
             except Invalid as e:
-                new = f"rejected: {e}"
+                new, why = f"rejected: {e}", reason_id(e)
         pv = [[(n.utxos[(i.txid, i.vout)].amount, n.utxos[(i.txid, i.vout)].spk)
                if (i.txid, i.vout) in n.utxos else (0, b"") for i in t.vin] for t in txs]
         be.last_block = {"block_hash": None, "block_hex": None}
@@ -227,7 +228,8 @@ def run(backend):
                     n.utxos[(t.txid, j)] = Coin(o.value, o.spk, h)
         except RuntimeError as e:
             old, ids = f"rejected: {e}", None
-        results.append({"step": label, "height": h, "new_rules": new, "new_rules_expected": expect,
+        results.append({"step": label, "height": h, "new_rules": new, "new_rules_reason": why,
+                        "new_rules_expected": expect,
                         "unmodified_core": old,
                         "txids": [t.txid[::-1].hex() for t in txs],
                         "tx_hex": [t.ser().hex() for t in txs], **be.last_block})
@@ -403,8 +405,6 @@ def run(backend):
     mine("challenge through a leaf whose committed carrier signature is zeroed, U signed ALL (8.5.2)",
          [pb_challenge(pb_bad, pb_a_bad)], expect="rejected (CHAL.CARRIER_SIGNATURE)")
     results[-1]["positive_control_genuine_carrier"] = control
-    if control != "accepted":
-        results[-1]["new_rules_expected"] = "positive control failed: " + control
 
     t4, d4 = e5("P4")
     mine("thief's E5 escrow of P4 (P2PK)", [t4])
@@ -467,12 +467,20 @@ def main(argv):
     name = "realnode_pair_results_simulated.json" if simulated else "realnode_pair_results.json"
     with open(name, "w") as f:
         json.dump(out, f, indent=1)
-    both = [r for r in results if r["new_rules"] == "accepted" and r["unmodified_core"] == "accepted"]
-    tight = [r for r in results if r["new_rules"].startswith("rejected") and r["unmodified_core"] == "accepted"
-             and r["new_rules_expected"] != "accepted"]
+    def as_expected(r):
+        """Core accepted, and the new rules gave exactly the expected outcome: accepted, or refused
+        with the expected reason identifier; a positive control on the step must be accepted."""
+        if r["unmodified_core"] != "accepted":
+            return False
+        if r.get("positive_control_genuine_carrier", "accepted") != "accepted":
+            return False
+        if r["new_rules_expected"] == "accepted":
+            return r["new_rules"] == "accepted"
+        return r["new_rules_expected"] == f"rejected ({r['new_rules_reason']})"
     skipped = [r for r in results if r["new_rules"] == "n/a"]
-    unexpected = [r for r in results if r not in both and r not in tight and r not in skipped]
-    unexpected += [r for r in both if r["new_rules_expected"] != "accepted"]
+    both = [r for r in results if r not in skipped and as_expected(r) and r["new_rules"] == "accepted"]
+    tight = [r for r in results if r not in skipped and as_expected(r) and r["new_rules"] != "accepted"]
+    unexpected = [r for r in results if r not in skipped and not as_expected(r)]
     print(f"{len(both)}/{len(results)} steps accepted by both; {len(tight)} refused by the new rules as expected and accepted by "
           f"unmodified Core (the rules only tighten); {len(skipped)} not checked under the new rules; "
           f"{len(unexpected)} unexpected" + (f": {[r['step'] for r in unexpected]}" if unexpected else ""))
