@@ -1,6 +1,6 @@
 # Differential test: prototype against the independent Go implementation
 
-**These rounds are for revisions 8.3 and 8.4. Revision 8.5 changes one rule (an E3 challenge re-escrows instead of settling, `ES8.md` §8–§9) that the Go implementation does not yet implement, so it rejects valid 8.5 challenges. A third round waits until the Go implementation is updated from the 8.5 text.**
+**These rounds are for revisions 8.3 and 8.4, and this branch's `independent_go/` is the 8.4 implementation. Round 3, for revision 8.5.2, ran on the implementation updated from the 8.5.2 text, which is on the branch `draft/per-pair-e1` together with its results (47,061 mutated rows, no verdict or fee disagreement) and `diff_round.sh` to reproduce them.**
 
 `diff_fuzz.py` mutates every attempt in `es8_vectors.json` (bit and byte flips inside evidence,
 truncated and extended evidence, changed output values, dropped, duplicated or swapped outputs,
