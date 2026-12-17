@@ -2,7 +2,12 @@
 transactions?
 
 (Revision 8.4 adds step 6: an unnamed escrow-form output, which the new rules reject
-and an unmodified node accepts.)
+and an unmodified node accepts. Revision 8.5: Alice's E3 challenge pays a 0x13 re-escrow with
+E's settlement height, which is then settled at that height; and step 7, an E5 escrow whose
+destination has escrow form (8.5.1), which the new rules reject and an unmodified node accepts.
+Revision 8.5.2 only refuses transactions (carrier signatures in a challenge, U signed
+SIGHASH_ALL in whole-transaction evidence); every accepted step here meets it, and its refusals
+are pinned by the vectors.)
 
 Runs an unmodified Bitcoin Core v32.1 node (regtest) and, for each step of the scenario:
   1. builds the transaction with es8.py from real coins on that chain,
@@ -26,7 +31,7 @@ import urllib.request
 
 from secp import PrivateKey
 
-from es8 import (CLASS_E3, CLASS_E5, EV_COMMIT, EV_NONE, EV_RESCUE, EV_SETTLE, EV_TAG,
+from es8 import (CLASS_E3, CLASS_E5, CLASS_R, EV_COMMIT, EV_NONE, EV_RESCUE, EV_SETTLE, EV_TAG,
                  AnchorProof, Coin, Descriptor, Invalid, Node, Params, Tx, TxIn, TxOut, bundle,
                  challenge_payload, commit_leaf, e0_standin, e1_payload, e3_payload, e5_payload,
                  escrow_ev, merkle_branch, op_return, p2pkh, p2wpkh, sign_e0, sign_p2pkh,
@@ -82,9 +87,9 @@ def main(bitcoind):
         version = rpc("getnetworkinfo")["subversion"]
 
         # funding: one coinbase per script, then maturity
-        scripts = [("U_e3", SPK), ("U_rescue", SPK), ("U_e5", PKH)] + \
+        scripts = [("U_e3", SPK), ("U_rescue", SPK), ("U_e5", PKH), ("U_dest", SPK)] + \
                   [(f"carA{i}", e0_standin(CAR_A)) for i in range(4)] + \
-                  [(f"carB{i}", e0_standin(CAR_B)) for i in range(4)]
+                  [(f"carB{i}", e0_standin(CAR_B)) for i in range(5)]
         coins = {}
         for name, spk in scripts:
             bh = rpc("generatetodescriptor", 1, desc(rpc, spk))[0]
@@ -197,9 +202,12 @@ def main(bitcoind):
         sb = with_bundle(tx_b, [(0, EV_COMMIT, e3_payload(0, DEST_B, d_b.commit_h, a_b, (1,)))])
         mine("Bob's E3 spend of U (carrier bundle), creating E", [sb])
         # revision 8: a presenter who forges the carrier prevout misses the anchored leaf
+        # revision 8.5: the challenge pays a 0x13 re-escrow to Alice's destination, with E's settlement height
+        s_e = n.utxos[(sb.txid, 0)].height + p.W
+        rd = Descriptor(d_b.txid, d_b.vout, d_b.amount, d_b.prev_spk, CLASS_R, d_a.dest_spk, d_a.commit_h, s_e)
         wf = escrow_ev(EV_CHALLENGE, challenge_payload(d_b, tx_a, d_a, [(car("carA2")[1] * 2, e0_standin(CAR_A))], a_a, (1,)))
         try:
-            n.validate(Tx([TxIn(sb.txid, 0, witness=[wf])], [TxOut(d_b.amount, DEST_A)]), n.height + 1)
+            n.validate(Tx([TxIn(sb.txid, 0, witness=[wf])], [TxOut(d_b.amount, rd.spk())]), n.height + 1)
             fr = "accepted"
         except Invalid as e:
             fr = f"rejected: {e}"
@@ -207,8 +215,24 @@ def main(bitcoind):
                         "unmodified_core": "not submitted"})
         print(f"{'forged carrier prevout in a challenge (not mined)':58} new rules: {fr}")
         w = escrow_ev(EV_CHALLENGE, challenge_payload(d_b, tx_a, d_a, [(car("carA2")[1], e0_standin(CAR_A))], a_a, (1,)))
-        ch = Tx([TxIn(sb.txid, 0, witness=[w])], [TxOut(d_b.amount, DEST_A)])
-        mine("Alice's E3 challenge spending E", [ch])
+        ch = Tx([TxIn(sb.txid, 0, witness=[w])], [TxOut(d_b.amount, rd.spk())])
+        mine("Alice's E3 challenge spending E, paying a re-escrow (8.5)", [ch])
+
+        # 3b. revision 8.5: the re-escrow settles to Alice at E's settlement height, not before
+        while rpc("getblockcount") < s_e - 2:
+            rpc("generatetodescriptor", 1, desc(rpc, b"\x51"))
+        sr = Tx([TxIn(ch.txid, 0, witness=[escrow_ev(EV_SETTLE, varbytes(rd.ser()))])], [TxOut(rd.amount, rd.dest_spk)])
+        sync_headers()
+        try:
+            n.validate(sr, n.height + 1)
+            early = "accepted"
+        except Invalid as e:
+            early = f"rejected: {e}"
+        results.append({"step": "re-escrow settled one block early (not mined)", "new_rules": early,
+                        "unmodified_core": "not submitted"})
+        print(f"{'re-escrow settled one block early (not mined)':58} new rules: {early}")
+        rpc("generatetodescriptor", 1, desc(rpc, b"\x51"))
+        mine("settlement of the re-escrow at E's settlement height (8.5)", [sr])
 
         # 4. E5 theft of a legacy P2PKH coin, then settlement after W
         t5, d5 = escrowing("U_e5", CLASS_E5, DEST_B, 0, "carB2")
@@ -221,6 +245,7 @@ def main(bitcoind):
                 [TxOut(d5.amount, DEST_B)])
         mine("settlement of the E5 escrow after W", [st])
 
+
         # 5. the pre-trigger rescue, broadcast after the trigger with its E1 bundle
         mine("pre-trigger rescue broadcast after T (E1 bundle)",
              [with_bundle(rescue, [(0, EV_RESCUE, e1_payload(a_r, (1,)))])])
@@ -232,6 +257,13 @@ def main(bitcoind):
         un = Tx([TxIn(*cop)], [TxOut(5_000, fake.spk()), TxOut(camt - 6_000, cspk)])
         sign_e0(un, 0, CAR_B, [(camt, cspk)])
         mine("unnamed escrow-form output, carrier-only (revision 8.4)", [un])
+
+        # 7. revision 8.5.1: an E5 escrow whose destination has escrow form. The new rules reject
+        # it (DESC.DEST_ESCROW_FORM); an unmodified node accepts it, so the rule only tightens.
+        bad_dest = Descriptor(b"\x08" * 32, 0, 5_000, SPK, CLASS_E5, DEST_B, 0).spk()
+        t7, _ = escrowing("U_dest", CLASS_E5, bad_dest, 0, "carB4")
+        t7 = with_bundle(t7, [(0, EV_NONE, e5_payload(0, bad_dest))])
+        mine("E5 escrow whose destination has escrow form (8.5.1)", [t7])
     finally:
         try:
             rpc("stop")
