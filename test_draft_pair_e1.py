@@ -807,3 +807,122 @@ def test_a_direct_pair_to_an_escrow_form_output_is_refused():
     tx, coins, cidx = batch(tpl, keep=(0,))
     with pytest.raises(Invalid, match="E1 evidence: no escrow outputs"):
         ch.mine([pairs_bundle(tx, cidx, proofs, (0,))])
+
+
+# ================================================================== v2.5: after Faycal's notes (Delving 3637/27)
+
+def test_an_assemblers_whole_transaction_leaf_around_an_owners_pair_is_refused():
+    """Faycal's attack: the assembler holds owner 1's 0x83 pair before T and anchors a whole-
+    transaction leaf of its own (the owner's out_i as fake carrier change, and U's amount to
+    itself). Before revision 8.5.2 the challenge paid the assembler 50,000. U must now be signed
+    SIGHASH_ALL in whole-transaction evidence, and the fake carrier's signature fails too."""
+    from es8 import EV_CHALLENGE, challenge_payload, commit_leaf
+    owner_pq = e0_standin(PrivateKey(b"\x44" * 32))
+    attacker = b"\x00\x14" + b"\xaa" * 20
+    ch = pair_chain()
+    ch.mine_to(10)
+    tpl = pair_template(dests=(owner_pq, DEST_A, DEST_A))
+    c = Tx([TxIn(*US[0], script_sig=tpl.vin[0].script_sig), TxIn(b"\x99" * 32, 0, witness=[b"\x00" * 64])],
+           [tpl.vout[0], TxOut(V, attacker)])
+    other = [(V, owner_pq)]
+    a = ch.anchor([commit_leaf(c, [(V, S1)] + other, (0,))])[0]
+    ch.mine_to(PT.T)
+    t, d = thief_e5(ch, 0)
+    steal = Tx([TxIn(t.txid, 0, witness=[escrow_ev(EV_CHALLENGE, challenge_payload(d, c, None, other, a, (0,)))])],
+               [TxOut(V, attacker)])
+    with pytest.raises(Invalid, match="U must be signed SIGHASH_ALL"):
+        ch.mine([steal])
+
+
+def to_high_s(der: bytes) -> bytes:
+    r, s = es8.der_rs(der)
+    s = es8.SECP_N - s
+
+    def enc(v):
+        b = v.to_bytes((v.bit_length() + 7) // 8, "big")
+        return b"\x02" + bytes([len(b) + (b[0] >= 0x80)]) + (b"\x00" if b[0] >= 0x80 else b"") + b
+    body = enc(r) + enc(s)
+    return b"\x30" + bytes([len(body)]) + body
+
+
+def high_s_scriptsig(ss: bytes) -> bytes:
+    sig = ss[1:1 + ss[0]]
+    hi = to_high_s(sig[:-1]) + sig[-1:]
+    return bytes([len(hi)]) + hi + ss[1 + ss[0]:]
+
+
+def test_an_ordinary_p2pk_spend_with_a_high_s_signature_is_accepted():
+    """v2.5: Bitcoin's consensus accepts a high S in a legacy input; the prototype now does too."""
+    ch = pair_chain()
+    t = early_spend(0)
+    t.vin[0].script_sig = high_s_scriptsig(t.vin[0].script_sig)
+    assert es8.der_rs(t.vin[0].script_sig[1:-1])[1] > es8.SECP_N // 2
+    ch.mine([t])
+
+
+def test_a_direct_pair_with_a_high_s_signature_is_refused():
+    """v2.5: low S is part of the evidence form, in both uses, so implementations whose verifiers
+    differ on high S cannot split on a pair."""
+    ch = pair_chain()
+    ch.mine_to(10)
+    tpl = pair_template()
+    tpl.vin[0].script_sig = high_s_scriptsig(tpl.vin[0].script_sig)
+    proofs = anchored_pairs(ch, tpl)
+    ch.mine_to(PT.T - 1)
+    tx, coins, cidx = batch(tpl, keep=(0,))
+    with pytest.raises(Invalid, match="must have low S"):
+        ch.mine([pairs_bundle(tx, cidx, proofs, (0,))])
+
+
+def test_a_pair_challenge_with_a_high_s_signature_is_refused():
+    ch = pair_chain()
+    ch.mine_to(10)
+    ss = high_s_scriptsig(signed_pair_at(0))
+    a = anchored_at(ch, 0, ss)
+    ch.mine_to(PT.T)
+    t, d = thief_e5(ch, 0)
+    with pytest.raises(Invalid, match="must have low S"):
+        ch.mine([challenge_with(ch, t, d, 0, ss, a)])
+
+
+def test_a_direct_pair_and_a_challenge_cannot_share_an_output():
+    """v2.4 forbids it (a direct pair's output is removed before matching); this pins it. Owner 1
+    spends directly and owner 3's pair challenges a thief's escrow; both sign (49,000, DEST_A). One
+    such output is refused, two are valid."""
+    ch, tpl, proofs = pair_setup()
+    ch.mine()
+    t, d = thief_e5(ch, 2)
+    w = pair_challenge(t, d, tpl, 2, proofs[2]).vin[0].witness
+
+    def build(extra):
+        tx, coins, cidx = batch(tpl, keep=(0,))
+        tx.vin.append(TxIn(t.txid, 0, witness=list(w)))
+        tx.vout.extend(extra)
+        coins = coins + [(V, d.spk())]
+        resign_carriers(tx, coins)
+        return pairs_bundle(tx, cidx, proofs, (0,))
+    with pytest.raises(Invalid, match="output fixed by evidence is missing"):
+        ch.node.validate(build([]), ch.h + 1)
+    ch.mine([build([TxOut(V - 1_000, DEST_A)])])
+    assert paid(ch) == 2
+
+
+def test_the_block_budget_for_pair_challenges():
+    """v2.5: a block's 0x12 challenges may hash at most pair_blank_budget blank outputs in all
+    (80,000 by default; 5 here). Two challenges at position 3 need 6: refused in one block,
+    valid in two."""
+    from dataclasses import replace
+    ch = chain(coins=tuple((US[j], V, SPKS[j]) for j in range(3)), p=replace(PT, pair_blank_budget=5))
+    ch.mine_to(10)
+    ss1 = signed_pair_at(3)
+    ss2 = signed_pair_at(3, key=K2, spk=S2, u=U2)
+    a1, a2 = anchored_at(ch, 3, ss1), anchored_at(ch, 3, ss2, u=U2, spk=S2)
+    ch.mine_to(PT.T)
+    t1, d1 = thief_e5(ch, 0)
+    t2, d2 = thief_e5(ch, 1)
+    c1, c2 = challenge_with(ch, t1, d1, 3, ss1, a1), challenge_with(ch, t2, d2, 3, ss2, a2)
+    with pytest.raises(Invalid, match="blank-output budget"):
+        ch.mine([c1, c2])
+    ch.mine([c1])
+    ch.mine([c2])
+    assert paid(ch) == 2

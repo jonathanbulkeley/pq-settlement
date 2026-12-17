@@ -192,6 +192,32 @@ def scenarios():
     tx, _, c = P.batch(tpl, keep=(0, 1, 2), spks=P.ENC_SPKS)
     assert r.attempt("three pairs, one of each key encoding", P.pairs_bundle(tx, c, proofs, (0, 1, 2)))
     S.append(r.out)
+
+    # ---------------------------------------------------------------- v2.5: after Faycal's notes (3637/27)
+    ch = P.pair_chain()
+    r = Rec("pair: low S, and an owner's pair inside an assembler's whole-transaction leaf (v2.5)", ch,
+            "low S is part of the evidence form; whole-transaction evidence needs U signed SIGHASH_ALL (revision 8.5.2)")
+    ch.mine_to(10)
+    hs = P.pair_template()
+    hs.vin[0].script_sig = P.high_s_scriptsig(hs.vin[0].script_sig)
+    hs_proofs = P.anchored_pairs(ch, hs)
+    owner_pq = e0_standin(P.PrivateKey(b"\x44" * 32))
+    attacker = b"\x00\x14" + b"\xaa" * 20
+    tpl5 = P.pair_template(dests=(owner_pq, T.DEST_A, T.DEST_A))
+    c5 = Tx([TxIn(*P.US[0], script_sig=tpl5.vin[0].script_sig), TxIn(b"\x99" * 32, 0, witness=[b"\x00" * 64])],
+            [tpl5.vout[0], TxOut(P.V, attacker)])
+    other5 = [(P.V, owner_pq)]
+    a5 = ch.anchor([P.es8.commit_leaf(c5, [(P.V, P.S1)] + other5, (0,))])[0]
+    ch.mine_to(P.PT.T - 1)
+    tx, _, c = P.batch(hs, keep=(0,))
+    r.attempt("a direct pair whose signature has a high S", P.pairs_bundle(tx, c, hs_proofs, (0,)), single=True)
+    ch.mine()
+    t5, d5 = P.thief_e5(ch, 1)
+    t5b, d5b = P.thief_e5(ch, 0)
+    r.attempt("the assembler's challenge: owner 1's 0x83 pair in a whole-transaction leaf, paying itself",
+              Tx([TxIn(t5b.txid, 0, witness=[P.escrow_ev(P.es8.EV_CHALLENGE,
+                  P.es8.challenge_payload(d5b, c5, None, other5, a5, (0,)))])], [TxOut(P.V, attacker)]))
+    S.append(r.out)
     return S
 
 
@@ -215,7 +241,7 @@ def statics():
 
 
 def run():
-    return {"spec": "ES8 §19 draft (per-pair E1), v2.4; not part of revision 8.5",
+    return {"spec": "ES8 §19 draft (per-pair E1), v2.5; not part of revision 8.5",
             "keys": {"owner_privkeys": ["41" * 32, "42" * 32, "43" * 32], "carrier_A_privkey": "aa" * 32,
                      "carrier_B_privkey": "bb" * 32},
             "scenarios": scenarios(), **statics()}

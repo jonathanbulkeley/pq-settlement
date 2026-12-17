@@ -411,6 +411,9 @@ def pair_scriptsig(ss: bytes, prev_spk: bytes):
         raise Invalid("p2pkh: wrong key or sighash type")
     if sig[-1:] != b"\x83":
         raise Invalid("pair evidence: signature must be SINGLE|ANYONECANPAY")
+    rs = der_rs(sig[:-1])                 # v2.5: low S, so a challenge and a direct spend agree
+    if rs is not None and rs[1] > SECP_N // 2:
+        raise Invalid("pair evidence: signature must have low S")
     return sig, pub
 
 
@@ -849,6 +852,29 @@ def script_push(r: "Reader") -> bytes:
     raise Invalid("prototype: scriptSig opcode outside the push subset")
 
 
+def der_rs(sig: bytes):
+    """Strict DER (BIP66) r and s, or None if the encoding is not strict DER."""
+    from secp import _parse_der
+    try:
+        return _parse_der(sig)
+    except Exception:
+        return None
+
+
+def der_low_s(sig: bytes) -> bytes:
+    """§19 v2.5: Bitcoin's consensus accepts a high S in a legacy input (LOW_S is relay policy);
+    libsecp256k1 does not, so normalise S before verifying, as Core does. Not strict DER: unchanged."""
+    rs = der_rs(sig)
+    if rs is None or rs[1] <= SECP_N // 2:
+        return sig
+
+    def enc(v):
+        b = v.to_bytes((v.bit_length() + 7) // 8, "big")
+        return b"\x02" + bytes([len(b) + (b[0] >= 0x80)]) + (b"\x00" if b[0] >= 0x80 else b"") + b
+    body = enc(rs[0]) + enc(SECP_N - rs[1])
+    return b"\x30" + bytes([len(body)]) + body
+
+
 def verify_p2pkh(tx: "Tx", idx: int, spk: bytes, witness: list):
     if witness:
         raise Invalid("p2pkh: unexpected witness")
@@ -859,7 +885,7 @@ def verify_p2pkh(tx: "Tx", idx: int, spk: bytes, witness: list):
     if hash160(pub) != spk[3:23] or sig[-1:] not in LEGACY_HT:
         raise Invalid("p2pkh: wrong key or sighash type")
     try:
-        ok = PublicKey(pub).verify(sig[:-1], legacy_sighash(tx, idx, spk, sig[-1]), hasher=None)
+        ok = PublicKey(pub).verify(der_low_s(sig[:-1]), legacy_sighash(tx, idx, spk, sig[-1]), hasher=None)
     except Exception:
         ok = False
     if not ok:
@@ -891,7 +917,7 @@ def verify_p2pk(tx: "Tx", idx: int, spk: bytes, witness: list):
     if sig[-1:] not in LEGACY_HT:
         raise Invalid("p2pk: wrong sighash type")
     try:
-        ok = PublicKey(spk[1:-1]).verify(sig[:-1], legacy_sighash(tx, idx, spk, sig[-1]), hasher=None)
+        ok = PublicKey(spk[1:-1]).verify(der_low_s(sig[:-1]), legacy_sighash(tx, idx, spk, sig[-1]), hasher=None)
     except Exception:
         ok = False
     if not ok:
@@ -924,8 +950,7 @@ def u_hash_type(tx: "Tx", idx: int, spk: bytes) -> int:
             w.pop()
         return 0x01 if len(w[0]) == 64 else w[0][64]          # 64 bytes is SIGHASH_DEFAULT (ALL)
     if is_p2pk(spk) or is_p2pkh(spk):
-        r = Reader(tx.vin[idx].script_sig)
-        return r.take(r.take(1)[0])[-1]
+        return script_push(Reader(tx.vin[idx].script_sig))[-1]   # §19 v2.3: OP_PUSHDATA as Bitcoin reads it
     if is_p2wpkh(spk):
         return tx.vin[idx].witness[0][-1]
     return 0x01                                                # P2WSH: CHECKSIG accepts ALL only
@@ -1065,6 +1090,8 @@ REASONS = {
     "pair challenge: a P2PK or P2PKH input has no witness": "PAIR.WITNESS",
     "pair evidence: signature must be SINGLE|ANYONECANPAY": "PAIR.SIGHASH",
     "pair evidence: scriptSig must be direct pushes": "PAIR.SCRIPTSIG",
+    "block: per-pair challenges exceed the blank-output budget": "PAIR.BLOCK_BUDGET",
+    "pair evidence: signature must have low S": "PAIR.HIGH_S",
     "pair: its signed output exceeds U's amount": "PAIR.OUTPUT_EXCEEDS",
     "E3 commitment anchored before the trigger (use E1)": "CLASS.E3_BEFORE_T",
     "E3 commitment anchored above the declared bound": "CLASS.E3_ABOVE_BOUND",
@@ -1106,6 +1133,7 @@ class Params:
     W: int = 20
     k: int = 20
     d: int = 0
+    pair_blank_budget: int = 80_000   # §19 v2.5: blank outputs hashed by 0x12 challenges, per block
 
 
 @dataclass
@@ -1133,11 +1161,11 @@ class SoftForkViolation(Exception):
 
 class Node:
     """Consensus state is the UTXO set and headers (merkle root, canary flag), nothing else."""
-    __slots__ = ("p", "utxos", "headers", "height", "check_legacy")
+    __slots__ = ("p", "utxos", "headers", "height", "check_legacy", "_blanks")
 
     def __init__(self, p: Params = Params(), check_legacy: bool = True):
         self.p, self.utxos, self.headers, self.height = p, {}, {}, -1
-        self.check_legacy = check_legacy
+        self.check_legacy, self._blanks = check_legacy, 0
 
     def trigger(self) -> Optional[int]:
         if self.p.T is not None:
@@ -1162,6 +1190,7 @@ class Node:
             raise Invalid("anchor: merkle path does not reach the header")
 
     def validate(self, tx: Tx, h: int) -> int:
+        self._blanks = 0                  # §19 v2.5: blank outputs this transaction's 0x12 challenges hash
         p, T = self.p, self.trigger()
         after_T = T is not None and h >= T
         seen, prevouts = set(), []
@@ -1378,6 +1407,7 @@ class Node:
             raise Invalid("pair rescue: P2PK or P2PKH inputs only")
         if idx > MAX_PAIR_INDEX:
             raise Invalid("pair challenge: position beyond any possible transaction")
+        self._blanks += idx               # v2.5: counted against the block's budget (apply_block)
         if wit:
             raise Invalid("pair challenge: a P2PK or P2PKH input has no witness")
         sig, pub = pair_scriptsig(ss, d.prev_spk)
@@ -1402,8 +1432,12 @@ class Node:
         saved = (dict(self.utxos), dict(self.headers))
         self.headers[h] = (b.root, b.canary)
         try:
+            blanks = 0
             for t in b.txs:
                 self.validate(t, h)
+                blanks += self._blanks
+                if blanks > self.p.pair_blank_budget:   # §19 v2.5
+                    raise Invalid("block: per-pair challenges exceed the blank-output budget")
                 for i in t.vin:
                     del self.utxos[(i.txid, i.vout)]
                 for j, o in enumerate(t.vout):

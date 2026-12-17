@@ -72,7 +72,7 @@ M = {
     "8.5.2: U signed ALL in a challenge": ('        require_u_all(c, uj, d.prev_spk)                      # 8.5.2', '        pass'),
     "8.5.1: escrow entry D_s not escrow form": ('                if is_escrow(dest):', '                if False:'),
     "8.5.1: E3 challenge CD's D_s not escrow form": ('            if is_escrow(cd.dest_spk):', '            if False:'),
-    "P2PK signature checked": ('        ok = PublicKey(spk[1:-1]).verify(sig[:-1], legacy_sighash(tx, idx, spk, sig[-1]), hasher=None)', '        ok = True'),
+    "P2PK signature checked": ('        ok = PublicKey(spk[1:-1]).verify(der_low_s(sig[:-1]), legacy_sighash(tx, idx, spk, sig[-1]), hasher=None)', '        ok = True'),
     "P2PK sighash type checked": ('    if sig[-1:] not in LEGACY_HT:\n        raise Invalid("p2pk: wrong sighash type")', '    pass'),
     "8.5 settlement height in the hash": ('+ (u32(self.settle_h) if self.cls == CLASS_R else b""))', '+ b"")'),
     # DRAFT: per-pair E1 (branch A, for review)
@@ -96,6 +96,9 @@ M = {
     "pair: challenge output not escrow form": ('if is_escrow(ospk):', 'if False:'),
     "pair: challenge output within the escrow": ('if ov > d.amount:', 'if False:'),
     "pair: challenge within the window": ('if s <= h:  # pair', 'if False:'),
+    "v2.5: pair evidence has a low S": ('    if rs is not None and rs[1] > SECP_N // 2:', '    if False:'),
+    "v2.5: a legacy verifier normalises S": ('        ok = PublicKey(spk[1:-1]).verify(der_low_s(sig[:-1])', '        ok = PublicKey(spk[1:-1]).verify((sig[:-1])'),
+    "v2.5: the block's blank-output budget": ('                if blanks > self.p.pair_blank_budget:   # §19 v2.5', '                if False:'),
     "v2.4: a direct pair's output is not escrow form": ('if is_escrow(dspk):', 'if False:'),
     "v2.4: a direct pair's output within U's amount": ('if dv > amount:', 'if False:'),
     "v2.4: a direct pair's surplus is fee": ('pair_out.append(idx)', 'free_in += amount'),
