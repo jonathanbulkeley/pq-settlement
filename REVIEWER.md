@@ -52,7 +52,7 @@ review, not a proposal ready for deployment.
   whose names begin `8.5`.
 - A second implementation in Go, written from `ES8.md` and `VECTORS.md` alone, reproduced every
   revision 8.4 vector, and after an update from the 8.5.2 text reproduces every 8.5.2 vector;
-  on this branch it also implements §19 v2.5 and reproduces its 37 pair attempts (v2.5.1). Over three
+  on this branch it also implements §19 v2.5.1 and reproduces its 37 pair attempts. Over three
   rounds of mutated transactions (about 123,000), the two implementations agree on every
   valid/invalid outcome and every fee (`DIFFERENTIAL.md`).
 
