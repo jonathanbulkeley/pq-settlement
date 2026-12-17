@@ -15,7 +15,7 @@ the hash-based signature work under way.
 
 ## Revision 8.5 (draft, 9 December 2026)
 
-Revision 8.5 fixes a flaw found on 8 December 2026: under 8.4.5 a spender could challenge his own escrow with his own post-trigger commitment and settle in the next block, which defeated pre-trigger evidence and lower declared bounds. In 8.5 such a challenge moves the coins into a new escrow that ends at the same height (`ES8.md` §8–§9). The Python model and prototype implement 8.5: 240 tests, every rule mutation caught (33 and 63), 29 vector scenarios replayed with no mismatches; an outside reviewer reproduced the tests and vectors. An independent Go implementation, written from the specification alone, now reproduces revision 8.5.2. It is on the branch `draft/per-pair-e1` (commit `fc36759`), in `independent_go/`, because it also implements the per-pair draft (§19); the copy in this branch's `independent_go/` is still the revision 8.4 one and will be replaced when §19 is merged. **Not yet done for 8.5:** the real-node check against an unmodified Bitcoin Core node (`realnode_results.json` is from 8.4). 8.5 is not frozen until it passes.
+Revision 8.5 fixes a flaw found on 8 December 2026: under 8.4.5 a spender could challenge his own escrow with his own post-trigger commitment and settle in the next block, which defeated pre-trigger evidence and lower declared bounds. In 8.5 such a challenge moves the coins into a new escrow that ends at the same height (`ES8.md` §8–§9). The Python model and prototype implement 8.5: 240 tests, every rule mutation caught (33 and 63), 29 vector scenarios replayed with no mismatches; an outside reviewer reproduced the tests and vectors. An independent Go implementation, written from the specification alone, now reproduces revision 8.5.2. It is on the branch `draft/per-pair-e1` (commit `fc36759`), in `independent_go/`, because it also implements the per-pair draft (§19); the copy in this branch's `independent_go/` is still the revision 8.4 one and will be replaced when §19 is merged. The real-node check against an unmodified Bitcoin Core v32.1 node was repeated for 8.5.2 on 17 December 2026 (`realnode_results.json`, `ES8.md` §13): every transaction the new rules accept, the 8.5 re-escrow and its settlement included, was mined, and the steps the new rules refuse were accepted by the node, so the rules only tighten. Both of 8.5's freeze conditions are now met; it stays a draft until it is frozen.
 
 ## Read in this order
 
@@ -34,7 +34,7 @@ says why. They are kept as a record and are not evidence about the current desig
     pip install pytest
     python3 -m pytest -q test_model_es.py test_es8.py      # 258 passed
     python3 replay_vectors.py                              # 32 scenarios, 83 attempts, 0 mismatches
-    python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (8.4 steps)
+    python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (revision 8.5.2)
     cd independent_go && go run . .                       # second implementation (revision 8.4 here; 8.5.2 on draft/per-pair-e1)
     ./run_all.sh                                           # tests, replay, vector regeneration and both mutation runs
 
@@ -43,7 +43,7 @@ says why. They are kept as a record and are not evidence about the current desig
 | Item | Authoritative version |
 |---|---|
 | Settlement rules | `SPEC_ES.md`, revision 8.5 (draft) |
-| Byte-level rules | `ES8.md`, revision 8.5 (draft; not frozen until the real-node check is repeated) |
+| Byte-level rules | `ES8.md`, revision 8.5 (draft; both freeze conditions met on 17 December 2026) |
 | Vectors | `es8_vectors.json`, labelled 8.5.2, md5 `1a55e6fea145c6256e91f64a3c57c351` (32 scenarios, 83 attempts; the 29 of 8.5 and the one of 8.5.1 unchanged) |
 | Prototype | `es8.py` and `model_es.py`: 258 tests, 68 and 33 rule mutations caught |
 | Second implementation | `independent_go/`: revision 8.4 only: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Revision 8.5.2: the updated implementation on `draft/per-pair-e1` (commit `fc36759`): 83/83 scenario attempts (739 checks, 0 failures) and 47,061 mutated rows of the 8.5.2 vectors with no verdict or fee disagreement (`DIFFERENTIAL.md` there, round 3) |
@@ -68,7 +68,7 @@ elsewhere they use the prototype's model of today's script rules.
 - Every vector is checked against the prototype's model of today's script rules, and selected
   transaction types (an E3 spend and challenge, an E5 theft of a legacy coin and its settlement,
   an E1 rescue, commitment transactions, and an unnamed escrow output) were also run on an
-  unmodified Bitcoin Core v32.1 node on regtest (revision 8.4; to be repeated for 8.5). In every
+  unmodified Bitcoin Core v32.1 node on regtest (revision 8.5.2, repeated on 17 December 2026). In every
   case the new rules only tighten.
 - Not done: an implementation of Phase 4 in Bitcoin Core, Taproot script-path spends,
   the E2 (PACT) class, relay and package-relay policy, and review by people. That last one is

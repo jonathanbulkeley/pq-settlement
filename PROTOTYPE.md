@@ -34,7 +34,7 @@ The abstract model represents a committed transaction as spending U alone; multi
 transactions are tested only in `test_es8.py`.
 
 `realnode_check.py <path to bitcoind>` runs an unmodified Bitcoin Core node on regtest; results
-from v32.1 are in `realnode_results.json`. They are from revision 8.4; the run has not yet been repeated for 8.5.
+from v32.1 are in `realnode_results.json`, from revision 8.5.2 (17 December 2026).
 
 ## Files
 
