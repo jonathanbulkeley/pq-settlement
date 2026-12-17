@@ -1,6 +1,14 @@
-# Draft, for review: escrowed releases with fixed slices (v2.4)
+# Draft, for review: escrowed releases with fixed slices (v2.4.1)
 
 **Status: text only, not implemented.** This draft is not part of revision 8.5. It builds on the held bounded-release draft (`REMAINDER_DRAFT.md`) and on per-pair E1 (ES8 §19 v2.3, on the branch `draft/per-pair-e1`; the §19 text is sent with this draft). Since v2.3 a pair must have the same form in both uses (direct pushes, a 0x83 signature), so any pair that can spend U directly can also challenge every piece of U. It writes down direction (a) from `REMAINDER_DRAFT.md`, using the cap that Faycal calls `L`. Faycal's with-evidence model (`FF-GardenFn/shrincs-plus-research`, `proposal/background/migration/rate-limit/with-evidence`, commit `27f88e4`) found no case in range where `L+` loses more than its expected loss `e`. Bruce (bruce-104) compared `L` with the running-allowance cap `C` in his own model and reached the same preference (Delving 3637).
+
+**Changes in v2.4.1, after a sixth review.** All text, no rule changes:
+
+- §6.2 states the one exception to ES8 §9's "never split": allocation may divide a committed output, while matching still may not.
+- §7 states two reorg consequences: T moving below a whole-transaction anchor, and T moving to or below U's coin height.
+- §11 adds the reviewer's operational cases.
+- §12's §9 entry now includes §6.2.
+- The conditions of the restored guarantee are stated below.
 
 **Changes in v2.4, after a fifth review (17 December 2026).** A whole-transaction E1 rescue can now challenge a piece (§6.2). v2.3 refused it, and the reviewer showed what that cost.
 
@@ -8,7 +16,7 @@
 - Once a release happened, an owner whose evidence was whole-transaction could reach neither U nor any piece.
 - Every ES8 rescue anchored before the per-pair draft is whole-transaction. For those owners, v2.3 was weaker than revision 8.5, where a thief's escrow can be challenged within W.
 
-v2.4 extends the fixed-slice rule from one output to a list of outputs, and E3 against pieces stays refused. Decision 2 in §10 is reversed. §5, §11 and §12 follow.
+v2.4 extends the fixed-slice rule from one output to a list of outputs, and E3 against pieces stays refused. **The restored protection is conditional.** The rescue's anchor must stay below T on the active chain. The piece must exist, meaning every release in its ancestry is valid there. A challenge of a 0x15 escrow must be included before e + W. The evidence must pass revision 8.5.2's checks: U signed SIGHASH\_ALL, and carriers verified. Decision 2 in §10 is reversed. §5, §11 and §12 follow.
 
 **Base (17 December 2026).** This draft now sits on revision 8.5.2 and §19 v2.5. In whole-transaction evidence U must be signed SIGHASH\_ALL, and a committed transaction's carriers must verify against their declared prevouts. Per-pair evidence must have a low S, and a block's 0x12 challenges have a budget. Those rules apply unchanged to challenges of pieces (§6). Each piece's challenge counts its position against the block budget, like any 0x12 challenge.
 
@@ -181,6 +189,8 @@ The allocation then replaces "the committed outputs are the required outputs":
 
 A receives 60 and B receives 30, in two parts, whatever the order of the challenges.
 
+**Splitting is allocation, not matching.** ES8 §9 says outputs "are never merged or split". That rule stays as it is for matching. §6.2 is the one place where a *committed* output is divided, and only when evidence is allocated to a piece. Each piece contributes its own pairs (p\_k, s\_k). From there, §9's exact matching applies unchanged: each required pair matches one distinct output of the challenge transaction, and no required pair is merged or split. So when one transaction challenges two pieces that both pay part of output k to s\_k, it needs two outputs to s\_k, one for each part.
+
 **Wallet guidance.** An output whose range straddles a piece's boundary is paid in parts, one output per piece. Each part is a separate output to the same script, and a part can be too small to relay. A wallet that expects releases should prefer one output per coin, or order its outputs so that a part is unlikely to be small. Per-pair evidence (§6.1) avoids straddling altogether.
 
 ## 7. Reorgs and the trigger
@@ -188,8 +198,9 @@ A receives 60 and B receives 30, in two parts, whatever the order of the challen
 Every condition here is a function of the active chain: U's coin height against T, the heights at which pieces were created, and anchor heights against T. No wallet history enters.
 
 - **T moves above a release's height.** A release carries a bundle (§3.1) or spends a successor that only a post-trigger release can create (§3.2). A release at a height below the new T is therefore invalid, and so is every piece descended from it. The coin is U again.
-- **T moves to or below U's coin height.** U is no longer an original, so it cannot be released (`REL.NOT_PROTECTED`), and it is an ordinary post-trigger coin.
+- **T moves to or below U's coin height.** U is no longer an original, so it cannot be released (`REL.NOT_PROTECTED`). **Every release of U already on the chain becomes invalid, and so does every release escrow and successor descended from it.** U is unspent again on the active chain and follows the ordinary post-trigger rules of revision 8.5.2. A wallet rebuilds its view from the active chain and stops watching pieces whose ancestry is gone.
 - **T moves, but stays below a release.** Periods are aligned to T (§3.4), so a different T moves every period boundary, and every release's period test is recomputed against the active chain's T. A release can pass or fail the test on the new chain while staying after T. Example: P = 10, a successor born at 110 and released at 119. With T = 100 both heights are in period 1, so the release is refused (`REL.PERIOD`). With T = 101 they are in periods 0 and 1, so it is allowed. A release that fails is invalid, and so is every piece descended from it. Its parent is then unspent again, and the evidence reaches it as before.
+- **T moves to or below a whole-transaction rescue's anchor height.** Under ES8 §8 the evidence is then E3, not E1, and E3 against a piece is refused (`REL.SPEND_KIND`). Its challenge of a 0x15 or 0x16 piece is invalid on the active chain, although U's signature is unchanged. The same evidence can still challenge a whole-coin escrow as E3, if it meets E3's rules.
 - **T moves below a pair's anchor height.** The pair is no longer E1 evidence, so it cannot challenge any piece (`PAIR.CHALLENGE_AFTER_T`).
 - **A reorg that removes a release.** Its release escrow and successor disappear with it. A challenge of either becomes invalid, as a challenge of a removed escrow does today (`test_reorg_removing_e_creation_block`). The evidence still reaches U.
 - **A reorg that drops a challenge.** This counts as keeping the challenge out, so the window has to cover the expected reorg depth (§8).
@@ -228,6 +239,7 @@ These become tests and, where they produce a transaction, vectors (`es8_vectors_
 - **Releases.** A release of U and then of each successor until the coin is empty. A release of U signed 0x83, including one that empties the coin with the owner's pair as output i. A P2WPKH or Taproot coin, which is refused as a release and keeps E5 and E3. A release in the coin's birth period, in the next period's first block, and in the last block of a period followed by one in the first block of the next. A release in a block below T. A release whose D\_s has escrow form, for both forms. A release of x = 0, above the cap, and twice in one period. A wrong 0x15 or 0x16 output, a missing successor, a successor when lo + x = V, out\_index = i, and one output named twice. A coin that funds a fee.
 - **Successor signatures.** SIGHASH\_ALL against the wrong key, the wrong hash type, an empty signature, a P2PKH key with the wrong hash, a P2PK release with a key field, and a signature replayed onto another successor of the same coin.
 - **Challenges.** Bruce's example in both orders and with the stale-quote timing. p = 0 pieces. A piece settled before its challenge. Every piece challenged, totalling exactly v. Two pieces challenged in one transaction to the same destination (two outputs needed). A challenge of a 0x15 at e + W (refused) and at e + W − 1. A challenge of a successor long after T.
+- **Operational (v2.4.1).** A straddling output split into two very small payments. A piece that pays nothing. Several pieces producing identical (value, script) pairs, which need distinct outputs. Several pieces challenged in one transaction. A whole-transaction challenge and a per-pair challenge against different pieces in the same transaction, sharing one required-output list. A reorg that moves T below a whole-transaction anchor, for a 0x15 piece and for a 0x16 piece. A reorg that moves T to or below U's height after releases, with every piece gone.
 - **Whole-transaction E1 against pieces (v2.4).** The §6.2 example in every order of challenges. One output, matching §6.1. An output straddling two pieces, paid in two parts. A piece whose share is all fee (no pairs). A committed total above V, which is refused. A whole-transaction rescue and a per-pair challenge against different pieces of one coin. An E1 leaf anchored by a holder with a relabelled change list, refused by revision 8.5.2. U signed other than ALL, which is refused.
 - **Refused spends.** 0x10 with E3 evidence against either class, 0x11 against a successor, 0x14 against a release escrow, and E3 against either class.
 - **Reorgs.** T moving above a release, T moving to or below U's height, T moving below the pair's anchor, a removed release with a pending challenge, and a dropped challenge re-included. T moving but staying below every release: once when the period comparison is unchanged, once when it fails for U's first release, and once when it fails for a successor's release. A release that fails its period test after a reorg, with a later release descended from it, where both are rejected. A release re-included at a different height after a reorg, with its period recomputed.
@@ -246,7 +258,7 @@ This draft stays separate while it is experimental. Merging it changes the follo
   - For an original, an E5 or E3 entry is refused (`REL.PROTECTED`). Only E1, per-pair E1 or a release is accepted.
   - A release entry follows §3.1 and §3.3: SIGHASH\_ALL, h ≥ T, the period test of §3.4, the two named outputs, and no fee from the coin.
 - **§8.** Spending a 0x15 or 0x16 piece follows the table in §5. A 0x14 release follows §3.2 and §3.3. An E1 challenge 0x10 against a piece allocates by §6.2, and E3 against a piece is refused.
-- **§9.** The outputs that a release names are removed before matching, like bundle-named escrow outputs. A challenge of a piece contributes (p, out\_i's scriptPubKey), or nothing when p is 0 (§6).
+- **§9.** The outputs that a release names are removed before matching, like bundle-named escrow outputs. A per-pair challenge of a piece contributes (p, out\_i's scriptPubKey), or nothing when p is 0 (§6.1). A whole-transaction E1 challenge of a piece contributes (p\_k, s\_k) for each committed output with p\_k > 0, in output order (§6.2). The rule "outputs are never merged or split" gains its exception for allocation, as stated in §6.2; matching is unchanged.
 - **§16.** The acceptance list gains the scenarios of §11.
 - **§17.** The `REL.*` and `DESC.SLICE_RANGE` reasons of §9.
 - **§19.** The challenge-height sentence changes as given in §6.
