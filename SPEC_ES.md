@@ -39,7 +39,7 @@ Every elliptic-curve input of a transaction mined at or after the trigger T is c
 | E5 | None | Escrowed until its settlement height, W blocks after it confirms | E1, E2, or an E3 commitment whose declared bound is at least k blocks below the escrow's height |
 | Re-escrow (0x13, revision 8.5) | Created by an E3 challenge, not by a spend of U | Escrowed until the settlement height of the escrow it replaced | E1 or E2 evidence, or an E3 commitment with a strictly lower declared bound |
 
-A seed proof ("Tier 4") is excluded until it is specified.
+A seed proof ("Tier 4") is excluded until it is specified. Its candidate form is a proof of knowledge of a hash preimage behind the private key, such as a minikey or a seed; where it would rank, how a challenge would carry it, and what verification budget it needs are open (ES8 §15).
 
 ## Rules
 
