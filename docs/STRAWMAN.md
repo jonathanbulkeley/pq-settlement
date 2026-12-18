@@ -177,15 +177,17 @@ The base proposal takes no position on which, if any, of these to adopt.
 
 This strawman never makes a coin unspendable by rule. Its last resort is that coins nobody defends settle to whoever can sign for them, which in practice may mean a quantum attacker. That is a real cost, and this section argues that it is the right one for Bitcoin.
 
-**What the market evidence below is for.** This decision rests on validity, neutrality and keeping consensus simple, under the principle "Network health, not price". The comparisons with gold, retail theft and crypto hacks, and the December 2026 sell-off, answer one objection: that letting undefended coins be taken would crash the price. They show that the objection does not hold. They are not the reason for the design, and the design would be the same if they pointed the other way.
+**What the market evidence below is for.** This decision rests on validity, neutrality and keeping consensus simple, under the principle "Network health, not price". The comparisons with gold, retail theft and crypto hacks, and the December 2026 sell-off, answer one objection: that letting undefended coins be taken would crash the price. They show that the objection does not hold. They are not the reason for the design, and the design would be the same if they pointed the other way. Their figures are dated where they appear, mostly to early December 2026, and illustrate the argument rather than track the market.
 
 **What counts as a freeze.** A freeze is any rule under which a spend that satisfies its script never settles. A challenge window is not a freeze: every legacy spend settles after a fixed delay, either to the spender or to someone holding older evidence. This strawman uses delays; it never uses freezes.
+
+**Independent of the destination.** How legacy coins are treated is a separate question from which post-quantum output type is adopted. The settlement rules can use either current proposal, Waystone or Hashcover, as the carrier, provided the chosen type supplies the carrier interface ES8 requires (an unsigned witness slot large enough for the bundle, and a SHRINCS check). They do not depend on Waystone's `bc1z` prefix or on any address-level line between new and legacy outputs. Choosing either destination neither requires a freeze nor rules one out.
 
 ### The principle: validity, not ownership
 
 Bitcoin's consensus rules decide whether a spend is valid. They have never decided who owns a coin, and a signature that satisfies the script has always been final, whoever produced it. A freeze changes that. It asks the protocol to judge that a class of coins no longer belongs to whoever can sign for them, and to enforce that judgement against coins whose owners may still be alive. Once a social decision can make coins unspendable, the same tool is available for the next decision.
 
-A freeze also cannot tell owners from attackers. An owner of an exposed key who never prepared looks exactly like a quantum attacker spending the same coin: both present a valid signature and no other evidence. A freeze therefore guarantees the loss that theft only threatens. An owner who returns after the deadline loses the coins for certain, whereas under this strawman that owner can still spend them, and loses them only if an attacker gets there first.
+A freeze cannot tell most owners from attackers. An owner of an exposed key who has neither prepared nor kept independently verifiable evidence looks exactly like a quantum attacker spending the same coin: both present a valid signature and nothing more. There are important exceptions. Some owners can prove knowledge of a secret behind their key that an attacker cannot recover from the public key, such as a hardened BIP-32 parent key or the preimage of a Casascius minikey. Others may have committed evidence of control before the trigger, as with PACTs. Freeze-and-recover proposals, BIP-361 among them, aim to use such knowledge asymmetries to give genuine holders a recovery path, and for coins covered by a sound, applicable proof that is a real answer. Corresponding proofs could also serve as challenge evidence under this strawman, without freezing the coins; their exact forms and verification rules remain open (see the cost of zero-knowledge challenges under open questions). How much of the exposed supply such proofs would cover is unknown. For an owner with neither a qualifying secret nor other pre-trigger evidence, a freeze guarantees the loss that theft only threatens: if that owner returns after the deadline the coins are lost for certain, whereas under this strawman a validly signed spend can still settle, and is lost only if an attacker gets there first.
 
 BIP-361 takes the opposite view: it freezes exposed coins after a migration period, with a later zero-knowledge proof of the seed to recover some of them. This strawman shares its aim of protecting owners, but not its means, because the means puts the protocol in the business of deciding ownership.
 
@@ -262,14 +264,6 @@ The quantum residue, spread over the years it would take to recover, falls in th
 | 4.78M worst case (24%) | 4.8% a year | 2.4% a year |
 
 On the dormant floor, the annual rate is about one to two times retail theft and three to ten times today's crypto hacks: losses of a kind that markets already live with, as an estimate rather than a measurement. The comparison shows that markets price a steady rate of theft; it does not claim the rates are equivalent, for the reasons given in objections 6 and 7 below.
-
-### What history shows
-
-Two episodes bound the effect of a sudden release of monetary metal. In 1324 Mansa Musa spent so much gold in Cairo that, according to al-Umari, the mithqal fell from at least 25 dirhams to at most 22, a fall of about 12%, and stayed lower for about twelve years (the duration is disputed). Gold remained money. In the sixteenth century, American silver multiplied Europe's stock of monetised silver by three to three and a half times; inflation over the period was about 1.2% a year. Both shocks were larger relative to their markets than any residue in the table above, and both were absorbed.
-
-### Other systems make the same trade
-
-**Service levels.** Call centres do not try to answer every call at once. The common target is 80% of calls answered within 20 seconds, and the staffing tables show why: in one published example, 21 agents answer 32% of calls within 20 seconds, 23 agents answer 70%, and 33 are needed to meet 80% reliably. Each added agent buys less than the one before. The target is a deliberate trade between cost and service, not a failure. The comparison has a limit, stated here so that it is not used against the argument: a missed call is answered late, whereas an undefended coin may be lost. It supports the design principle, that the last few percent cost the most; the stakes are carried by the arguments above, not by this comparison.
 
 ### Objections
 
@@ -392,15 +386,12 @@ None of that work is evidence about the evidence-graded design; it is evidence a
 - USGS, Mineral Commodity Summaries 2026, gold: https://pubs.usgs.gov/periodicals/mcs2026/mcs2026-gold.pdf
 - Kitco gold spot price, 5 December 2026: https://www.kitco.com/charts/gold
 - National Geographic, sunken precious metals estimate: https://www.nationalgeographic.com/history/article/how-do-we-find-shipwrecks-and-who-owns-them
-- Al-Umari on Mansa Musa in Cairo (Levtzion and Hopkins, Corpus of Early Arabic Sources, pp. 269–273): https://www.bu.edu/africa/outreach/k\_o\_mali/
-- Price revolution: https://en.wikipedia.org/wiki/Price\_revolution and Britannica, prices and inflation: https://www.britannica.com/topic/history-of-Europe/Prices-and-inflation
 - Bitcoin market capitalisation, 4 December 2026: https://cryptobriefing.com/ (via https://alpha-maven.com/news/crypto/bitcoin-market-cap-drops-below-1-trillion-to-roughly-975-billion-crypto-briefing)
 - Dormant coins moved, 3–4 December 2026: https://www.cryptotimes.io/2026/12/04/17-year-old-bitcoin-moves-amid-nsa-quantum-warning-and-price-drop/ and CoinDesk: https://www.coindesk.com/business/2026/12/03/bitcoin-slid-on-a-cryptography-warning-that-never-said-which-systems-were-at-risk
 - DefiLlama hack list, 2025 and 2026 totals (as compiled to 5 December 2026): https://castlelabs.io/research/crypto-hacks
 - Chainalysis, 2025 crypto theft (via The Block): https://www.theblock.co/post/382477/crypto-hack-2025-chainalysis
 - Total crypto market value, December 2026 (Bloomberg): https://news.bgov.com/crypto/bitcoin-rout-deepens-as-ai-quantum-fears-shake-crypto
 - National Retail Federation, 2023 National Retail Security Survey (shrink 2021–2022): https://cdn.nrf.com/research-insights/national-retail-security-survey; share of shrink from theft and stability since 2015: https://www.retaildive.com/news/retail-shrink-theft-changed-little-in-2022-nrf/694844/ and https://www.retaildive.com/news/retailers-crime-problem-numbers/699107
-- Call-centre service levels: Verint, 80/20 definition: https://www.verint.com/blog/managers-guide-to-call-center-service-levels/; staffing table and diminishing returns: https://multichannelmerchant.com/operations/hire-math
 - Adam Back, interview clip on protecting old coins without moving them, December 2026 (posted by @cakemeta, reposted by Adam Back): https://x.com/cakemeta/status/2129806932466667891
 - Phlebas, *A Third Option for Legacy Coins in a Post-Quantum Bitcoin*, bitcoin-dev-moderation, December 2025: https://groups.google.com/g/bitcoin-dev-moderation/c/nedIwLRiFgI
 - shinobimonkey, *Quantum Recovery Of Hashed Address Secured Coins With No Confiscatory Risk*, bitcoindev, July 2026, including conduition's replies on knowledge asymmetries and recoverable and unrecoverable coins: https://groups.google.com/g/bitcoindev/c/gtxpSxgG7E4
