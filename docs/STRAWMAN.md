@@ -222,14 +222,14 @@ Gold has lived with an overhang of unrecovered supply for its whole history, and
 | Resources, including currently uneconomic deposits | 132,110 t, 59% of the stock |
 | Precious metals on the ocean floor (soft estimate) | up to about $60 billion, about 0.2% of gold's value |
 
-For Bitcoin, the residue depends on how much exposed supply migrates. Residue = dormant exposed coins + (exposed − dormant) × (1 − migration). The exposed share is taken from Glassnode (6.04M, May 2026) and bitcoinyears (7.25M, December 2026); dormant exposed coins are about 2.3M.
+For Bitcoin, the residue depends on how much exposed supply migrates. Residue = dormant exposed coins + (exposed − dormant) × (1 − migration). The exposed supply is taken from a preprint's key-level count under the draft BIP 362 standard, 7.24M at 30 November 2026, and from Glassnode's December figures as reported by Crypto Briefing, which fell from 7.27M on 3 December to about 6.36M on 12 December as owners moved coins out of reused addresses. Those endpoints imply a fall of about 0.91M BTC. The article's headline gives a different 30-day figure and its percentages conflict with the endpoints, so only the BTC amounts are used here. The dormant floor is a model assumption of about 2.3M, anchored on a filtered cohort counted at block 950,000, 2.28M BTC in exposed holdings of at least 1 BTC that were never spent or inactive, after removing known operational entities and keeping coins attributed to Satoshi. That cohort is not a census of every dormant exposed coin, and dormant coins are not necessarily lost. These figures measure exposure observable from the ledger. They cannot capture keys disclosed only off-chain, and key-matching methods may miss some on-chain routes, so they are lower bounds on observable exposure. Percentages are of about 20.1M BTC mined.
 
-| Migration of active exposed coins | Exposed 6.04M | Exposed 7.25M |
+| Migration of active exposed coins | Exposed 6.36M (12 Dec) | Exposed 7.24M (30 Nov) |
 | --- | --- | --- |
-| 50% | 4.17M (21%) | 4.78M (24%) |
-| 80% | 3.05M (15%) | 3.29M (16%) |
-| 95% | 2.49M (12%) | 2.55M (13%) |
-| Floor: dormant coins only | 2.3M (11.5%) | 2.3M (11.5%) |
+| 50% | 4.33M (22%) | 4.77M (24%) |
+| 80% | 3.11M (15%) | 3.29M (16%) |
+| 95% | 2.50M (12%) | 2.55M (13%) |
+| Floor: dormant coins only (assumed) | 2.3M (11.5%) | 2.3M (11.5%) |
 
 Two comparisons follow. First, gold's known but unmined reserves, 24–29% of its stock, are about the size of Bitcoin's worst case in the table, and gold is priced with that overhang in full view. Second, the dormant floor of about 11.5% equals roughly seven years of gold mine supply, and it would not arrive in a day.
 
@@ -261,14 +261,14 @@ The quantum residue, spread over the years it would take to recover, falls in th
 | Residue | Over 5 years | Over 10 years |
 | --- | --- | --- |
 | 2.3M dormant floor (11.5%) | 2.3% of supply a year | 1.1% a year |
-| 4.78M worst case (24%) | 4.8% a year | 2.4% a year |
+| 4.77M worst case (24%) | 4.7% a year | 2.4% a year |
 
 On the dormant floor, the annual rate is about one to two times retail theft and three to ten times today's crypto hacks: losses of a kind that markets already live with, as an estimate rather than a measurement. The comparison shows that markets price a steady rate of theft; it does not claim the rates are equivalent, for the reasons given in objections 6 and 7 below.
 
 ### Objections
 
 1. **Confidence, not supply, moves the price.** This is the strongest objection, and December 2026 supports it. On 3 and 4 December, after an NSA call to speed up post-quantum adoption, 61 early miner wallets moved 3,050 BTC after 16 to 17 years of dormancy, to formats that hide their public keys. That was 0.015% of supply, moved by its owners rather than stolen, yet bitcoin fell toward $50,000, a two-year low. Sunken gold does not threaten the gold in a vault; the capability that recovers dormant bitcoin does threaten live coins. The answer is the ring-fence: the market needs to know that every prepared owner is safe, and that only the undefended residue is at risk.
-2. **Some exposed coins belong to living owners.** Only the dormant floor is "lost gold". Coins above it belong to people who have not yet moved, and losing them would be theft from people, not salvage. Phases 1 to 3 exist to shrink that tranche before the trigger, and the migration rows of the table show how much it matters.
+2. **Some exposed coins belong to living owners.** Only the dormant floor is "lost gold". Coins above it belong to people who have not yet moved, and losing them would be theft from people, not salvage. Phases 1 to 3 exist to shrink that tranche before the trigger, and the migration rows of the table show how much it matters. A study of six quantum-risk events from 2024 to 2026, two of them high-attention, found no detectable increase in protective migration of exposed keys after public warnings, and ruled out pooled effects larger than 0.11 percentage points. A wallet-specific vulnerability disclosure did produce a response, raising migration in the affected cohort to about three times its counterfactual, so general warnings did little while information that let holders identify their own exposure changed behaviour. The fall in exposed supply reported for December 2026, about 0.91M BTC in nine days and mostly coins leaving reused addresses, is a separate observation, and it does not yet show that the response will persist.
 3. **The thief's cost falls; salvage costs do not.** Several competing recoverers may each sell before the others do, though this is speculative. That weakens the trickle argument over time, which is why the argument rests on the ring-fence and not on the trickle. Rate limits that are not freezes, such as the proof-of-patience option above or Hourglass's limit on legacy spends per block, remain available to the community.
 4. **Not every actor is economic.** A state that wants to damage Bitcoin is not bound by payback. A freeze would not stop such an actor either: the damage it seeks is to confidence, and a demonstration of capability achieves that whether or not the stolen coins can move.
 5. **Why not freeze only Satoshi's coins?** The same principle applies to the estimated 1.1 million BTC in roughly 22,000 pay-to-public-key outputs attributed to Satoshi (an estimate from mining patterns, not a known fact) as to any other coin. The protocol cannot know whether their owner is alive, and singling out one person's coins by name is the clearest possible case of the protocol deciding ownership. Those coins are also a risk now, not only after a quantum computer arrives. Whoever controls the keys, whether the original miner, an heir or someone who has obtained a backup, can spend them tomorrow, and the market has carried that possibility for about 17 years. Treating them as "friendly" coins that will never move is an assumption nobody can verify. A spend by their rightful holder would be a market event, not theft; a freeze after the trigger would not remove a risk that exists today, and would only add a rule that cannot tell the rightful holder from a thief.
@@ -358,6 +358,8 @@ It was built and tested at length: an executable model, a byte-level validator a
 None of that work is evidence about the evidence-graded design; it is evidence about the earlier one. The study in `docs/FEASIBILITY.md` describes it in full and is kept, marked as superseded; its Core patches are in `baseline_core/`, and the first draft of the replacement is in `docs/history/SETTLEMENT_DRAFT.md`.
 
 ## Sources
+
+- Exposure counts. Key-level count under draft BIP 362, *Do Bitcoin Holders Move Quantum-Exposed Coins? Evidence from Key-Level Exposure and Flows, 2009-2026*, arXiv:2612.26891 (7.24M BTC at 30 November 2026). Glassnode, *Measuring Bitcoin's Quantum-Exposed Supply*, May 2026: https://insights.glassnode.com/measuring-bitcoins-quantum-exposed-supply/ ; its December series (7.27M on 3 December, about 6.36M on 12 December) as reported by Crypto Briefing: https://cryptobriefing.com/bitcoin-quantum-exposed-supply-drops-824000-btc/ . Bitcoin Magazine, *The Quantum Issue: Bitcoin Quantum Exposure at Block 950,000* (2.28M BTC dormant unknown, holdings of at least 1 BTC): https://bitcoinmagazine.com/print/the-quantum-issue-bitcoin-quantum-exposure-at-block-950000 . On warnings and migration, *Public warnings elicit little precaution against Bitcoin's quantum vulnerability*, arXiv:2612.23015.
 
 - Presidio Bitcoin, *Bitcoin and quantum computing*: https://presidiobtc.github.io/bitcoin-quantum/ (read at commit 347147c). It is the source for the P2PK exposure figure and the 4.4-day migration estimate.
 - SHRINCS BIP draft: https://github.com/SHRINCS/shrincs-bip (read at commit ab78e53). It is the source for the SHRINCS signature sizes and the state-handling rules. The sizes used in open question 12 were checked again at commit 9a04e76 (11 December 2026).
