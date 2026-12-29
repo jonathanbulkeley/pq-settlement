@@ -1,6 +1,6 @@
 # ES8 design note: a time-graded settlement share
 
-Design note, 20 December 2026. Not part of the specification: ES8 §15 lists it as an open design question. References are to ES8.md at revision 8.5.2.
+Design note, 20 December 2026. Not part of the specification. The share was considered and not adopted on 29 December 2026, for the reasons recorded with the scenario modelling in docs/UNPROTECTED\_COINS.md (draft 3.2), and ES8 §15 lists it as such. This note is kept as the record of the design and of its reasoning. References are to ES8.md at revision 8.5.2.
 
 ## 1. The objection it answers
 

@@ -1,6 +1,6 @@
 # ES8 design note: a per-block cap on escrow settlements
 
-Design note, 29 December 2026 (draft 4, after five reviews: draft 3 plus the measured distribution in §4; frozen as the current design note). Not part of the specification: ES8 §15 would list it as an open design question. References are to ES8.md at revision 8.5.2.
+Design note, 29 December 2026 (draft 4, after five reviews: draft 3 plus the measured distribution in §4; frozen as the current design note). Not part of the specification: ES8 §15 lists it as an open design question. The position note docs/UNPROTECTED\_COINS.md (draft 3.2) takes option 1 at C = 50 BTC as the form to specify. References are to ES8.md at revision 8.5.2.
 
 ## 1. The gap it closes
 
