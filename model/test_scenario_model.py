@@ -261,6 +261,69 @@ def test_awareness_split_counts():
     assert abs(early - round(0.25 * len(up))) <= 1
 
 
+def test_wallet_sizes_cover_exactly():
+    import random, draft9_studies as d
+    for seed in range(20):
+        sz = d.wallet_sizes(294, random.Random(seed))
+        assert sum(sz) == 294 and min(sz) >= 1 and max(sz) <= 100
+
+
+def test_insured_attacker_beats_owner_who_commits_after_the_break():
+    import draft9_studies as d
+    c = m.Coin(1000.0, "A", strat="e3_prompt"); c.rank = 300; c.own_day = 7.0   # broken at day 3
+    d.resolve_share([c], "insured", 100)
+    assert c.winner == "attacker" and c.kind == "E3" and c.grade_day == 3.0
+
+
+def test_owner_who_commits_before_the_break_beats_insured_attacker():
+    import draft9_studies as d
+    c = m.Coin(1000.0, "A", strat="e3_prompt"); c.rank = 1000; c.own_day = 7.0  # broken at day 10
+    d.resolve_share([c], "insured", 100)
+    assert c.winner == "owner" and c.grade_day == 7.0
+
+
+def test_insured_attacker_takes_unclaimed_coin_at_full_grade():
+    import draft9_studies as d
+    c = m.Coin(1000.0, "B"); c.rank = 0
+    d.resolve_share([c], "insured", 100)
+    assert c.winner == "attacker" and c.kind == "E5" and c.grade_day == d.L_DAYS
+
+
+def test_awareness_never_exceeds_target_and_stays_close():
+    import statistics, draft9_studies as d
+    for corr in ("none", "large_first", "small_first"):
+        for frac in (0.25, 0.5, 0.75):
+            got = []
+            for seed in range(40):
+                coins, up, plan = d.build(frac, corr, seed)
+                a = sum(1 for c in up if plan[id(c)][0])
+                assert a <= round(frac * len(up))
+                got.append(a / len(up))
+            assert statistics.mean(got) > frac - 0.06              # wallet granularity: small_first at 75% averages 70%
+
+
+def test_first_insured_challenge_sets_the_alarm():
+    import draft9_studies as d
+    coins, up, plan = d.build(1.0, "none", 3)
+    alarm = d.visible_alarm(coins, up, plan, "no_ceiling", "insured", 100)
+    first_aware = min(plan[id(c)][1] for c in up if c.rank / 100 < plan[id(c)][1])
+    assert abs(alarm - (first_aware + m.K_DAYS + d.REACT_DAYS)) < 1e-9 and alarm < d.L_DAYS
+
+
+def test_late_insured_challenge_delays_the_alarm():
+    import draft9_studies as d
+    coins, up, plan = d.build(1.0, "none", 3)
+    early = d.visible_alarm(coins, up, plan, "no_ceiling", "insured", 100)
+    late = d.visible_alarm(coins, up, plan, "no_ceiling", "insured_late", 100)
+    assert abs((late - early) - (m.W_DAYS - 1.0 - d.REACT_DAYS)) < 1e-9
+
+
+def test_no_aware_owners_means_alarm_at_the_ramp_end():
+    import draft9_studies as d
+    coins, up, plan = d.build(0.0, "none", 3)
+    assert d.visible_alarm(coins, up, plan, "no_ceiling", "insured", 100) == d.L_DAYS
+
+
 def test_freeze_after_sunset_pays_attacker_nothing():
     cs = [m.Coin(50.0, "B"), m.Coin(50.0, "A", strat="delayed")]
     cs[0].rank, cs[1].rank = 0, 1
