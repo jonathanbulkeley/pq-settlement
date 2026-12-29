@@ -324,6 +324,215 @@ def test_no_aware_owners_means_alarm_at_the_ramp_end():
     assert d.visible_alarm(coins, up, plan, "no_ceiling", "insured", 100) == d.L_DAYS
 
 
+def test_draft10_tail_matches_census_bounds():
+    import draft10_studies as d
+    t = d.tail_sizes()
+    assert abs(sum(t) - 190_000) < 1 and min(t) >= 50 and max(t) <= 3_233.01 and len(t) == 1_500
+
+
+def test_draft10_break_schedule_is_piecewise():
+    import draft10_studies as d
+    assert d.break_day(100, 10) == 10.0                           # slow phase
+    assert d.break_day(14_600, 10) == 1460.0                       # end of four slow years at 10 a day
+    assert d.break_day(14_700, 10) == 1461.0                       # then 100 a day
+    assert d.break_day(0, 0) == 1460.0                             # no attacks before year five
+
+
+def test_draft10_build_counts_and_biggest_first():
+    import draft10_studies as d
+    cs = d.build(0.10)
+    assert len(cs) == 34_900
+    assert sum(1 for c in cs if c.pop == "A") == 1_300 + 150
+    top = min(cs, key=lambda c: c.rank)
+    assert top.amount == max(c.amount for c in cs)
+
+
+def test_draft10_live_owner_beats_slow_attacker_without_share():
+    import draft10_studies as d
+    c = m.Coin(1000.0, "A"); c.own_day = 30.0; c.rank = 100          # broken at day 100 at 1 a day
+    d.resolve_coin(c, "es8_today", "immediate", 1.0)
+    assert c.winner == "owner"
+
+
+def test_draft10_1_tail_count_total_min_max():
+    import draft10_1_studies as d
+    t = d.tail_sizes()
+    assert len(t) == 1_500 and abs(sum(t) - 190_000) < 1e-6
+    assert max(t) == 3_233.0 and min(t) >= 50.0 and sorted(t)[-2] < 3_233.0
+
+
+def test_draft10_1_same_day_settles_in_attack_order():
+    import draft10_1_studies as d
+    def coins():
+        cs = []
+        for r in range(200):                      # 200 same-day escrows, more than 144 blocks
+            c = m.Coin(1_000.0 - r, "B"); c.rank = r; c.winner = "attacker"; c.escrow_day = 0.0; cs.append(c)
+        return list(reversed(cs))                 # list order opposite to break order
+    cs = coins(); d.settle_ordered(cs, 50.0, "attack")
+    first = min(c.settle_day for c in cs)
+    assert all((c.settle_day == first) == (c.rank < 144) for c in cs)
+    cs = coins(); d.settle_ordered(cs, 50.0, "smallest_first")
+    assert all((c.settle_day == first) == (c.rank >= 56) for c in cs)
+
+
+def test_draft10_1_cap_holds_144_outputs_a_day():
+    import draft10_1_studies as d
+    for order in ("attack", "smallest_first"):
+        *_, extra = d.run_es8(0.10, 10.0, "ceiling_50", 5_000, 0, "burst", 50.0, order)
+        assert extra["max_outputs_per_day"] <= m.BPD
+    *_, extra = d.run_es8(0.10, 10.0, "ceiling_50", 5_000, 0, "burst", None)
+    assert extra["max_outputs_per_day"] > m.BPD   # without the cap the burst settles in one day
+
+
+def test_draft10_1_conserves_btc_and_completes_settlement():
+    import draft10_1_studies as d
+    total = sum(c.amount for c in d.build(0.10))
+    for pol, smax, s0, st in (("es8_today", None, 0, "immediate"), ("share_s0_20", 10_000, 2_000, "insured"),
+                              ("ceiling_50", 5_000, 0, "burst")):
+        for cap in (None, 50.0):
+            tot, *_ = d.run_es8(0.10, 10.0, pol, smax, s0, st, cap)
+            assert abs(tot["att"] + tot["own"] + tot["burn"] + tot["unsettled"] - total) < 1e-3
+            assert tot["unsettled"] == 0
+    for pol in ("freeze_sunset_before", "freeze_sunset_after_2y"):
+        tot, *_ = d.run_freeze(0.10, 10.0, pol)
+        assert abs(tot["att"] + tot["own"] + tot["burn"] + tot["unsettled"] - total) < 1e-3
+
+
+def test_draft10_2_population_reconciles_to_census_b4():
+    import draft10_2_studies as d
+    keys = len(d.KEYS) + sum(g["count"] for g in d.REMAINDER)
+    outs = sum(k["n"] for k in d.KEYS) + sum(g["n_out"] for g in d.REMAINDER)
+    btc = sum(k["btc"] for k in d.KEYS) + sum(g["btc"] for g in d.REMAINDER)
+    assert keys == d.B4_KEYS and outs == d.B4_OUTPUTS
+    assert abs(btc - d.B4_BTC) < 0.75                 # 74 bins rounded to 0.01 BTC
+    assert all(k["btc"] >= d.SIM_MIN_BTC for k in d.KEYS) and all(g["mean"] < d.SIM_MIN_BTC for g in d.REMAINDER)
+
+
+def test_draft10_2_top_keys_exact_and_broken_first():
+    import draft10_2_studies as d
+    cs = d.build(0.10)
+    top = sorted(cs, key=lambda c: c.rank)[:3]
+    assert [round(c.amount, 8) for c in top] == [31000.05993416, 7941.0618001, 5075.001345]
+    assert [c.n_out for c in top] == [43, 16, 88]
+    assert sum(1 for c in cs if c.cls == "p2pk" and c.n_out == 1 and abs(c.amount - 3233.17) < 1e-6) == 1
+
+
+def test_draft10_2_patoshi_are_dormant_single_50_p2pk_broken_before_other_50s():
+    import draft10_2_studies as d
+    cs = d.build(0.20)
+    pat = [c for c in cs if c.patoshi]
+    assert len(pat) == d.PATOSHI_KEYS and all(c.pop == "B" and c.cls == "p2pk" and c.n_out == 1 and c.amount == 50.0 for c in pat)
+    other50 = [c for c in cs if not c.patoshi and c.amount == 50.0]
+    assert max(c.rank for c in pat) < min(c.rank for c in other50)
+
+
+def test_draft10_2_same_day_outputs_settle_in_break_order():
+    import draft10_2_studies as d
+    def keys():
+        cs = []
+        for r in range(200):                          # 200 oversized single-output keys, same day
+            c = m.Coin(60.0, "B"); c.rank = r; c.n_out = 1; c.winner = "attacker"; c.escrow_day = 0.0
+            c.settle_day = math.inf; cs.append(c)
+        return list(reversed(cs))
+    cs = keys(); d.settle_outputs(cs, 50.0, "attack")
+    first = min(c.settle_day for c in cs)
+    assert all((c.settle_day == first) == (c.rank < 144) for c in cs)
+    cs = keys(); d.settle_outputs(cs, 50.0, "smallest_first")
+    assert all((c.settle_day == first) == (c.rank >= 56) for c in cs)
+
+
+def test_draft10_2_cap_moves_timing_not_amounts_and_runs_complete():
+    import draft10_2_studies as d
+    total = sum(c.amount for c in d.build(0.10))
+    for pol, smax, s0, st in (("es8_today", None, 0, "immediate"), ("ceiling_50", 5_000, 0, "insured")):
+        a, *_, ea = d.run_es8(0.10, 10.0, pol, smax, s0, st, None)
+        b, *_, eb = d.run_es8(0.10, 10.0, pol, smax, s0, st, 50.0, "attack")
+        for k in ("att", "own", "burn", "unsettled"):
+            assert abs(a[k] - b[k]) < 1e-6
+        assert abs(a["att"] + a["own"] + a["burn"] + a["unsettled"] - total) < 1e-3 and a["unsettled"] == 0
+        assert eb["last_settle_day"] >= ea["last_settle_day"]
+    tot, *_ = d.run_freeze(0.10, 10.0, "freeze_sunset_after_2y")
+    assert abs(tot["att"] + tot["own"] + tot["burn"] + tot["unsettled"] - total) < 1e-3
+
+
+def test_draft10_2_remainder_reach_is_bounded_and_monotone():
+    import draft10_2_studies as d
+    kt = sum(g["count"] for g in d.REMAINDER); bt = sum(g["btc"] for g in d.REMAINDER)
+    prev = (0, 0.0)
+    for y in (5, 10, 20):
+        k, b = d.remainder_reach(10.0, y * 365)
+        assert prev[0] <= k <= kt and prev[1] <= b <= bt + 1e-6
+        prev = (k, b)
+    assert d.remainder_reach(0.0, 4 * 365) == (0, 0.0)
+
+
+def test_draft10_2_largest_key_is_living_and_lost_on_day_zero_when_attacks_start_at_once():
+    import draft10_2_studies as d
+    r = d.owner_losses(0.05, 1.0)
+    assert r[3] == 31000 and r[5] == 100.0             # all other living owners win at 1 key a day
+    assert d.owner_losses(0.05, 0.0)[3] == 0           # attacks from year five: the owner has acted
+
+
+def test_settle_stats_counts_blocks_and_leaves_results_unchanged():
+    cs = [m.Coin(60.0, "B") for _ in range(200)] + [m.Coin(10.0, "B") for _ in range(50)]
+    for c in cs:
+        c.winner, c.escrow_day = "attacker", 0.0
+    a = m.settle(cs, 50.0, "fifo")
+    first = [c.settle_day for c in cs]
+    st = {}
+    b = m.settle(cs, 50.0, "fifo", st)
+    assert a == b and first == [c.settle_day for c in cs] and st["max_blocks"] == m.BPD
+
+
+def test_draft10_3_stress_even_reproduces_draft10_2():
+    import draft10_2_studies as d2, draft10_3_studies as d3
+    for cap, order in ((None, "attack"), (50.0, "attack"), (50.0, "smallest_first")):
+        t2, y2, o2, md2, e2 = d2.run_es8(0.10, 10.0, "ceiling_50", 5_000, 0, "insured", cap, order)
+        t3, y3, o3, met = d3.run_es8(0.10, 10.0, "ceiling_50", 5_000, 0, "insured", cap, order)
+        assert t2 == t3 and y2 == y3 and o2 == o3 and md2 == met["max_daily_btc"]
+        assert e2["big_key_max_delay"] == met["big_key_max_delay"] and e2["max_outputs_per_day"] == met["max_outputs_per_day"]
+
+
+def test_draft10_3_placements():
+    import draft10_3_studies as d3
+    n = lambda cs: sum(c.pop == "A" for c in cs)
+    s, mid = d3.build(0.10, "stress"), d3.build(0.10, "midpoint")
+    r1, r1b, r2 = d3.build(0.10, "random", 1), d3.build(0.10, "random", 1), d3.build(0.10, "random", 2)
+    assert s[0].pop == "A" and mid[0].pop == "B" and n(s) == n(mid) == n(r1) == n(r2)
+    key = lambda cs: [(c.rank, c.own_day) for c in cs if c.pop == "A"]
+    assert key(r1) == key(r1b) and key(r1) != key(r2)
+    assert not any(c.patoshi and c.pop == "A" for c in r1 + mid)
+
+
+def test_draft10_3_output_splits_conserve_amount():
+    import draft10_3_studies as d3
+    for split in d3.SPLITS:
+        for amt, n in ((31000.05993416, 43), (50.0, 1), (10.0, 2)):
+            v = d3.output_amounts(amt, n, split)
+            assert len(v) == n and abs(sum(v) - amt) < 1e-6 and min(v) > 0
+    assert abs(d3.output_amounts(100.0, 5, "concentrated")[0] - 90.0) < 1e-9
+
+
+def test_draft10_3_full_population_respects_144_blocks_both_orders_all_splits():
+    import draft10_3_studies as d3
+    for split in d3.SPLITS:
+        for order in ("attack", "smallest_first"):
+            tot, _, _, met = d3.run_es8(0.10, 10.0, "ceiling_50", 5_000, 0, "insured", 50.0, order, split)
+            assert met["max_blocks_per_day"] == m.BPD            # binding, and never above
+            assert tot["unsettled"] == 0
+            if split == "even":
+                assert abs(met["max_block_btc"] - 3233.17) < 1e-6  # the largest single-output key, alone in a block
+
+
+def test_draft10_3_remainder_bound_covers_estimate():
+    import draft10_3_studies as d3
+    bt = sum(g["btc"] for g in d3.REMAINDER)
+    for rate in d3.SLOW_RATES:
+        for y in (5, 10, 15, 20):
+            k, e, b = d3.remainder_reach(rate, y * 365)
+            assert e <= b + 1e-6 and b <= bt + 1e-6
+
+
 def test_freeze_after_sunset_pays_attacker_nothing():
     cs = [m.Coin(50.0, "B"), m.Coin(50.0, "A", strat="delayed")]
     cs[0].rank, cs[1].rank = 0, 1

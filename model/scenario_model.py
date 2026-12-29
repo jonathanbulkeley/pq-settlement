@@ -164,8 +164,9 @@ def claims_es8(coins, attacker, rate, ramp_years, shared):
         c.winner, c.kind, c.grade_day, c.escrow_day = r
 
 
-def settle(coins, cap, queue):
-    """Daily settlement with a per-block cap C (option 1). Returns (max_block, max_day)."""
+def settle(coins, cap, queue, stats=None):
+    """Daily settlement with a per-block cap C (option 1). Returns (max_block, max_day).
+    stats: optional dict; under a cap it receives max_blocks, the most blocks used on any day."""
     escrows = [c for c in coins if c.winner in ("owner", "attacker")]
     by_day = {}
     for idx, c in enumerate(escrows):
@@ -213,6 +214,8 @@ def settle(coins, cap, queue):
                 settled_today += amt
             if fill is not None:
                 max_block = max(max_block, fill)
+            if stats is not None:
+                stats["max_blocks"] = max(stats.get("max_blocks", 0), BPD - blocks_left)
         max_day = max(max_day, settled_today)
         day += 1
     return max_block, max_day
