@@ -26,8 +26,8 @@ Expected results for revision 8.5.2 (17 December 2026), with either backend:
 | `test_es8.py` | 156 passed |
 | `mutate_es.py` | 33/33 killed |
 | `mutate_es8.py` | 68/68 killed |
-| `replay_vectors.py` | 32 scenarios, 83 attempts, 0 mismatches |
-| `es8_vectors.json` md5 | 1a55e6fea145c6256e91f64a3c57c351 (revision 8.5.2) |
+| `replay_vectors.py` | 43 scenarios, 105 attempts, 0 mismatches |
+| `es8_vectors.json` md5 | 1db79458724a1ca11e62a996bd886ce5 (revision 8.5.2, with the E3 threshold and descriptor-bound scenarios of 30 December 2026) |
 
 Revision 8.4.5 (tag `v8.4.5`) gave 82, 105, 27/27, 51/51 and md5 b1d5ba385b671f9f9f9bff1ebab3081e.
 The abstract model represents a committed transaction as spending U alone; multi-input committed

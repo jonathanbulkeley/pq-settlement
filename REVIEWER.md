@@ -20,8 +20,8 @@ review, not a proposal ready for deployment.
     python3 -m pytest -q test_model_es.py test_es8.py      # 258 passed
     python3 mutate_es.py                                   # 33/33 rule mutations caught
     python3 mutate_es8.py                                  # 68/68 rule mutations caught
-    python3 replay_vectors.py                              # 32 scenarios, 83 attempts, 0 mismatches
-    md5sum es8_vectors.json                                # 1a55e6fea145c6256e91f64a3c57c351
+    python3 replay_vectors.py                              # 43 scenarios, 105 attempts, 0 mismatches
+    md5sum es8_vectors.json                                # 1db79458724a1ca11e62a996bd886ce5
     python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.5.2)
 
     cd independent_go && go test ./... && go run . .      # second implementation, revision 8.4: 681/681 (8.5.2: draft/per-pair-e1)

@@ -492,6 +492,139 @@ def scenarios():
               T.present(tn, dn, forged, [], af, (), [TxOut(T.AMT, T.ATTACKER)]), single=True)
     S.append(r.out)
 
+    # ---------------------------------------------------------------- E3 thresholds (minimal-core test gaps)
+    ch = T.chain()
+    r = Rec("E3 threshold: owner's spend at exactly k deep", ch,
+            "a <= h - k: rejected one block short, accepted at h = a + k")
+    ch.mine_to(T.P.T - 1)
+    tx, d, a = T.commit_e3(ch)
+    ch.mine_to(a.height + T.P.k - 2)
+    r.attempt("E3 spend one block short of k deep", T.e3_spend(tx, d, a), single=True)
+    ch.mine()
+    assert r.attempt("E3 spend exactly k deep", T.e3_spend(tx, d, a))
+    S.append(r.out)
+
+    for offset, label in ((-1, "one block inside the window"), (0, "exactly at bound = e - k"),
+                          (1, "one block beyond")):
+        ch = T.chain()
+        r = Rec(f"E3 threshold: challenge of an E5 escrow {label}", ch,
+                "bound <= e - k against a class 0x05 escrow")
+        ch.mine_to(T.P.T - 1)
+        tx_a, d_a, a_a = T.commit_e3(ch)
+        ch.mine_to(d_a.commit_h + T.P.k + offset - 1)
+        t, d = T.e5_theft(ch); ch.mine([t])
+        c = T.challenge(t, d, tx_a, d_a, a_a, [T.reesc(ch, t, d, d_a)[0]], T.CAR_A)
+        ok = r.attempt("owner E3 challenge of the thief's E5 escrow", c, single=offset < 0)
+        assert ok == (offset >= 0)
+        S.append(r.out)
+
+    ch = T.chain(p=replace(T.P, T=2))
+    r = Rec("E3 threshold: heights below k do not wrap", ch, "T = 2 < k: h - k and e - k are negative")
+    ch.mine_to(1)
+    tx_a, d_a, a_a = T.commit_e3(ch)
+    r.attempt("E3 spend with h - k < 0", T.e3_spend(tx_a, d_a, a_a), single=True)
+    t, d = T.e5_theft(ch); ch.mine([t])
+    r.attempt("E3 challenge of an E5 escrow with e - k < 0",
+              T.challenge(t, d, tx_a, d_a, a_a, [T.reesc(ch, t, d, d_a)[0]], T.CAR_A), single=True)
+    S.append(r.out)
+
+    ch = T.chain()
+    r = Rec("reorg: anchor moved one block later, below k depth at the spend height", ch,
+            "the stale spend names the old anchor block; a rebuilt proof is one block short of k")
+    ch.mine_to(T.P.T - 1)
+    tx, d, a = T.commit_e3(ch, margin=5)
+    T.deep(ch, a)
+    assert r.attempt("E3 spend exactly k deep on the first chain", T.e3_spend(tx, d, a))
+    old = ch.blocks[a.height:]
+    ch.reorg(len(old), [Block(), old[0]] + old[1:-1])
+    a2 = replace(a, height=a.height + 1)
+    r.attempt("the same spend, whose proof names the old anchor block", T.e3_spend(tx, d, a), single=True)
+    r.attempt("spend with a proof for the moved anchor, one block short of k", T.e3_spend(tx, d, a2), single=True)
+    ch.mine()
+    assert r.attempt("spend with a proof for the moved anchor, k deep", T.e3_spend(tx, d, a2))
+    S.append(r.out)
+
+    ch = T.chain()
+    r = Rec("reorg: E5 escrow moved within k of the owner's bound", ch,
+            "challengeable at e = bound + k; unchallengeable after a reorg puts e at bound + k - 1")
+    ch.mine_to(T.P.T - 1)
+    tx_a, d_a, a_a = T.commit_e3(ch)
+    b0 = d_a.commit_h
+    ch.mine_to(b0 + T.P.k - 1)
+    t, d = T.e5_theft(ch); ch.mine([t])
+    assert r.attempt("owner E3 challenge at e = bound + k",
+                     T.challenge(t, d, tx_a, d_a, a_a, [T.reesc(ch, t, d, d_a)[0]], T.CAR_A))
+    theft_block = ch.blocks[b0 + T.P.k]
+    ch.reorg(T.P.k, [Block() for _ in range(T.P.k - 2)] + [theft_block, Block()])
+    r.attempt("owner E3 challenge at e = bound + k - 1",
+              T.challenge(t, d, tx_a, d_a, a_a, [T.reesc(ch, t, d, d_a)[0]], T.CAR_A), single=True)
+    ch.mine_to(T.settle_height(ch, t, d) - 1)
+    assert r.attempt("the thief's escrow settles at its settlement height", T.settle(t, d))
+    S.append(r.out)
+
+    ch = T.chain()
+    r = Rec("reorg: only the latest re-escrow reorged out", ch,
+            "the previous re-escrow returns; the owner's lower bound challenges again and settles at the inherited s")
+    ch.mine_to(T.P.T - 1)
+    tx_a, d_a, a_a = T.commit_e3(ch, dest=T.DEST_A, car_key=T.CAR_A)
+    tx_b1, d_b1, a_b1 = T.commit_e3(ch, dest=T.DEST_B, car_key=T.CAR_B)
+    tx_b2, d_b2, a_b2 = T.commit_e3(ch, dest=T.DEST_B, car_key=T.CAR_B)
+    T.deep(ch, a_b2)
+    sb = T.e3_spend(tx_b2, d_b2, a_b2); ch.mine([sb])
+    out1, rd1 = T.reesc(ch, sb, d_b2, d_b1)
+    c1 = T.challenge(sb, d_b2, tx_b1, d_b1, a_b1, [out1], T.CAR_B); ch.mine([c1])
+    out2, rd2 = T.reesc(ch, c1, rd1, d_a)
+    c2 = T.challenge(c1, rd1, tx_a, d_a, a_a, [out2], T.CAR_A); ch.mine([c2])
+    ch.reorg(1, [Block()])
+    assert r.attempt("owner's challenge of the restored re-escrow", c2)
+    ch.mine([c2])
+    ch.mine_to(rd2.settle_h - 1)
+    assert r.attempt("settlement at the inherited settlement height", T.settle(c2, rd2))
+    S.append(r.out)
+
+    ch = T.chain()
+    r = Rec("successive re-escrows settle only at the inherited height", ch,
+            "three re-escrows; settlement one block early is rejected, at s it is accepted")
+    ch.mine_to(T.P.T - 1)
+    commits = [T.commit_e3(ch, dest=T.DEST_B, car_key=T.CAR_B) for _ in range(3)]
+    ch.mine_to(commits[-1][1].commit_h + T.P.k + 1)
+    t, d = T.e5_theft(ch); ch.mine([t])
+    s0 = T.settle_height(ch, t, d)
+    prev, pd = t, d
+    for tx_c, d_c, a_c in reversed(commits):
+        out, rd = T.reesc(ch, prev, pd, d_c)
+        c = T.challenge(prev, pd, tx_c, d_c, a_c, [out], T.CAR_B)
+        ch.mine([c])
+        prev, pd = c, rd
+    ch.mine_to(s0 - 2)
+    r.attempt("settlement one block before the inherited height", T.settle(prev, pd), single=True)
+    ch.mine()
+    assert r.attempt("settlement at the inherited height", T.settle(prev, pd))
+    S.append(r.out)
+
+    # ---------------------------------------------------------------- descriptor bounds in escrow evidence
+    ch = T.chain()
+    r = Rec("descriptor bound: E3 escrow settled with a declared bound of 0", ch,
+            "the descriptor is parsed before it is matched to the escrow, so the bound is rejected first")
+    ch.mine_to(T.P.T - 1)
+    tx, d, a = T.commit_e3(ch)
+    T.deep(ch, a)
+    sp = T.e3_spend(tx, d, a); ch.mine([sp])
+    ch.mine_to(T.settle_height(ch, sp, d) - 1)
+    r.attempt("settlement presenting the E3 descriptor with bound 0", T.settle(sp, replace(d, commit_h=0)), single=True)
+    assert r.attempt("settlement presenting the escrow's own descriptor", T.settle(sp, d))
+    S.append(r.out)
+
+    ch = T.chain()
+    r = Rec("descriptor bound: E5 escrow settled with a declared bound of 1", ch,
+            "an E5 descriptor declares no bound; one of 1 is rejected when parsed")
+    ch.mine_to(T.P.T - 1)
+    t, d = T.e5_theft(ch); ch.mine([t])
+    ch.mine_to(T.settle_height(ch, t, d) - 1)
+    r.attempt("settlement presenting the E5 descriptor with bound 1", T.settle(t, replace(d, commit_h=1)), single=True)
+    assert r.attempt("settlement presenting the escrow's own descriptor", T.settle(t, d))
+    S.append(r.out)
+
     return S, walk, walk85, forged_steps, collision_steps
 
 

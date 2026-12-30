@@ -1,0 +1,69 @@
+killed   bundle tag
+killed   bundle version
+killed   bundle entries ordered
+killed   bundle read to end
+killed   entry payload read to end
+killed   canonical compact size
+killed   bundle on lowest-index carrier
+killed   change total capped
+killed   change list increasing and in range
+killed   change output pays a carrier
+killed   leaf binds prevouts
+killed   leaf binds change list
+killed   challenge checks change list
+killed   direct rescue checks change list
+killed   direct E3 checks change list
+killed   bundle covers EC inputs
+killed   bundle required after T
+killed   no bundle before T
+killed   carrier signature
+killed   committed form strips only the bundle
+killed   outer position consumed
+killed   anchor reaches header
+killed   anchor carries root
+killed   inner path climbed
+killed   E3 anchor within bound
+killed   E3 younger than k
+killed   rescue before T
+killed   challenge strictly older bound
+killed   challenge k older for E5
+killed   challenge anchor within its bound
+killed   U check
+killed   committed EC input is only U
+killed   committed signature against U
+killed   carrier change excluded
+killed   escrow output matches
+killed   unnamed escrow output
+killed   same escrow output twice
+killed   evidence-fixed outputs
+killed   ES4 accounting
+killed   settle only after W
+killed   challenge only before W
+killed   descriptor hashes to E
+killed   U signature verified
+killed   p2wpkh signature
+killed   p2pkh signature
+killed   taproot signature
+killed   p2wsh script hash
+killed   legacy sighash SINGLE
+killed   trigger from canary
+killed   unnamed escrow output, every transaction
+killed   trigger above 32 bits is none
+killed   8.5 settlement height inherited
+killed   8.5 re-escrow challenged as E3
+killed   8.5 E3 challenge re-escrows
+killed   8.5 committed escrow worth U
+killed   8.5 committed escrow names E's U
+killed   8.5 settlement height range
+killed   8.5 re-escrow declares a bound
+killed   8.5 committed carriers carry only a signature
+killed   P2PK is an elliptic-curve input
+killed   P2PK signature checked
+killed   P2PK sighash type checked
+killed   8.5.2: committed carriers' signatures verified
+killed   8.5.2: U signed ALL in direct whole-tx evidence
+killed   8.5.2: U signed ALL in a challenge
+killed   8.5.1: escrow entry D_s not escrow form
+killed   8.5.1: E3 challenge CD's D_s not escrow form
+killed   8.5 settlement height in the hash
+68/68 killed

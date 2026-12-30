@@ -2007,3 +2007,146 @@ def test_a_holder_of_a_sighash_none_signature_cannot_challenge_with_outputs_of_i
     ch.mine([t])
     with pytest.raises(Invalid, match="U must be signed SIGHASH_ALL"):
         ch.node.validate(present(t, d, forged, [], a, (), [TxOut(AMT, ATTACKER)]), ch.h + 1)
+
+
+# ================================================================== E3 boundaries (minimal-core test gaps)
+
+def test_e3_spend_one_block_short_of_k_deep_fails_and_exactly_k_deep_passes():
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx, d, a = commit_e3(ch)
+    ch.mine_to(a.height + P.k - 2)
+    with pytest.raises(Invalid) as e:
+        ch.mine([e3_spend(tx, d, a)])                         # h = a + k - 1
+    assert es8.reason_id(e.value) == "CLASS.E3_YOUNGER_THAN_K"
+    assert ch.h == a.height + P.k - 2                         # the rejected block was not added
+    ch.mine()                                                 # h = a + k - 1, empty
+    ch.mine([e3_spend(tx, d, a)])                             # h = a + k: a = h - k
+    assert ch.h == a.height + P.k
+
+
+@pytest.mark.parametrize("offset,ok", [(0, True), (-1, False), (1, True)])
+def test_e3_challenge_of_an_e5_escrow_at_the_e_minus_k_threshold(offset, ok):
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch)
+    b = d_a.commit_h
+    ch.mine_to(b + P.k + offset - 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    e = ch.node.utxos[(t.txid, 0)].height
+    assert e == b + P.k + offset                              # bound = e - k - offset
+    c = challenge(t, d, tx_a, d_a, a_a, [reesc(ch, t, d, d_a)[0]], CAR_A)
+    if ok:
+        ch.mine([c])
+    else:
+        with pytest.raises(Invalid) as err:
+            ch.mine([c])
+        assert es8.reason_id(err.value) == "CHAL.E3_NOT_K_OLDER"
+
+
+def test_e3_thresholds_near_height_zero_do_not_wrap():
+    p = replace(P, T=2)
+    ch = chain(p=p); ch.mine_to(p.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch)                            # bound and anchor at height 2 < k
+    with pytest.raises(Invalid) as e:
+        ch.mine([e3_spend(tx_a, d_a, a_a)])                   # h = 3, h - k < 0
+    assert es8.reason_id(e.value) == "CLASS.E3_YOUNGER_THAN_K"
+    t, d = e5_theft(ch); ch.mine([t])                         # e = 3, e - k < 0
+    with pytest.raises(Invalid) as e:
+        ch.mine([challenge(t, d, tx_a, d_a, a_a, [reesc(ch, t, d, d_a)[0]], CAR_A)])
+    assert es8.reason_id(e.value) == "CHAL.E3_NOT_K_OLDER"
+
+
+@pytest.mark.parametrize("cls,bound,reason", [
+    (CLASS_E3, 0, "DESC.E3_BOUND"), (CLASS_E5, 1, "DESC.E5_BOUND")])
+def test_e3_and_e5_descriptor_bounds(cls, bound, reason):
+    good = Descriptor(U[0], U[1], AMT, SPK, cls, DEST_A, 100 if cls == CLASS_E3 else 0)
+    assert Descriptor.parse(good.ser()) == good
+    with pytest.raises(Invalid) as e:
+        Descriptor.parse(replace(good, commit_h=bound).ser())
+    assert es8.reason_id(e.value) == reason
+
+
+# ================================================================== E3 reorgs across thresholds, and re-escrow sequences
+
+@pytest.mark.parametrize("proof,reason", [
+    ("stale", "ANCHOR.MERKLE"),                 # the original spend still names the old anchor block
+    ("rebuilt", "CLASS.E3_YOUNGER_THAN_K")])    # a proof for the anchor's new height, one block short of k
+def test_reorg_that_cuts_an_anchor_below_k_depth_invalidates_the_e3_spend(proof, reason):
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx, d, a = commit_e3(ch, margin=5)                        # bound a + 5, so the anchor can move up
+    deep(ch, a)
+    sp = e3_spend(tx, d, a); ch.mine([sp])                    # h = a + k: valid on the first chain
+    a2 = replace(a, height=a.height + 1)
+    old = ch.blocks[a.height:]                                # anchor block .. spend block
+    last = old[-1] if proof == "stale" else Block([e3_spend(tx, d, a2)])
+    moved = [Block(), old[0]] + old[1:-2] + [last]            # anchor one block later, spend at the same height
+    assert len(moved) == len(old)
+    with pytest.raises(Invalid) as e:
+        ch.reorg(len(old), moved)                             # the competing chain is invalid at the spend
+    assert es8.reason_id(e.value) == reason
+    assert ch.h == a.height + P.k - 1 and (U[0], U[1]) in ch.node.utxos   # valid as far as the spend
+    deep(ch, a2)
+    sp2 = e3_spend(tx, d, a2); ch.mine([sp2])                 # k deep from the moved anchor
+    assert (U[0], U[1]) not in ch.node.utxos
+    assert ch.node.utxos[(sp2.txid, 0)].height == a2.height + P.k
+    assert settle_height(ch, sp2, d) == a2.height + P.k + P.W
+
+
+def test_reorg_that_moves_an_e5_escrow_within_k_of_the_bound_makes_it_unchallengeable():
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch)
+    b = d_a.commit_h
+    ch.mine_to(b + P.k - 1)
+    t, d = e5_theft(ch); ch.mine([t])                         # e = b + k: challengeable
+    assert ch.node.utxos[(t.txid, 0)].height == b + P.k
+    theft_block = ch.blocks[b + P.k]
+    ch.reorg(P.k, [Block() for _ in range(P.k - 2)] + [theft_block, Block()])
+    assert ch.node.utxos[(t.txid, 0)].height == b + P.k - 1  # e = b + k - 1 on the new chain
+    with pytest.raises(Invalid) as e:
+        ch.mine([challenge(t, d, tx_a, d_a, a_a, [reesc(ch, t, d, d_a)[0]], CAR_A)])
+    assert es8.reason_id(e.value) == "CHAL.E3_NOT_K_OLDER"
+    settle_at_height(ch, t, d)                                # the thief's escrow settles to him
+    assert any(c.spk == DEST_B and c.amount == AMT for c in ch.node.utxos.values())
+
+
+def test_reorg_removing_only_the_latest_re_escrow_restores_the_previous_one():
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_a, d_a, a_a = commit_e3(ch, dest=DEST_A, car_key=CAR_A)          # bound 100
+    tx_b1, d_b1, a_b1 = commit_e3(ch, dest=DEST_B, car_key=CAR_B)       # 101
+    tx_b2, d_b2, a_b2 = commit_e3(ch, dest=DEST_B, car_key=CAR_B)       # 102
+    deep(ch, a_b2)
+    sb = e3_spend(tx_b2, d_b2, a_b2); ch.mine([sb])
+    out1, rd1 = reesc(ch, sb, d_b2, d_b1)
+    c1 = challenge(sb, d_b2, tx_b1, d_b1, a_b1, [out1], CAR_B); ch.mine([c1])
+    out2, rd2 = reesc(ch, c1, rd1, d_a)
+    c2 = challenge(c1, rd1, tx_a, d_a, a_a, [out2], CAR_A); ch.mine([c2])
+    ch.reorg(1, [Block()])                                    # only the latest re-escrow is reorged out
+    assert (c1.txid, 0) in ch.node.utxos and (c2.txid, 0) not in ch.node.utxos
+    ch.mine([c2])                                             # the owner's lower bound challenges again
+    assert rd2.settle_h == rd1.settle_h
+    settle_at_height(ch, c2, rd2)
+    assert any(c.spk == DEST_A and c.amount == AMT for c in ch.node.utxos.values())
+
+
+def test_successive_re_escrows_settle_only_at_the_inherited_height():
+    ch = chain(); ch.mine_to(P.T - 1)
+    commits = [commit_e3(ch, dest=DEST_B, car_key=CAR_B) for _ in range(3)]
+    ch.mine_to(commits[-1][1].commit_h + P.k + 1)
+    t, d = e5_theft(ch); ch.mine([t])
+    s0 = settle_height(ch, t, d)
+    prev, pd = t, d
+    for tx_c, d_c, a_c in reversed(commits):
+        out, rd = reesc(ch, prev, pd, d_c)
+        c = challenge(prev, pd, tx_c, d_c, a_c, [out], CAR_B)
+        ch.mine([c])
+        prev, pd = c, rd
+    ch.mine_to(s0 - 2)
+    early = Tx([TxIn(prev.txid, 0, witness=[escrow_ev(EV_SETTLE, varbytes(pd.ser()))])],
+               [TxOut(pd.amount, pd.dest_spk)])
+    with pytest.raises(Invalid) as e:
+        ch.mine([early])                                      # h = s0 - 1
+    assert es8.reason_id(e.value) == "ESCROW.EARLY_SETTLEMENT"
+    assert ch.h == s0 - 2                                     # the rejected block was not added
+    ch.mine()                                                 # h = s0 - 1, empty
+    ch.mine([early])                                          # h = s0
+    assert ch.h == s0 and (prev.txid, 0) not in ch.node.utxos
+    assert any(c.spk == DEST_B and c.amount == AMT for c in ch.node.utxos.values())
