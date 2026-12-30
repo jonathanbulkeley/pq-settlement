@@ -2783,6 +2783,19 @@ def test_p2wsh_checkmultisig_count_bounds(script, reason):
         _p2wsh(script, [b"", b"\x01"])
 
 
+@pytest.mark.parametrize("item", [b"", b"\x00", b"\x80", b"\x00\x00", b"\x00\x80", b"\x00" * 32])
+def test_p2wsh_final_item_is_cast_to_bool(item):
+    """Bitcoin casts the final item to a boolean: any run of zero bytes, with or without a final 0x80
+    (negative zero), is false. Found by a differential test against the independent Go implementation."""
+    with pytest.raises(Invalid, match="p2wsh: script failed or stack not clean"):
+        _p2wsh(b"\x75" + _pushdata(1, item) if item else b"\x75\x00", [b"\x01"])
+
+
+@pytest.mark.parametrize("item", [b"\x01", b"\x81", b"\x00\x01", b"\x80\x00"])
+def test_p2wsh_final_item_nonzero_is_true(item):
+    _p2wsh(b"\x75" + _pushdata(1, item), [b"\x01"])
+
+
 def test_p2wsh_stack_limit_is_checked_after_every_opcode():
     """Bitcoin checks the 1,000-element limit after each opcode (interpreter.cpp, "Size limits"); the
     initial-stack check applies to tapscript only, so a v0 witness of 1,001 items whose script starts

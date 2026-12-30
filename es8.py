@@ -1236,7 +1236,7 @@ def _run_p2wsh(tx: Tx, idx: int, witness: list, spk: bytes, amount: int):
         raise Invalid("p2wsh: stack too large")
     if ex:
         raise Invalid("p2wsh: unbalanced conditional")
-    if len(stack) != 1 or stack[0] in (b"", b"\x00"):
+    if len(stack) != 1 or not _cast_bool(stack[0]):         # CastToBool: 0x80 and all-zero bytes are false
         raise Invalid("p2wsh: script failed or stack not clean")
 
 

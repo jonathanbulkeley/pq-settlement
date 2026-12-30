@@ -106,6 +106,7 @@ M = {
     "tapscript: OP_VERIF fails even unexecuted": ('        if op in (0x65, 0x66):                             # OP_VERIF, OP_VERNOTIF', '        if False:                                          # OP_VERIF, OP_VERNOTIF'),
     "P2WSH: 1,000-element stack limit": ('        if i and len(stack) > 1000:                        # MAX_STACK_SIZE', '        if False:                                          # MAX_STACK_SIZE'),
     "P2WSH: stack limit after the last opcode": ('    if script and len(stack) > 1000:                       # after the last opcode', '    if False:                                              # after the last opcode'),
+    "P2WSH: final item cast to bool": ('    if len(stack) != 1 or not _cast_bool(stack[0]):', '    if len(stack) != 1 or stack[0] in (b"", b"\\x00"):'),
     "P2WSH: undefined opcodes fail when executed": ('        if op >= 0xba:                                     # undefined in segwit v0', '        if False:                                          # undefined in segwit v0'),
     "tapscript 6,000-byte limit only with SHRINCS opcodes": ('limit = 6000 if fork and any(op in SHRINCS_OPS for op, _ in ins) else 520', 'limit = 6000'),
     "OP_CODESEPARATOR position in the sighash": ('                codesep = n\n', '                pass\n'),

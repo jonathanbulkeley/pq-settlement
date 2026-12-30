@@ -19,7 +19,7 @@ review, not a proposal ready for deployment.
     pip install pytest                  # coincurve optional; a pure-Python fallback is included
     python3 -m pytest -q test_model_es.py test_es8.py      # 369 passed
     python3 mutate_es.py                                   # 33/33 rule mutations caught
-    python3 mutate_es8.py                                  # 104/104 rule mutations caught
+    python3 mutate_es8.py                                  # 105/105 rule mutations caught
     python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
     md5sum es8_vectors.json                                # bcdabd13ed35c0e73a62e42501b72028
     python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.5.2)

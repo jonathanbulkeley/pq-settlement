@@ -61,3 +61,10 @@ single-violation rejections (84 before). The logs above are from the earlier vec
 same pytest, replay and mutation results. The unmodified Go implementation at `fc36759` now passes 140 of 170 (136
 before): the four corrected attempts no longer require a matching reason, and it rejects each of them.
 
+
+**Correction (P2WSH final item).** A differential test against the independent Go implementation, 49,750 random
+P2WSH scripts and witnesses, found that the prototype accepted a final stack item of `0x80` (negative zero) or of
+several zero bytes as true, where Bitcoin casts it to a boolean and treats it as false. The final check now uses the
+same cast as tapscript, with ten new tests and one new mutant: `test_es8.py` passes 277 tests, the full suite 444, and
+`mutate_es8.py` kills 105 of 105. After the fix the two implementations agree on every verdict. `es8_vectors.json` is
+unchanged (md5 `bcdabd13ed35c0e73a62e42501b72028`); no vector used such an item.
