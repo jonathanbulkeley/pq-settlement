@@ -13,16 +13,31 @@ signature scheme to add, but what consensus does with coins whose owners never m
 It needs a post-quantum output type to exist (for example BIP-360) and is compatible with
 the hash-based signature work under way.
 
-## Revision 8.5 (draft, 9 December 2026)
+## The first soft fork: the minimal core
 
-Revision 8.5 fixes a flaw found on 8 December 2026: under 8.4.5 a spender could challenge his own escrow with his own post-trigger commitment and settle in the next block, which defeated pre-trigger evidence and lower declared bounds. In 8.5 such a challenge moves the coins into a new escrow that ends at the same height (`ES8.md` §8–§9). The Python model and prototype implement 8.5: 240 tests, every rule mutation caught (33 and 63), 29 vector scenarios replayed with no mismatches; an outside reviewer reproduced the tests and vectors. An independent Go implementation, written from the specification alone, now reproduces revision 8.5.2. It is on the branch `draft/per-pair-e1` (commit `fc36759`), in `independent_go/`, because it also implements the per-pair draft (§19); the copy in this branch's `independent_go/` is still the revision 8.4 one and will be replaced when §19 is merged. The real-node check against an unmodified Bitcoin Core v32.1 node was repeated for 8.5.2 on 17 December 2026 (`realnode_results.json`, `ES8.md` §13): every transaction the new rules accept, the 8.5 re-escrow and its settlement included, was mined, and the steps the new rules refuse were accepted by the node, so the rules only tighten. Both of 8.5's freeze conditions are now met; it stays a draft until it is frozen.
+`docs/MINIMAL_CORE.md` sets out what the first soft fork must contain, and it is the best place to start after this page. The reason it matters is a constraint of the evidence grammar. ES8 rejects any evidence kind it does not know, so a later rule that gives someone a new way to spend a coin or to challenge an escrow would make previously invalid transactions valid. That is a loosening, which a soft fork cannot do. Every such power has to be decided before the first activation, while rules that only restrict can follow later.
+
+The core is therefore the trigger, E5 escrow, E1 pre-trigger rescues and E3 post-trigger commitments with their re-escrows, together with the carrier, the anchor with batching, and the fee rule ES4. E3 is the central decision. It is the only route for owners who act after the trigger but before a thief's escrow exists, and it cannot be added later because it grants a challenge power. The settlement cap (`docs/SETTLEMENT_CAP.md`) and any later tightening of signature-hash modes restrict existing behaviour, so they can follow as separate soft forks.
+
+The note also records decisions that cannot be deferred. E2 (PACT) and the seed proof are excluded, and kind 0x02 stays reserved and invalid. A Taproot script-path spend that satisfies an execution-based SHRINCS predicate counts as post-quantum (E0). Taproot script-path signatures are not accepted as evidence, so a P2TR owner who can sign only through SHRINCS is protected only if that spend confirms first, and P2MR is the protected route for such owners. No safe mechanism for activating new evidence kinds later is available under the current grammar. Readiness for activation is a separate question, with seven conditions listed in the note's section 7, including independent human review of each implementation.
+
+## Current status
+
+Revision 8.5.2 of the byte-level rules (`ES8.md`) met both of its stated freeze conditions on 17 December 2026; it remains a draft until the author freezes it. An independent Go implementation written from the specification alone reproduces its vectors and agrees with the prototype across its differential mutation tests, and an unmodified Bitcoin Core v32.1 node on regtest accepted every transaction the new rules accept in the tested cases, so in those cases the rules only tighten. These results establish agreement on the tested cases, not full consensus validation.
+
+Revision 8.6 (draft, 30 December 2026) is a proposed extension, not yet frozen. It adds Taproot script-path execution and the execution-based SHRINCS predicate decided in the minimal-core note. The Python prototype implements it and is checked against the BIP341 script-path vectors and every Taproot case in Bitcoin Core's `script_assets_test.json`; its tests and shared vectors also cover execution-dependent classification and resource boundaries.
+
+ES8 activation and the on-chain trigger are separate events. The SHRINCS opcode rules are assumed to be active from ES8 activation, while the trigger height T switches on only the settlement and evidence rules. That is what lets pre-trigger E1 rescues and E3 commitments rely on real post-quantum authorization of their carriers.
+
+The 8.5.2 results do not carry over to 8.6. The independent Go implementation has not yet been updated for its Taproot script-path interpreter or the SHRINCS predicate, so the 8.6 results are not yet independently reproduced. Before 8.6 can be frozen, five things remain open: a comparison of the SHRINCS opcode rules with the Hashcover reference implementation, in place of the prototype's stand-in signature scheme; an independent implementation of 8.6; a repeat of the real-node check; human review of both implementations; and the readiness conditions in section 7 of the minimal-core note.
 
 ## Read in this order
 
 1. `docs/STRAWMAN.md`: the whole migration (four phases, three gates) and why no freeze.
-2. `SPEC_ES.md`: the settlement rules for Phase 4 (classes E0 to E5).
-3. `ES8.md`: byte-level rules, revision 8.5 (draft); one independent implementation passed revision 8.4.
-4. `REVIEWER.md`: how to check every claim, what is and is not shown, and the questions most
+2. `docs/MINIMAL_CORE.md`: what the first soft fork must contain, what can follow, and the decisions that cannot wait.
+3. `SPEC_ES.md`: the settlement rules for Phase 4 (classes E0 to E5).
+4. `ES8.md`: byte-level rules, revision 8.5.2 with the 8.6 draft; an independent implementation reproduces 8.5.2.
+5. `REVIEWER.md`: how to check every claim, what is and is not shown, and the questions most
    worth a reviewer's time.
 
 `docs/FEASIBILITY.md` and `baseline_core/` describe and implement an earlier design of Phase 4
@@ -32,7 +47,8 @@ says why. They are kept as a record and are not evidence about the current desig
 ## Check it in ten minutes
 
     pip install pytest
-    python3 -m pytest -q test_model_es.py test_es8.py      # 328 passed
+    python3 -m pytest -q test_model_es.py test_es8.py      # 328 passed (393 for the whole repository,
+                                                           #   with model/test_scenario_model.py)
     python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
     python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (revision 8.5.2)
     cd independent_go && go run . .                       # second implementation (revision 8.4 here; 8.5.2 on draft/per-pair-e1)
@@ -49,8 +65,8 @@ says why. They are kept as a record and are not evidence about the current desig
 | Second implementation | `independent_go/`: revision 8.4 only: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Revision 8.5.2: the updated implementation on `draft/per-pair-e1` (commit `fc36759`): 83/83 scenario attempts (739 checks, 0 failures) and 47,061 mutated rows of the 8.5.2 vectors with no verdict or fee disagreement (`DIFFERENTIAL.md` there, round 3) |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
 
-The tests cover the classes E1, E3 and E5 on P2WPKH, P2WSH, Taproot key-path, legacy P2PKH and
-bare P2PK coins. They are not a full consensus validation: E2 is specified only at the rule level, and the
+The tests cover the classes E1, E3 and E5 on P2WPKH, P2WSH, Taproot key-path and script-path,
+legacy P2PKH and bare P2PK coins. They are not a full consensus validation: E2 is specified only at the rule level, and the
 pre-fork checks run Bitcoin Core itself only for the transaction kinds in `realnode_check.py`;
 elsewhere they use the prototype's model of today's script rules.
 
@@ -62,16 +78,18 @@ elsewhere they use the prototype's model of today's script rules.
   reveal the self-challenge flaw, because both followed the same flawed text; 8.5 fixes it. The
   Go implementation was then updated from the 8.5.2 text (on `draft/per-pair-e1`), and the two
   agree again on every 8.5.2 vector and on every outcome and fee in round 3.
-- For revision 8.5, the Python model and prototype pass 258 tests (230 when reviewed; ten bare
-  P2PK test cases and six canary-reorg tests three 8.5.1 tests and nine 8.5.2 tests were added after); an outside reviewer
-  reproduced the tests, the vector replay and the vector file.
+- For revision 8.5, an outside reviewer reproduced the tests, the vector replay and the vector
+  file when the suite had 230 tests. With the 8.6 draft the Python model and prototype pass 328
+  tests, and the whole repository 393 with the scenario model's 65
+  (`docs/verification/2026-12-30-rev8.6/`).
 - Every vector is checked against the prototype's model of today's script rules, and selected
   transaction types (an E3 spend and challenge, an E5 theft of a legacy coin and its settlement,
   an E1 rescue, commitment transactions, and an unnamed escrow output) were also run on an
   unmodified Bitcoin Core v32.1 node on regtest (revision 8.5.2, repeated on 17 December 2026). In every
   case the new rules only tighten.
-- Not done: an implementation of Phase 4 in Bitcoin Core, Taproot script-path spends,
-  the E2 (PACT) class, relay and package-relay policy, and review by people. That last one is
+- Not done: an implementation of Phase 4 in Bitcoin Core, the Go implementation of revision 8.6,
+  a real SHRINCS signature scheme in place of the stand-in, relay and package-relay policy, and
+  review by people. That last one is
   the point of publishing.
 
 ## Who and how
