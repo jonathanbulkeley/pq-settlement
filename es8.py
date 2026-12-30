@@ -10,7 +10,7 @@ Scope (stated so nothing is over-claimed):
   * Escrow outputs E (witness v3), challenges and settlement carry their evidence in E's own
     witness.
   * Taproot script path (revision 8.6): a minimal tapscript interpreter, the authorizing SHRINCS
-    predicate (ES8 §1), and a stand-in for the SHRINCS signature scheme.
+    predicate (ES8 §1), and SHRINCS 0.2.0 signatures through its Python reference (vendor/).
   * Not yet: E2, segwit v0 sighash modes other than ALL, carrier leaves of the real post-quantum
     output type.
 """
@@ -596,18 +596,42 @@ def verify_p2tr_keypath(tx: Tx, idx: int, witness: list, prevouts: list):
 #      CHECKSIG[VERIFY] (BIP340) and the three opcodes of the pinned OP_CHECKSHRINCS draft
 #      (bitcoin-hashcover/bips d8af116, blob 7bc4657). Any other opcode is PROTO.TAPSCRIPT_OPCODE.
 #
-#      The SHRINCS signature scheme is a stand-in, like the carrier: a stand-in key is 48 bytes,
-#      16 fixed bytes followed by a BIP340 x-only key, and a stand-in signature is a 64-byte BIP340
-#      signature, with an optional hash-type byte, over the BIP342 message with key_version 0x03.
-#      The opcode rules around it (stack order, unknown key types, empty signatures, hash-type
-#      encoding, failure on a bad signature, the 6,000-byte element limit, the sigops charge)
-#      follow the pinned draft. It is not a SHRINCS implementation.
+#      Signatures are SHRINCS 0.2.0 (bitcoin/bips#2407 at 7bfbd44, the version the draft pins),
+#      verified by the specification's own Python reference, vendored unmodified as
+#      vendor/shrincs_0_2_0.py (vendor/PROVENANCE.md). A key is 48 bytes (pk_seed || sl_root ||
+#      sf_root); the indicator byte fixes the signature length S (5,777 stateless, 548 to 4,619
+#      stateful), an optional trailing byte is the hash type, the message is BIP342's with
+#      key_version 0x03, and the context is "bitcoin/tapscript". The rest of the opcode rules
+#      (stack order, unknown key types, empty signatures, the 6,000-byte element limit, the 75 or
+#      750 sigops charge) follow the pinned draft. Checked against the reference implementation's
+#      pq_script_assets.json (test_es8.test_hashcover_pq_script_assets).
 
 TAPLEAF_TAPSCRIPT = 0xC0
 OP_CHECKSIG, OP_CHECKSIGVERIFY = 0xAC, 0xAD
 OP_CHECKSHRINCS, OP_CHECKSHRINCSVERIFY, OP_CHECKSHRINCSADD = 0xD2, 0xD3, 0xD4
 SHRINCS_OPS = (OP_CHECKSHRINCS, OP_CHECKSHRINCSVERIFY, OP_CHECKSHRINCSADD)
-SHRINCS_STANDIN_SEED = b"\x5a" * 16
+SHRINCS_CTX = b"bitcoin/tapscript"
+
+
+def _load_shrincs():
+    import importlib.util
+    import pathlib
+    path = pathlib.Path(__file__).resolve().with_name("vendor") / "shrincs_0_2_0.py"
+    spec = importlib.util.spec_from_file_location("shrincs_0_2_0", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+SHRINCS_REF = _load_shrincs()
+
+
+def shrincs_sig_size(indicator: int) -> int:
+    """The signature length S the indicator byte implies (OP_CHECKSHRINCS draft, step 5.1)."""
+    if indicator == 255:
+        return 5777
+    d = 255 - indicator
+    return 1 + 16 + (min(d, 64) + 7) // 8 + 2 + 512 + 16 * d
 TAPSCRIPT_SUCCESS = ({80, 98} | set(range(126, 130)) | set(range(131, 135)) | {137, 138, 141, 142}
                      | set(range(149, 154)) | set(range(187, 255)))
 
@@ -649,8 +673,24 @@ def p2tr_scripts(internal: PrivateKey, scripts: list) -> tuple:
     return p2tr(q), tk, [bytes([TAPLEAF_TAPSCRIPT | parity]) + px + p for p in paths]
 
 
-def shrincs_standin_key(key: PrivateKey) -> bytes:
-    return SHRINCS_STANDIN_SEED + key.public_key.format(compressed=True)[1:]
+_SHRINCS_KEYS: dict = {}
+
+
+def shrincs_keypair(key: PrivateKey) -> tuple:
+    """A deterministic SHRINCS 0.2.0 key pair for tests and vectors, derived from a secp256k1 key
+    (unbalanced stateful tree of depth 4). Returns (82-byte secret key, 48-byte public key)."""
+    k = key.to_int()
+    if k not in _SHRINCS_KEYS:
+        b = k.to_bytes(32, "big")
+        seed = sha256(b"ES8/shrincs-seed/0" + b) + sha256(b"ES8/shrincs-seed/1" + b)[:16]
+        kp = SHRINCS_REF.shrincs_keygen(seed, bytes([SHRINCS_REF.FXMSS_SHAPE_UNBALANCED, 4]))
+        assert isinstance(kp, tuple)
+        _SHRINCS_KEYS[k] = kp
+    return _SHRINCS_KEYS[k]
+
+
+def shrincs_key(key: PrivateKey) -> bytes:
+    return shrincs_keypair(key)[1]
 
 
 def _even(key: PrivateKey) -> PrivateKey:
@@ -663,10 +703,16 @@ def tapscript_sighash(tx: Tx, idx: int, prevouts: list, hash_type: int, script: 
 
 
 def sign_tapscript(tx: Tx, idx: int, key: PrivateKey, prevouts: list, script: bytes, hash_type: int = 0,
-                   shrincs: bool = False, annex: Optional[bytes] = None) -> bytes:
-    """A BIP340 signature (key_version 0x00) or a SHRINCS stand-in signature (0x03) for one leaf."""
+                   shrincs: bool = False, annex: Optional[bytes] = None, stateless: bool = False) -> bytes:
+    """A BIP340 signature (key_version 0x00) or a SHRINCS 0.2.0 signature (0x03) for one leaf.
+    SHRINCS test signatures are deterministic: stateful ones use state 0 of the key's tree, which a
+    real signer would never reuse; stateless ones use deterministic SLH-DSA signing."""
     msg = tapscript_sighash(tx, idx, prevouts, hash_type, script, 0x03 if shrincs else 0x00, annex)
-    sig = _even(key).sign_schnorr(msg, b"\x00" * 32)
+    if shrincs:
+        sig = SHRINCS_REF.shrincs_sign(msg, SHRINCS_CTX, shrincs_keypair(key)[0], None if stateless else 0, None)
+        assert isinstance(sig, bytes)
+    else:
+        sig = _even(key).sign_schnorr(msg, b"\x00" * 32)
     return sig if hash_type == 0 else sig + bytes([hash_type])
 
 
@@ -705,6 +751,100 @@ def _cast_bool(b: bytes) -> bool:
     return False
 
 
+def _need(st: list, k: int) -> None:
+    if len(st) < k:
+        raise IndexError
+
+
+def _num4(b: bytes) -> int:
+    if len(b) > 4:
+        raise Invalid("tapscript: numeric operand longer than 4 bytes")
+    return _scriptnum_value(b)
+
+
+def _op_pick(st: list, roll: bool) -> None:
+    _need(st, 2)
+    n = _num4(st.pop())
+    if n < 0 or n >= len(st):
+        raise IndexError
+    v = st[-n - 1]
+    if roll:
+        del st[-n - 1]
+    st.append(v)
+
+
+def _op_ifdup(st):
+    _need(st, 1)
+    if _cast_bool(st[-1]):
+        st.append(st[-1])
+
+
+def _op_nip(st):
+    _need(st, 2)
+    del st[-2]
+
+
+def _op_rot(st):
+    _need(st, 3)
+    st.append(st.pop(-3))
+
+
+def _op_tuck(st):
+    _need(st, 2)
+    st.insert(-2, st[-1])
+
+
+def _op_2rot(st):
+    _need(st, 6)
+    a, b = st.pop(-6), st.pop(-5)
+    st.extend([a, b])
+
+
+def _op_2swap(st):
+    _need(st, 4)
+    st[-4:] = st[-2:] + st[-4:-2]
+
+
+def _op_size(st):
+    _need(st, 1)
+    st.append(_scriptnum(len(st[-1])))
+
+
+def _op_numequal(st):
+    _need(st, 2)
+    b, a = _num4(st.pop()), _num4(st.pop())
+    st.append(b"\x01" if a == b else b"")
+
+
+def _op_sha256(st):
+    _need(st, 1)
+    st.append(sha256(st.pop()))
+
+
+def _op_3dup(st):
+    _need(st, 3)
+    st.extend(st[-3:])
+
+
+def _op_over(st):
+    _need(st, 2)
+    st.append(st[-2])
+
+
+def _op_2over(st):
+    _need(st, 4)
+    st.extend(st[-4:-2])
+
+
+# Opcodes added for the reference implementation's vectors (pq_script_assets.json), with Bitcoin
+# Core's semantics: OP_3DUP, OP_2OVER, OP_2ROT, OP_2SWAP, OP_IFDUP, OP_NIP, OP_OVER, OP_PICK,
+# OP_ROLL, OP_ROT, OP_TUCK, OP_SIZE, OP_NUMEQUAL, OP_SHA256.
+_STACK_OPS = {0x6F: _op_3dup, 0x70: _op_2over, 0x71: _op_2rot, 0x72: _op_2swap, 0x73: _op_ifdup,
+              0x77: _op_nip, 0x78: _op_over, 0x79: lambda st: _op_pick(st, False),
+              0x7A: lambda st: _op_pick(st, True), 0x7B: _op_rot, 0x7D: _op_tuck, 0x82: _op_size,
+              0x9C: _op_numequal, 0xA8: _op_sha256}
+
+
 def _sig_and_type(sig: bytes, size: int) -> tuple:
     """BIP342 encoding: exactly `size` bytes is SIGHASH_DEFAULT; one more byte is the hash type,
     which may not be 0x00. Anything else fails."""
@@ -740,6 +880,8 @@ def run_tapscript(tx: Tx, idx: int, script: bytes, stack: list, prevouts: list, 
                 if len(st) + len(alt) > 1000:
                     raise Invalid("tapscript: stack too large")
             continue
+        if op in (0x65, 0x66):                             # OP_VERIF, OP_VERNOTIF: fail even unexecuted
+            raise Invalid("tapscript: OP_VERIF or OP_VERNOTIF")
         if op in (0x63, 0x64):                             # OP_IF, OP_NOTIF
             v = False
             if live:
@@ -780,6 +922,8 @@ def run_tapscript(tx: Tx, idx: int, script: bytes, stack: list, prevouts: list, 
                 if len(st) < 2:
                     raise IndexError
                 st.extend(st[-2:])
+            elif op in _STACK_OPS:                         # Core's stack, size, numeric and hash opcodes
+                _STACK_OPS[op](st)
             elif op == 0x91:                               # OP_NOT
                 a = st.pop()
                 if len(a) > 4:
@@ -845,7 +989,7 @@ def run_tapscript(tx: Tx, idx: int, script: bytes, stack: list, prevouts: list, 
                 else:
                     pk, sig = st.pop(), st.pop()
                 if sig and len(pk) == 48:
-                    budget -= 75                           # stand-in: never the stateless form
+                    budget -= 750 if sig[0] == 255 else 75     # stateless or stateful, by indicator
                     if budget < 0:
                         raise Invalid("tapscript: sigops budget exceeded")
                 if not pk:
@@ -856,9 +1000,9 @@ def run_tapscript(tx: Tx, idx: int, script: bytes, stack: list, prevouts: list, 
                 elif len(pk) != 48:
                     res = True                             # unknown key type: no verification
                 else:
-                    s64, ht = _sig_and_type(sig, 64)
+                    body, ht = _sig_and_type(sig, shrincs_sig_size(sig[0]))
                     msg = tapscript_sighash(tx, idx, prevouts, ht, script, 0x03, annex, codesep)
-                    if pk[:16] != SHRINCS_STANDIN_SEED or not verify_schnorr(pk[16:], s64, msg):
+                    if not SHRINCS_REF.shrincs_verify(msg, body, SHRINCS_CTX, pk):
                         raise Invalid("tapscript: bad SHRINCS signature")
                     res = verified = True
                 if op == OP_CHECKSHRINCSADD:
@@ -955,12 +1099,28 @@ def _num(n: int) -> bytes:
     return b"" if n == 0 else bytes([n]) if n < 0x80 else (n).to_bytes(2, "little")
 
 
+# OP_VERIF and OP_VERNOTIF, and the fifteen disabled opcodes (OP_CAT, OP_SUBSTR, OP_LEFT, OP_RIGHT,
+# OP_INVERT, OP_AND, OP_OR, OP_XOR, OP_2MUL, OP_2DIV, OP_MUL, OP_DIV, OP_MOD, OP_LSHIFT, OP_RSHIFT): in
+# Bitcoin's interpreter these fail a segwit v0 script even in an unexecuted branch.
+P2WSH_ALWAYS_FAIL = frozenset({0x65, 0x66, 0x7E, 0x7F, 0x80, 0x81, 0x83, 0x84, 0x85, 0x86, 0x8D, 0x8E,
+                               0x95, 0x96, 0x97, 0x98, 0x99})
+
+
 def run_p2wsh(tx: Tx, idx: int, witness: list, spk: bytes, amount: int):
+    try:
+        _run_p2wsh(tx, idx, witness, spk, amount)
+    except IndexError:
+        raise Invalid("p2wsh: stack underflow")
+
+
+def _run_p2wsh(tx: Tx, idx: int, witness: list, spk: bytes, amount: int):
     if not witness:
         raise Invalid("p2wsh: empty witness")
     script, stack = witness[-1], list(witness[:-1])
     if sha256(script) != spk[2:]:
         raise Invalid("p2wsh: witness script does not match")
+    if any(len(e) > 520 for e in stack):                   # BIP141: witness stack items for v0 scripts
+        raise Invalid("p2wsh: witness item too large")
 
     def checksig(sig, pub):
         if not sig or sig[-1] != 0x01:
@@ -971,13 +1131,58 @@ def run_p2wsh(tx: Tx, idx: int, witness: list, spk: bytes, amount: int):
         except Exception:
             return False
 
-    i = 0
+    if len(script) > 10000:                                # MAX_SCRIPT_SIZE
+        raise Invalid("p2wsh: script too large")
+    i, ex, ops = 0, [], 0
     while i < len(script):
+        if i and len(stack) > 1000:                        # MAX_STACK_SIZE, checked after every opcode
+            raise Invalid("p2wsh: stack too large")        # as in Bitcoin; no initial check for v0
         op = script[i]
         i += 1
-        if 0x01 <= op <= 0x4b:
-            stack.append(script[i:i + op])
-            i += op
+        live = all(ex)
+        if op > 0x60:                                      # every non-push opcode counts, executed or not
+            ops += 1
+            if ops > 201:
+                raise Invalid("p2wsh: too many opcodes")
+        if op in P2WSH_ALWAYS_FAIL:                        # fail even in an unexecuted branch
+            raise Invalid("p2wsh: disabled opcode")
+        if op in (0x63, 0x64):                             # OP_IF, OP_NOTIF
+            v = False
+            if live:
+                if not stack:
+                    raise Invalid("p2wsh: IF without an argument")
+                v = _cast_bool(stack.pop()) == (op == 0x63)
+            ex.append(v)
+            continue
+        if op in (0x67, 0x68):                             # OP_ELSE, OP_ENDIF
+            if not ex:
+                raise Invalid("p2wsh: unbalanced conditional")
+            if op == 0x67:
+                ex[-1] = not ex[-1]
+            else:
+                ex.pop()
+            continue
+        if 0x01 <= op <= 0x4e:                             # direct pushes and OP_PUSHDATA1/2/4, parsed
+            if op <= 0x4b:                                 # whether or not the branch executes
+                n = op
+            else:
+                w = {0x4c: 1, 0x4d: 2, 0x4e: 4}[op]
+                if i + w > len(script):
+                    raise Invalid("p2wsh: push past the end of the script")
+                n = int.from_bytes(script[i:i + w], "little")
+                i += w
+            if i + n > len(script):
+                raise Invalid("p2wsh: push past the end of the script")
+            if n > 520:                                    # MAX_SCRIPT_ELEMENT_SIZE, executed or not
+                raise Invalid("p2wsh: push too large")
+            if live:
+                stack.append(script[i:i + n])
+            i += n
+            continue
+        if not live:
+            continue
+        if op >= 0xba:                                     # undefined in segwit v0, incl. 0xd2-0xd4
+            raise Invalid("p2wsh: bad opcode")
         elif op == 0x00:
             stack.append(b"")
         elif 0x51 <= op <= 0x60:
@@ -997,9 +1202,22 @@ def run_p2wsh(tx: Tx, idx: int, witness: list, spk: bytes, amount: int):
             pub, sig = stack.pop(), stack.pop()
             stack.append(b"\x01" if checksig(sig, pub) else b"")
         elif op == 0xae:                                   # OP_CHECKMULTISIG
-            n = stack.pop()[0]
+            nb = stack.pop()
+            if len(nb) > 4:
+                raise Invalid("p2wsh: numeric operand longer than 4 bytes")
+            n = _scriptnum_value(nb)
+            if not 0 <= n <= 20:
+                raise Invalid("p2wsh: CHECKMULTISIG key count out of range")
+            ops += n                                       # each key counts towards the 201 limit
+            if ops > 201:
+                raise Invalid("p2wsh: too many opcodes")
             pubs = [stack.pop() for _ in range(n)][::-1]
-            m = stack.pop()[0]
+            mb = stack.pop()
+            if len(mb) > 4:
+                raise Invalid("p2wsh: numeric operand longer than 4 bytes")
+            m = _scriptnum_value(mb)
+            if not 0 <= m <= n:
+                raise Invalid("p2wsh: CHECKMULTISIG signature count out of range")
             sigs = [stack.pop() for _ in range(m)][::-1]
             if stack.pop() != b"":
                 raise Invalid("p2wsh: NULLDUMMY")
@@ -1014,6 +1232,10 @@ def run_p2wsh(tx: Tx, idx: int, witness: list, spk: bytes, amount: int):
             stack.append(b"\x01" if ok else b"")
         else:
             raise Invalid("p2wsh: opcode not in prototype")
+    if script and len(stack) > 1000:                       # after the last opcode
+        raise Invalid("p2wsh: stack too large")
+    if ex:
+        raise Invalid("p2wsh: unbalanced conditional")
     if len(stack) != 1 or stack[0] in (b"", b"\x00"):
         raise Invalid("p2wsh: script failed or stack not clean")
 
@@ -1206,6 +1428,10 @@ def u_hash_type(tx: "Tx", idx: int, spk: bytes) -> int:
         w = list(tx.vin[idx].witness)
         if len(w) >= 2 and w[-1][:1] == b"\x50":
             w.pop()
+        if len(w) >= 2:
+            # A script-path U has no single signature whose hash type this rule could read; revision
+            # 8.6 rejects it first (require_key_path_u, EV.U_SCRIPT_PATH), so it never reaches here.
+            return 0x01
         return 0x01 if len(w[0]) == 64 else w[0][64]          # 64 bytes is SIGHASH_DEFAULT (ALL)
     if is_p2pk(spk) or is_p2pkh(spk):
         r = Reader(tx.vin[idx].script_sig)
@@ -1318,6 +1544,21 @@ REASONS = {
     "p2wsh: EQUALVERIFY failed": "SIG.P2WSH_EQUALVERIFY",
     "p2wsh: NULLDUMMY": "SIG.P2WSH_NULLDUMMY",
     "p2wsh: opcode not in prototype": "PROTO.P2WSH_OPCODE",
+    "p2wsh: bad opcode": "SIG.P2WSH_BAD_OPCODE",
+    "p2wsh: IF without an argument": "SIG.P2WSH_IF_ARGUMENT",
+    "p2wsh: unbalanced conditional": "SIG.P2WSH_UNBALANCED_CONDITIONAL",
+    "p2wsh: push past the end of the script": "SIG.P2WSH_PUSH_PAST_END",
+    "p2wsh: push too large": "SIG.P2WSH_PUSH_SIZE",
+    "p2wsh: disabled opcode": "SIG.P2WSH_DISABLED_OPCODE",
+    "p2wsh: too many opcodes": "SIG.P2WSH_OP_COUNT",
+    "p2wsh: script too large": "SIG.P2WSH_SCRIPT_SIZE",
+    "p2wsh: stack underflow": "SIG.P2WSH_UNDERFLOW",
+    "p2wsh: stack too large": "SIG.P2WSH_STACK_SIZE",
+    "p2wsh: numeric operand longer than 4 bytes": "SIG.P2WSH_NUM_SIZE",
+    "p2wsh: CHECKMULTISIG key count out of range": "SIG.P2WSH_PUBKEY_COUNT",
+    "p2wsh: CHECKMULTISIG signature count out of range": "SIG.P2WSH_SIG_COUNT",
+    "tapscript: OP_VERIF or OP_VERNOTIF": "SIG.TAPSCRIPT_VERIF",
+    "p2wsh: witness item too large": "SIG.P2WSH_ITEM_SIZE",
     "p2wsh: script failed or stack not clean": "SIG.P2WSH",
     "p2wpkh: witness must be <sig> <pubkey>": "SIG.P2WPKH_WITNESS",
     "p2wpkh: wrong key or sighash type": "SIG.P2WPKH_KEY",

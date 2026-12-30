@@ -626,8 +626,8 @@ def scenarios():
     S.append(r.out)
 
     # ---------------------------------------------------------------- Taproot script path and the
-    # authorizing SHRINCS predicate (docs/MINIMAL_CORE.md draft 3.15, vectors 1 to 27). SHRINCS is a
-    # stand-in (es8.shrincs_standin_key). Each script vector spends its own P2TR output twice: at
+    # authorizing SHRINCS predicate (docs/MINIMAL_CORE.md draft 3.15, vectors 1 to 27). Signatures
+    # are SHRINCS 0.2.0 (es8.shrincs_key, derived from the key below). Each script vector spends its own P2TR output twice: at
     # T - 1, where it must be valid (the script succeeds), and at T without evidence, where an E0
     # input is valid and an elliptic-curve input fails with EV.MISSING_BUNDLE.
     cases = [(n, sc, st, want) for n, sc, st, want in T.SCRIPT_VECTORS]
@@ -894,7 +894,7 @@ def run():
     must = [s for s in forged_steps if "attempt" in s] + [s for s in collision_steps if "attempt" in s]
     return {"spec": "ES8 revision 8.6 (draft)",
             "keys": {"U_privkey": "11" * 32, "carrier_A_privkey": "aa" * 32, "carrier_B_privkey": "bb" * 32,
-                     "shrincs_p2tr_internal_privkey": "47" * 32, "shrincs_standin_privkey": "58" * 32,
+                     "shrincs_p2tr_internal_privkey": "47" * 32, "shrincs_seed_privkey": "58" * 32,
                      "mixed_leaf_secp256k1_privkey": "69" * 32},
             "scenarios": S,
             "must_reproduce": [{"scenario": n, "attempt": s["attempt"], "txid": s["txid"], "expect": s["expect"],

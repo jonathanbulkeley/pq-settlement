@@ -2154,22 +2154,23 @@ def test_successive_re_escrows_settle_only_at_the_inherited_height():
 
 # ================================================================== Taproot script path and the
 # authorizing SHRINCS predicate (docs/MINIMAL_CORE.md, draft 3.15). Numbers are the note's vectors.
-# The SHRINCS scheme is a stand-in (es8.shrincs_standin_key); the opcode rules follow the pinned
-# OP_CHECKSHRINCS draft. Classification is read from the node: an input whose spend is valid before
+# Signatures are SHRINCS 0.2.0 through its vendored Python reference (es8.shrincs_key); the opcode
+# rules follow the pinned OP_CHECKSHRINCS draft. Classification is read from the node: an input whose spend is valid before
 # T and still valid without evidence at T is E0; one that then needs evidence is elliptic-curve.
 
 from es8 import (OP_CHECKSHRINCS, OP_CHECKSHRINCSADD, OP_CHECKSHRINCSVERIFY, p2tr_scripts,
-                 shrincs_standin_key, sign_tapscript, verify_input)
+                 shrincs_key, sign_tapscript, verify_input)
 
 SH_INT = PrivateKey(bytes.fromhex("47" * 32))      # internal key of the P2TR output
-SH_KEY = PrivateKey(bytes.fromhex("58" * 32))      # the owner's SHRINCS (stand-in) key
+SH_KEY = PrivateKey(bytes.fromhex("58" * 32))      # seeds the owner's SHRINCS key
 KS1 = PrivateKey(bytes.fromhex("69" * 32))          # a secp256k1 key in mixed leaves
-SK = shrincs_standin_key(SH_KEY)                   # 48 bytes
+SK = shrincs_key(SH_KEY)                           # 48 bytes
 KS1X = KS1.public_key.format(compressed=True)[1:]
 UT = (b"\x07" * 32, 0)
 OP_1, OP_DROP, OP_DUP, OP_IF, OP_ELSE, OP_ENDIF = b"\x51", b"\x75", b"\x76", b"\x63", b"\x67", b"\x68"
 VFY, CHK, ADD = bytes([OP_CHECKSHRINCSVERIFY]), bytes([OP_CHECKSHRINCS]), bytes([OP_CHECKSHRINCSADD])
 PUSH_SK = b"\x30" + SK
+BAD_SHR = b"\xfe" + b"\x00" * (es8.shrincs_sig_size(0xFE) - 1)   # well-formed length, not a valid signature
 
 L1 = PUSH_SK + VFY + OP_1                                          # vectors 1, 2, 10, 11
 L3 = OP_IF + PUSH_SK + VFY + OP_ELSE + b"\x20" + KS1X + b"\xad" + OP_ENDIF + OP_1
@@ -2270,7 +2271,7 @@ def test_v02_pre_fork_rules_accept_what_the_fork_refuses():
     """The SHRINCS opcodes are OP_SUCCESSx to a node without the fork, so a spend with a bad SHRINCS
     signature is valid there: the new rule only refuses, as a soft fork must."""
     def bad(tx, coins, script):
-        return b"\x00" * 64
+        return BAD_SHR
     ch, tx = sh_case(L1, [bad])
     legacy_consensus_accepts(tx, [(AMT, ch.node.utxos[UT].spk)])
     with pytest.raises(Invalid, match="bad SHRINCS signature"):
@@ -2280,7 +2281,7 @@ def test_v02_pre_fork_rules_accept_what_the_fork_refuses():
 def test_shrincs_rules_apply_from_activation_not_from_the_trigger():
     """Activation is at height 0 (ES8 §4); T only switches on the evidence rules. At T - 1 a bad
     SHRINCS signature is already invalid to the node, while a node without the fork accepts it."""
-    ch, tx = sh_case(L1, [lambda tx, coins, script: b"\x00" * 64])
+    ch, tx = sh_case(L1, [lambda tx, coins, script: BAD_SHR])
     assert P.T - 1 < P.T
     with pytest.raises(Invalid, match="bad SHRINCS signature"):
         ch.node.validate(tx, P.T - 1)
@@ -2622,6 +2623,188 @@ def test_core_script_assets_taproot():
     assert (len(v["tests"]), ok, fail) == (1119, 1119, 359)
 
 
+def test_hashcover_pq_script_assets():
+    """The OP_CHECKSHRINCS reference implementation's own vectors (bitcoin-hashcover/bitcoin
+    a1ccb975, src/test/data/pq_script_assets.json; vendored in vectors/ with the P2TR and P2WSH
+    entries kept and the P2MR entries, which the prototype does not implement, left out): each
+    success witness verifies and each failure fails, under the rules the entry's flags name, with
+    real SHRINCS 0.2.0 signatures and no case outside the prototype."""
+    import gzip
+    from es8 import Reader
+    v = json.loads(gzip.open(HERE / "vectors" / "hashcover_pq_script_assets.json.gz").read())
+    assert v["commit"] == "a1ccb975db4e16aa95f54bbc741a4b2460e0c4b8"
+    assert v["sha256_of_source"] == "94add2cb3418f610ce8e1c1971f7690fc0e0cdd23a5a82c767cae80fdb2018e0"
+
+    def txout(h):
+        b = bytes.fromhex(h)
+        r = Reader(b[8:])
+        return int.from_bytes(b[:8], "little"), r.take(r.compact())
+    # The prototype's reason for each failure entry, matched to the entry's description. A stateful
+    # indicator with a wrong-length body fails at the length rule, which is part of verification.
+    reasons = {
+        'checkshrincs/single: explicit hash type 0x00': 'SIG.TAPSCRIPT_ENCODING',
+        'checkshrincs/single: explicit hash type 0x04': 'SIG.TAPROOT_HASHTYPE',
+        'checkshrincs/single: S + 2 bytes': 'SIG.TAPSCRIPT_ENCODING',
+        'checkshrincs/single: S - 1 bytes': 'SIG.TAPSCRIPT_ENCODING',
+        'checkshrincs/single: altered byte': 'SIG.TAPSCRIPT_SHRINCS',
+        'checkshrincs/single: signature over key_version 0': 'SIG.TAPSCRIPT_SHRINCS',
+        'checkshrincs/single: signature with an empty context': 'SIG.TAPSCRIPT_SHRINCS',
+        'checkshrincs/single: signature by another key': 'SIG.TAPSCRIPT_SHRINCS',
+        'checkshrincs/empty_key: empty key, empty signature: fails': 'SIG.TAPSCRIPT_EMPTY_KEY',
+        'checkshrincs/empty_key: empty key, signature: fails': 'SIG.TAPSCRIPT_EMPTY_KEY',
+        'checkshrincs/single: stateful indicator: charged 75, then verified': 'SIG.TAPSCRIPT_ENCODING',
+        'checkshrincs/single: stateless indicator: charged 750 before verification': 'SIG.TAPSCRIPT_BUDGET',
+        'checkshrincs/mix_stateful: OP_CHECKSIG* checks then one SHRINCS check: budget of 1624 does not': 'SIG.TAPSCRIPT_BUDGET',
+        'checkshrincs/mix_stateless: OP_CHECKSIG* checks then one SHRINCS check: budget of 6649 does not': 'SIG.TAPSCRIPT_BUDGET',
+        'checkshrincs/verify: OP_CHECKSHRINCSVERIFY, empty signature': 'SIG.TAPSCRIPT_CHECKSHRINCSVERIFY',
+        'checkshrincs/add2: empty signature adds 0': 'SIG.TAPSCRIPT',
+        'checkshrincs/add2: invalid second signature of the right length': 'SIG.TAPSCRIPT_SHRINCS',
+        'checkshrincs/drop: a 6001-byte witness element': 'SIG.TAPSCRIPT_SIZE',
+        'checkshrincs/push_over: a 6001-byte push': 'SIG.TAPSCRIPT_PUSH_SIZE',
+        'checkshrincs/plain_drop: no OP_CHECKSHRINCS*: the 520-byte limit stays': 'SIG.TAPSCRIPT_SIZE',
+        'checkshrincs/plain_push: no OP_CHECKSHRINCS*: the 520-byte push limit stays': 'SIG.TAPSCRIPT_PUSH_SIZE',
+        'checkshrincs/single: SIGHASH_SINGLE without an output at its index': 'SIG.TAPROOT_SINGLE',
+        'checkshrincs/codesep: signature without the codeseparator position': 'SIG.TAPSCRIPT_SHRINCS',
+        'checkshrincs/under: OP_CHECKSHRINCS with one stack item': 'SIG.TAPSCRIPT_UNDERFLOW',
+        'checkshrincs/under_verify: OP_CHECKSHRINCSVERIFY with one stack item': 'SIG.TAPSCRIPT_UNDERFLOW',
+        'checkshrincs/under_add: OP_CHECKSHRINCSADD with two stack items': 'SIG.TAPSCRIPT_UNDERFLOW',
+        'checkshrincs/add_num: OP_CHECKSHRINCSADD with a 5-byte number': 'SIG.TAPSCRIPT_NUM_SIZE',
+        'checkshrincs/wsh: OP_CHECKSHRINCS executed: a bad opcode': 'SIG.P2WSH_BAD_OPCODE',
+    }
+    ok = fail = 0
+    for t in v["tests"]:
+        prev, i = [txout(p) for p in t["prevouts"]], t["index"]
+        tx = parse_tx(bytes.fromhex(t["tx"]))
+        side = "success" if "success" in t else "failure"
+        w = [bytes.fromhex(x) for x in t[side]["witness"]]
+        try:
+            es8.verify_input(tx, i, w, prev, fork="CHECKSHRINCS" in t["flags"].split(","))
+            got = True
+        except Invalid as e:
+            assert es8.reason_id(e) == reasons[t["comment"]], (t["comment"], e)
+            got = False
+        assert got == (side == "success"), (t["comment"], side)
+        ok += got
+        fail += not got
+    assert (len(v["tests"]), ok, fail, len(reasons)) == (75, 47, 28, 28)
+
+
+def _p2wsh(script, stack=()):
+    spk = b"\x00\x20" + es8.sha256(script)
+    tx = Tx([TxIn(b"\x01" * 32, 0)], [TxOut(1000, b"\x51")])
+    es8.run_p2wsh(tx, 0, list(stack) + [script], spk, 2000)
+
+
+def _pushdata(form, data):
+    if form == 1:
+        return b"\x4c" + len(data).to_bytes(1, "little") + data
+    return (b"\x4d" + len(data).to_bytes(2, "little") if form == 2 else b"\x4e" + len(data).to_bytes(4, "little")) + data
+
+
+@pytest.mark.parametrize("form", [1, 2, 4])
+def test_p2wsh_pushdata_is_skipped_whole_in_an_unexecuted_branch(form):
+    """The data of an unexecuted OP_PUSHDATA1/2/4 is never read as opcodes: here it is 104 bytes whose
+    first byte is OP_ENDIF (0x68), and the length byte of OP_PUSHDATA1 is 0x68 as well."""
+    data = b"\x68" + b"\xd2" * 103
+    _p2wsh(b"\x00\x63" + _pushdata(form, data) + b"\x68\x51")
+    _p2wsh(b"\x51\x63" + _pushdata(form, data) + b"\x75\x68\x51")     # executed: pushed, then dropped
+
+
+@pytest.mark.parametrize("script", [b"\x00\x63\x4c", b"\x00\x63\x4c\x05\x01\x68\x51",
+                                    b"\x00\x63\x4d\x01", b"\x00\x63\x4e\xff\xff\x00\x00\x68\x51",
+                                    b"\x05\x01\x51"])
+def test_p2wsh_push_past_the_end_fails(script):
+    with pytest.raises(Invalid, match="p2wsh: push past the end of the script"):
+        _p2wsh(script)
+
+
+@pytest.mark.parametrize("executed", [True, False])
+def test_p2wsh_push_over_520_bytes_fails_executed_or_not(executed):
+    _p2wsh((b"\x51" if executed else b"\x00") + b"\x63" + _pushdata(2, b"\x01" * 520) + b"\x75\x68\x51"
+           if executed else b"\x00\x63" + _pushdata(2, b"\x01" * 520) + b"\x68\x51")
+    with pytest.raises(Invalid, match="p2wsh: push too large"):
+        _p2wsh((b"\x51" if executed else b"\x00") + b"\x63" + _pushdata(2, b"\x01" * 521) + b"\x75\x68\x51")
+
+
+def test_p2wsh_witness_item_over_520_bytes_fails():
+    _p2wsh(b"\x75\x51", [b"\x01" * 520])
+    with pytest.raises(Invalid, match="p2wsh: witness item too large"):
+        _p2wsh(b"\x75\x51", [b"\x01" * 521])
+
+
+@pytest.mark.parametrize("op", sorted(es8.P2WSH_ALWAYS_FAIL))
+def test_p2wsh_disabled_opcodes_fail_even_in_an_unexecuted_branch(op):
+    with pytest.raises(Invalid, match="p2wsh: disabled opcode"):
+        _p2wsh(b"\x00\x63" + bytes([op]) + b"\x68\x51")
+
+
+def test_p2wsh_undefined_opcode_only_fails_when_executed():
+    _p2wsh(b"\x00\x63\xd2\x68\x51")
+    with pytest.raises(Invalid, match="p2wsh: bad opcode"):
+        _p2wsh(b"\x51\x63\xd2\x68\x51")
+
+
+def test_p2wsh_opcode_count_limit():
+    _p2wsh(b"\x75" * 201 + b"\x51", [b"\x01"] * 201)                 # 201 counted opcodes
+    with pytest.raises(Invalid, match="p2wsh: too many opcodes"):
+        _p2wsh(b"\x75" * 202 + b"\x51", [b"\x01"] * 202)
+    with pytest.raises(Invalid, match="p2wsh: too many opcodes"):     # unexecuted opcodes count too
+        _p2wsh(b"\x00\x63" + b"\x61" * 200 + b"\x68\x51")
+
+
+def test_p2wsh_checkmultisig_keys_count_towards_the_opcode_limit():
+    keys = [PrivateKey(bytes([k]) * 32).public_key.format(compressed=True) for k in range(1, 21)]
+    def ms(extra):
+        return b"\x75" * extra + b"\x00" + b"".join(b"\x21" + k for k in keys[:16]) + b"\x60\xae"
+    _p2wsh(ms(184), [b""] + [b"\x01"] * 184)    # 0-of-16: 184 OP_DROPs + OP_CHECKMULTISIG + 16 keys = 201
+    with pytest.raises(Invalid, match="p2wsh: too many opcodes"):
+        _p2wsh(ms(185), [b""] + [b"\x01"] * 185)
+
+
+def test_p2wsh_script_size_limit():
+    body = _pushdata(2, b"\x01" * 500) + b"\x75"
+    big = body * 19 + b"\x51"
+    assert len(big) <= 10000
+    _p2wsh(big)
+    with pytest.raises(Invalid, match="p2wsh: script too large"):
+        _p2wsh(body * 20 + b"\x51")
+
+
+@pytest.mark.parametrize("script,stack", [(b"\x75\x51", []), (b"\xae", []), (b"\x00\x52\xae", [b""])])
+def test_p2wsh_stack_underflow_is_a_rejection_not_a_crash(script, stack):
+    with pytest.raises(Invalid, match="p2wsh: stack underflow"):
+        _p2wsh(script, stack)
+
+
+@pytest.mark.parametrize("script,reason", [(b"\x00\x01\x15\xae", "key count out of range"),
+                                           (b"\x52\x00\x51\xae", "signature count out of range")])
+def test_p2wsh_checkmultisig_count_bounds(script, reason):
+    with pytest.raises(Invalid, match=reason):
+        _p2wsh(script, [b"", b"\x01"])
+
+
+def test_p2wsh_stack_limit_is_checked_after_every_opcode():
+    """Bitcoin checks the 1,000-element limit after each opcode (interpreter.cpp, "Size limits"); the
+    initial-stack check applies to tapscript only, so a v0 witness of 1,001 items whose script starts
+    by dropping one is not rejected for its size. No such spend can be valid: v0 needs exactly one
+    item at the end, and 201 counted opcodes cannot remove a thousand, so the difference shows only
+    in which error a spend fails with."""
+    with pytest.raises(Invalid, match="p2wsh: script failed or stack not clean"):
+        _p2wsh(b"\x51\x51", [b"\x01"] * 998)                         # reaches 1,000: within the limit
+    with pytest.raises(Invalid, match="p2wsh: stack too large"):
+        _p2wsh(b"\x51\x51", [b"\x01"] * 999)                         # reaches 1,001 after the last push
+    with pytest.raises(Invalid, match="p2wsh: stack too large"):
+        _p2wsh(b"\x51\x51\x75\x75", [b"\x01"] * 999)                 # dropping afterwards does not help
+    with pytest.raises(Invalid, match="p2wsh: script failed or stack not clean"):
+        _p2wsh(b"\x75", [b"\x01"] * 1001)                             # 1,000 after the first opcode
+
+
+@pytest.mark.parametrize("op", [0x65, 0x66])
+def test_tapscript_verif_fails_even_in_an_unexecuted_branch(op):
+    with pytest.raises(Invalid, match="tapscript: OP_VERIF or OP_VERNOTIF"):
+        run_leaf(b"\x00\x63" + bytes([op]) + b"\x68\x51", [])
+
+
 # ---- resource limits and edge cases of the tapscript interpreter
 
 def run_leaf(script, stack, fork=True):
@@ -2688,12 +2871,13 @@ def budget_script(m, key=b"\x01\x02", op=b"\xad"):
     return (OP_DUP + key + op) * m + OP_DROP + OP_1
 
 
-def boundary(make_script, stack, cost):
-    """The largest m whose script fits the BIP342 budget, found from the witness size."""
+def boundary(make_script, stack, cost, sig_size=64):
+    """The largest m whose script fits the BIP342 budget, found from the witness size. A callable
+    stack item stands for a signature of sig_size bytes."""
     m = 1
     while m < 1000:
         spk, tk, cb = sh_output(make_script(m + 1))
-        w = [s if not callable(s) else b"\x00" * 64 for s in stack] + [make_script(m + 1), cb]
+        w = [s if not callable(s) else b"\x00" * sig_size for s in stack] + [make_script(m + 1), cb]
         size = len(es8.compact(len(w))) + sum(len(es8.varbytes(x)) for x in w)
         if cost * (m + 1) > 50 + size:
             return m
@@ -2712,7 +2896,7 @@ def test_sigops_budget_for_checksig():
 def test_sigops_budget_charges_75_per_shrincs_check():
     def make(m):
         return (OP_DUP + PUSH_SK + VFY) * m + OP_DROP + OP_1
-    m = boundary(make, [shr()], 75)
+    m = boundary(make, [shr()], 75, sig_size=es8.shrincs_sig_size(254))   # a stateful signature at state 0
     run_leaf(make(m), [shr()])
     with pytest.raises(Invalid, match="sigops budget exceeded"):
         run_leaf(make(m + 1), [shr()])
@@ -2736,8 +2920,8 @@ def test_undefined_op_success_makes_the_leaf_valid_and_never_qualifies(branch):
     assert run_leaf(script, [b"\x00" * 64]) is False   # even with a bad SHRINCS signature
 
 
-def test_shrincs_standin_key_prefix_is_part_of_the_key():
-    other = b"\x5b" + SK[1:]
+def test_every_byte_of_the_shrincs_key_is_bound():
+    other = SK[:47] + bytes([SK[47] ^ 1])
     script = b"\x30" + other + VFY + OP_1
     with pytest.raises(Invalid, match="bad SHRINCS signature"):
         run_leaf(script, [lambda tx, coins, s: sign_tapscript(tx, 0, SH_KEY, coins, s, 0, shrincs=True)])

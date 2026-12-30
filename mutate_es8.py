@@ -89,11 +89,27 @@ M = {
     "carrier signature is 64 bytes": ('if len(i.witness) not in (1, 2) or len(i.witness[0]) != 64:', 'if len(i.witness) not in (1, 2):'),
     "tapscript stack limit on pushes": ('                st.append(data)\n                if len(st) + len(alt) > 1000:', '                st.append(data)\n                if False:'),
     "tapscript sigops budget": ('                    budget -= 50\n', '                    budget -= 0\n'),
-    "SHRINCS sigops charge": ('                    budget -= 75', '                    budget -= 0'),
+    "SHRINCS stateful charge 75": ('budget -= 750 if sig[0] == 255 else 75', 'budget -= 750 if sig[0] == 255 else 0'),
+    "SHRINCS stateless charge 750": ('budget -= 750 if sig[0] == 255 else 75', 'budget -= 75 if sig[0] == 255 else 75'),
+    "SHRINCS signature length from the indicator": ('body, ht = _sig_and_type(sig, shrincs_sig_size(sig[0]))', 'body, ht = sig, 0x00'),
+    "SHRINCS context string": ('SHRINCS_CTX = b"bitcoin/tapscript"', 'SHRINCS_CTX = b""'),
+    "P2WSH: OP_PUSHDATA data skipped in an unexecuted branch": ('        if 0x01 <= op <= 0x4e:                             # direct pushes and OP_PUSHDATA1/2/4, parsed', '        if 0x01 <= op <= 0x4b:                             # direct pushes and OP_PUSHDATA1/2/4, parsed'),
+    "P2WSH: push past the end fails": ('            if i + n > len(script):\n                raise Invalid("p2wsh: push past the end of the script")', '            if False:\n                raise Invalid("p2wsh: push past the end of the script")'),
+    "P2WSH: 520-byte push limit": ('            if n > 520:                                    # MAX_SCRIPT_ELEMENT_SIZE', '            if False:                                      # MAX_SCRIPT_ELEMENT_SIZE'),
+    "P2WSH: 520-byte witness item limit": ('    if any(len(e) > 520 for e in stack):                   # BIP141', '    if False:                                              # BIP141'),
+    "P2WSH: disabled opcodes fail even unexecuted": ('        if op in P2WSH_ALWAYS_FAIL:                        # fail even in an unexecuted branch', '        if False:                                          # fail even in an unexecuted branch'),
+    "P2WSH: 201-opcode limit": ('            ops += 1\n            if ops > 201:', '            ops += 1\n            if False:'),
+    "P2WSH: multisig keys count towards the limit": ('            ops += n                                       # each key counts', '            ops += 0                                       # each key counts'),
+    "P2WSH: 10,000-byte script limit": ('    if len(script) > 10000:                                # MAX_SCRIPT_SIZE', '    if False:                                              # MAX_SCRIPT_SIZE'),
+    "P2WSH: multisig key count bounded": ('            if not 0 <= n <= 20:', '            if not 0 <= n:'),
+    "P2WSH: multisig signature count bounded": ('            if not 0 <= m <= n:', '            if not 0 <= m:'),
+    "tapscript: OP_VERIF fails even unexecuted": ('        if op in (0x65, 0x66):                             # OP_VERIF, OP_VERNOTIF', '        if False:                                          # OP_VERIF, OP_VERNOTIF'),
+    "P2WSH: 1,000-element stack limit": ('        if i and len(stack) > 1000:                        # MAX_STACK_SIZE', '        if False:                                          # MAX_STACK_SIZE'),
+    "P2WSH: stack limit after the last opcode": ('    if script and len(stack) > 1000:                       # after the last opcode', '    if False:                                              # after the last opcode'),
+    "P2WSH: undefined opcodes fail when executed": ('        if op >= 0xba:                                     # undefined in segwit v0', '        if False:                                          # undefined in segwit v0'),
     "tapscript 6,000-byte limit only with SHRINCS opcodes": ('limit = 6000 if fork and any(op in SHRINCS_OPS for op, _ in ins) else 520', 'limit = 6000'),
     "OP_CODESEPARATOR position in the sighash": ('                codesep = n\n', '                pass\n'),
-    "SHRINCS signature verified": ('if pk[:16] != SHRINCS_STANDIN_SEED or not verify_schnorr(pk[16:], s64, msg):', 'if False:'),
-    "SHRINCS stand-in key prefix checked": ('if pk[:16] != SHRINCS_STANDIN_SEED or not verify_schnorr(pk[16:], s64, msg):', 'if not verify_schnorr(pk[16:], s64, msg):'),
+    "SHRINCS signature verified": ('if not SHRINCS_REF.shrincs_verify(msg, body, SHRINCS_CTX, pk):', 'if False:'),
     "SHRINCS opcodes defined under the fork": ('success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS) if fork else TAPSCRIPT_SUCCESS', 'success_ops = TAPSCRIPT_SUCCESS'),
     "SHRINCS opcodes are OP_SUCCESSx before the fork": ('success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS) if fork else TAPSCRIPT_SUCCESS', 'success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS)'),
     "explicit hash type 0x00 refused": ('if len(sig) == size + 1 and sig[size] != 0x00:', 'if len(sig) == size + 1:'),
@@ -108,6 +124,7 @@ for name, (old, new) in M.items():
         shutil.copy(here / "replay_vectors.py", d)
         shutil.copy(here / "es8_vectors.json", d)
         shutil.copytree(here / "vectors", pathlib.Path(d) / "vectors")
+        shutil.copytree(here / "vendor", pathlib.Path(d) / "vendor")
         pathlib.Path(d, "es8.py").write_text(SRC.replace(old, new))
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", d],
                            capture_output=True, text=True)
