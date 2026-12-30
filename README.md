@@ -51,9 +51,10 @@ For 8.6, the independent Go implementation has been updated from the specificati
 
 1. `docs/STRAWMAN.md`: the whole migration (four phases, three gates) and why no freeze.
 2. `docs/MINIMAL_CORE.md`: what the first soft fork must contain, what can follow, and the decisions that cannot wait.
-3. `SPEC_ES.md`: the settlement rules for Phase 4 (classes E0 to E5).
-4. `ES8.md`: byte-level rules, revision 8.5.2 with the 8.6 draft; an independent implementation reproduces both.
-5. `REVIEWER.md`: how to check every claim, what is and is not shown, and the questions most
+3. `docs/THREAT_MODEL.md`: the threats ES8 is designed to handle, what the rules do about each, and what remains.
+4. `SPEC_ES.md`: the settlement rules for Phase 4 (classes E0 to E5).
+5. `ES8.md`: byte-level rules, revision 8.5.2 with the 8.6 draft; an independent implementation reproduces both.
+6. `REVIEWER.md`: how to check every claim, what is and is not shown, and the questions most
    worth a reviewer's time.
 
 `docs/FEASIBILITY.md` and `baseline_core/` describe and implement an earlier design of Phase 4
