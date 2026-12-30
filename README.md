@@ -1,17 +1,33 @@
 # Evidence-graded settlement: no-freeze handling of quantum-vulnerable Bitcoin coins
 
 A draft soft fork for what happens to coins whose elliptic-curve keys a quantum computer may
-break, written as a strawman for review. It does not freeze coins in any form. After an
+break, written as a strawman for review. No coin is frozen or made unspendable. After an
 on-chain trigger, a spend that relies on an elliptic-curve signature either carries evidence
 that predates the attacker's knowledge and settles immediately, or goes into a short escrow
 that settles to the spender unless older, mechanically checkable evidence challenges it.
-Nodes need nothing beyond the UTXO set and block headers; no registry, no committee, no
-judgement of ownership.
+Nodes keep no new state beyond the UTXO set and check evidence against block headers they
+already hold; there is no registry, no committee and no judgement of ownership.
 
 It addresses a different question from post-quantum signature proposals: not which new
 signature scheme to add, but what consensus does with coins whose owners never move them.
 It needs a post-quantum output type to exist (for example BIP-360) and is compatible with
 the hash-based signature work under way.
+
+## How to read this proposal
+
+**What it decides, and what it does not.** Post-quantum output proposals such as Waystone and Hashstone decide how new coins are locked. ES8 decides what consensus does with coins still in elliptic-curve outputs after a break, and it needs one of those output types to exist first. It is written to work with whichever is adopted.
+
+**Nothing changes for ordinary spends until the trigger.** ES8 activation and the trigger T are separate events. Two rules apply from activation. One is the SHRINCS opcode rules, on which carriers rely, and the other is the requirement that an escrow-form output be accounted for by the transaction that creates it. The evidence and settlement rules switch on only at T, which is set by an on-chain canary event or a fixed height. Before T, no spend needs evidence and none is escrowed. Which on-chain event sets the canary trigger is still open (`ES8.md` §15), and the timing of T bears directly on how much protection ES8 gives.
+
+**Who it protects.** The minimal-core note puts the rule in two sentences. Evidence made before the break wins. Otherwise the earliest eligible commitment under ES8's priority rules wins, and a spend nobody contests settles after a delay. An owner who prepared a rescue before the trigger (E1) therefore wins against any later claim. An owner who acts after the trigger is protected if her commitment (E3) is anchored at least k blocks before a thief's escrow is created. In the scenario model the largest keys are attacked first and reached on the first day, which leaves their owners no time to use E3; their protection is to migrate or prepare an E1 rescue before the trigger. That ordering is a modelling assumption, not a prediction (`docs/UNPROTECTED_COINS.md` §4).
+
+**The assumptions it is built for.** ES8 assumes that the first breaks will be small, slow and expensive, one key at a time, and that they are likely to be a few years away. It is not designed to be the best answer under every scenario, and it works best under these two assumptions. Distance gives owners time to migrate, and to prepare rescues once a post-quantum output type exists. A small first break, if it sets the trigger through the canary, comes before attackers can reach most keys, which leaves owners who act after the trigger time to commit. In the scenario model, owners who are still able to act recover all of their coins when attacks begin some years after the trigger, and 82% to 91% on average when attacks begin at once. That average is taken over 100 random placements of such owners, with 5% to 20% of the old cohort's keys assumed to have one; it is a model result, not an empirical probability (`docs/UNPROTECTED_COINS.md` §4, `model/DRAFT10_3.md`). A fast or sudden break shortens both margins. A covert break before the trigger is a known residue that no part of ES8 removes (`docs/UNPROTECTED_COINS.md` §5).
+
+**What it does not protect.** Coins whose owners never act settle in full to whoever spends them, after the escrow delay. A patient attacker who breaks the keys of coins nobody claims, the Patoshi coins included, collects them at full value. ES8 pays every winning claim in full because the protocol cannot tell an owner who claims late from a thief. Reducing what an attacker collects would take a separate rule, a ceiling on settlements or a freeze, and the costs of each are set out in `docs/UNPROTECTED_COINS.md` §4. A time-graded share of settlements was considered and not adopted, because in the scenario model it lowered owners' recovery without reducing what a patient attacker takes. The settlement cap (`docs/SETTLEMENT_CAP.md`) spreads settlements over time but does not change who is paid.
+
+**One dependency, stated as a condition.** The Taproot rule of revision 8.6 applies only if the adopted proposal enables SHRINCS checks in P2TR script paths, as the `OP_CHECKSHRINCS` draft does; under Waystone the question does not arise. ES8 pins the draft text it relies on, and must be checked against the adopted text before implementation (`ES8.md` §1).
+
+**A hard deployment prerequisite.** ES8 cannot deploy unless the chosen post-quantum output type gives its witness an unsigned extension slot, one item after the signature that the type's own rules ignore and no signature covers, with a stated size limit, and offers a signature mode that commits to every input's prevout (`ES8.md` §14). That request goes to the output type's authors, and it can be discussed without taking a position on unmigrated coins.
 
 ## The first soft fork: the minimal core
 
@@ -29,7 +45,7 @@ Revision 8.6 (draft, 30 December 2026) is a proposed extension, not yet frozen. 
 
 ES8 activation and the on-chain trigger are separate events. The SHRINCS opcode rules are assumed to be active from ES8 activation, while the trigger height T switches on only the settlement and evidence rules. That is what lets pre-trigger E1 rescues and E3 commitments rely on real post-quantum authorization of their carriers.
 
-For 8.6, the independent Go implementation has been updated from the specification in a session that never saw the prototype. It reproduces all 170 vector attempts, every Taproot entry of Bitcoin Core's `script_assets_test.json` and all 75 entries of the `OP_CHECKSHRINCS` reference vectors, and agrees with the prototype on every outcome and fee in 96,390 mutated rows. Its P2WSH differential found one prototype bug, now fixed. Before 8.6 can be frozen, three things remain open: a repeat of the real-node check; human review of both implementations; and the readiness conditions in section 7 of the minimal-core note.
+For 8.6, the independent Go implementation has been updated from the specification in a session that never saw the prototype. It reproduces all 170 vector attempts, every Taproot entry of Bitcoin Core's `script_assets_test.json` and all 75 entries of the `OP_CHECKSHRINCS` reference vectors, and agrees with the prototype on every outcome and fee in 96,390 mutated rows. Its P2WSH differential found one prototype bug, now fixed. These results establish agreement between the two implementations and conformance with the stated reference vectors. They do not establish full consensus validation, because the revision 8.6 real-node check has not yet been repeated. Before 8.6 can be frozen, three things remain open: a repeat of the real-node check; human review of both implementations; and the readiness conditions in section 7 of the minimal-core note.
 
 ## Read in this order
 
@@ -44,7 +60,7 @@ For 8.6, the independent Go implementation has been updated from the specificati
 in a patched Bitcoin Core v32.1. Evidence-graded settlement replaced it; the strawman's appendix
 says why. They are kept as a record and are not evidence about the current design.
 
-## Check it in ten minutes
+## Reproduce the checks
 
     pip install pytest
     python3 -m pytest -q test_model_es.py test_es8.py      # 379 passed (444 for the whole repository,
@@ -52,15 +68,16 @@ says why. They are kept as a record and are not evidence about the current desig
     python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
     python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (revision 8.5.2)
     cd independent_go && go run . .                       # second implementation, revision 8.6: 962 checks, 170/170
-    ./run_all.sh                                           # tests, replay, vector regeneration and both mutation runs
+    ./run_all.sh                                           # the Python tests and replay above, plus vector regeneration
+                                                           #   and both mutation runs (much longer); not the Go or real-node runs
 
 ## Release status
 
 | Item | Authoritative version |
 |---|---|
 | Settlement rules | `SPEC_ES.md`, revision 8.5 (draft) |
-| Byte-level rules | `ES8.md`, revision 8.5 (draft; both freeze conditions met on 17 December 2026), with revision 8.6 (draft, 30 December 2026: the Taproot script path and the SHRINCS predicate), which the second implementation does not yet cover |
-| Vectors | `es8_vectors.json`, labelled 8.6 (draft), md5 `bcdabd13ed35c0e73a62e42501b72028` (58 scenarios, 170 attempts; the 43 of md5 `1db79458724a1ca11e62a996bd886ce5` unchanged, 15 Taproot script-path scenarios added) |
+| Byte-level rules | `ES8.md`, revision 8.5.2 (draft; both stated freeze conditions met on 17 December 2026), extended by revision 8.6 (draft, 30 December 2026: Taproot script-path execution and the SHRINCS predicate). The 8.6 extension has an independent Go implementation, but still awaits the repeat real-node check and human review |
+| Vectors | `es8_vectors.json`, labelled 8.6 (draft), SHA-256 `4e084296493ee4f582b530dc43b8cddbf1058a2cdc6823cd2382ca1d8efc774f`, md5 `bcdabd13ed35c0e73a62e42501b72028` (58 scenarios, 170 attempts; the 43 of md5 `1db79458724a1ca11e62a996bd886ce5` unchanged, 15 Taproot script-path scenarios added) |
 | Prototype | `es8.py` and `model_es.py`: 379 tests, 105 and 33 rule mutations caught |
 | Second implementation | `independent_go/`: revision 8.6: 170/170 scenario attempts (962 checks, 0 failures), Core's `script_assets_test.json` 1,119/1,119 and 359/359, `OP_CHECKSHRINCS` reference vectors 75/75 with reasons, per-pair draft vectors 37/37; 96,390 mutated rows with no outcome or fee disagreement, and a P2WSH differential of 49,750 scripts that found one prototype bug, now fixed (`DIFFERENTIAL.md`, rounds 4 and 5). Revision 8.4, at tag `v8.4.5`: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Revision 8.5.2: the updated implementation on `draft/per-pair-e1` (commit `fc36759`): 83/83 scenario attempts (739 checks, 0 failures) and 47,061 mutated rows of the 8.5.2 vectors with no verdict or fee disagreement (`DIFFERENTIAL.md` there, round 3) |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
