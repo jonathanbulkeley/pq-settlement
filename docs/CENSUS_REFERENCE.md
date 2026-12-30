@@ -32,18 +32,18 @@ Reference page, 29 December 2026, draft 1. The headline figures from the UTXO ce
 
 An independent count by ChainQuery agrees with the exposed total to within 0.15%, and gives 2,023,164 BTC for the ten-year band.
 
-## 3. Cross-format exposure
+## 3. Cross-format matching
 
-These are outputs whose own type shows only a hash, but whose key has already appeared through another format, so any rule that tests exposure output by output would miss them:
+The census matches keys by x-coordinate across formats, so an output whose own type shows only a hash counts as exposed whenever its key is public in any form. The census tool's cross-format counter (`exposed_in_cross_format_diff`, extraction rules §6) reads as follows at block 981,699.
 
 | Output type | BTC |
 | --- | --- |
-| P2PKH | about 162,400 |
-| P2WPKH | about 53,200 |
-| P2WSH (single-key scripts) | about 7,500 |
-| Total | about 223,000 |
+| P2PKH | 162,444.76 |
+| P2WPKH | 53,237.81 |
+| P2WSH | 7,484.00 |
+| Total | 223,166.56 |
 
-The census counts these as exposed.
+By its own rules the counter includes every funded hash of a qualifying key, even one whose own spend revealed the key, so most of this value is also exposed under an address-level count. The part that only cross-format matching finds, outputs whose key is public only through another format, is not counted separately. At block 975,019 the whole census was 5,036 BTC above ChainQuery's address-level count, which suggests that part is in the thousands of BTC rather than the hundreds of thousands. ChainQuery pointed this out.
 
 ## 4. Exposed outputs by size
 
