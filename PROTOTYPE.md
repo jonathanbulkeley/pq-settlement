@@ -27,7 +27,7 @@ Expected results for revision 8.6 (draft, 30 December 2026), with either backend
 | `mutate_es.py` | 33/33 killed |
 | `mutate_es8.py` | 104/104 killed |
 | `replay_vectors.py` | 58 scenarios, 170 attempts, 0 mismatches |
-| `es8_vectors.json` md5 | e276bb560eb68d85fe2bb5c61e305e19 (revision 8.6 draft: the 43 scenarios of md5 1db79458724a1ca11e62a996bd886ce5 unchanged, and 15 Taproot script-path scenarios added) |
+| `es8_vectors.json` md5 | bcdabd13ed35c0e73a62e42501b72028 (revision 8.6 draft: the 43 scenarios of md5 1db79458724a1ca11e62a996bd886ce5 unchanged, and 15 Taproot script-path scenarios added) |
 
 Revision 8.4.5 (tag `v8.4.5`) gave 82, 105, 27/27, 51/51 and md5 b1d5ba385b671f9f9f9bff1ebab3081e.
 The abstract model represents a committed transaction as spending U alone; multi-input committed

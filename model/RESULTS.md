@@ -44,7 +44,7 @@ Each share policy is run with no cap and with C = 10, 50 and 100 BTC (option 1),
 
 **Owners who can act.** A share p(I) = 1 − e^(−I/3 years) has migrated or holds E1 evidence by the trigger, where I is the time from activation to the trigger (one, three, five or ten years). They recover in full. The rest split evenly into five behaviours: an E5 spend at day 1 (race); an E3 commitment at day 7, spent k blocks later; e3\_watch, an E3 commitment at day 7 spent only one day after an attacker's escrow appears, or at day 365 if none does; an E3 commitment at day 365 (delayed); and no action.
 
-**Attackers.** Keys are broken at a constant rate, largest coins first, from the trigger: 100 keys a day (10 and 1,000 in the sensitivity runs). Four types:
+**Attackers.** Keys are broken at a constant rate, largest coins first, from the trigger: 100 keys a day (10 and 1,000 in the sensitivity runs). For scale, one re-costing of 2026's published attack circuits on a common fault-tolerant model (Karagiannis, arXiv:2612.44965, December 2026) gives expected times of about 8 to 40 minutes per key for the single-run circuits on its densest stack at a physical error rate of 10⁻³, on roughly 530,000 to 770,000 physical qubits, so one such machine would break about 35 to 175 keys a day. The rates modelled here correspond roughly to a fraction of one early machine (10 a day), about one machine (100) and several machines (1,000). The paper makes no timeline forecast, and its times exclude the algorithm's own failure rate. Four types:
 - **immediate:** an E5 spend as each key is broken.
 - **e3\_early:** an E3 commitment as each key is broken, spent k blocks later.
 - **patient:** an E5 spend, or equivalently a late E3 commitment, at the end of the ramp.

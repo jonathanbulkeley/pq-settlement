@@ -60,7 +60,7 @@ says why. They are kept as a record and are not evidence about the current desig
 |---|---|
 | Settlement rules | `SPEC_ES.md`, revision 8.5 (draft) |
 | Byte-level rules | `ES8.md`, revision 8.5 (draft; both freeze conditions met on 17 December 2026), with revision 8.6 (draft, 30 December 2026: the Taproot script path and the SHRINCS predicate), which the second implementation does not yet cover |
-| Vectors | `es8_vectors.json`, labelled 8.6 (draft), md5 `e276bb560eb68d85fe2bb5c61e305e19` (58 scenarios, 170 attempts; the 43 of md5 `1db79458724a1ca11e62a996bd886ce5` unchanged, 15 Taproot script-path scenarios added) |
+| Vectors | `es8_vectors.json`, labelled 8.6 (draft), md5 `bcdabd13ed35c0e73a62e42501b72028` (58 scenarios, 170 attempts; the 43 of md5 `1db79458724a1ca11e62a996bd886ce5` unchanged, 15 Taproot script-path scenarios added) |
 | Prototype | `es8.py` and `model_es.py`: 369 tests, 104 and 33 rule mutations caught |
 | Second implementation | `independent_go/`: revision 8.4 only: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Revision 8.5.2: the updated implementation on `draft/per-pair-e1` (commit `fc36759`): 83/83 scenario attempts (739 checks, 0 failures) and 47,061 mutated rows of the 8.5.2 vectors with no verdict or fee disagreement (`DIFFERENTIAL.md` there, round 3) |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |

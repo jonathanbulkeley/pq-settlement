@@ -45,3 +45,19 @@ script-path U's first witness item as a 64- or 65-byte signature; revision 8.6 r
 first (`EV.U_SCRIPT_PATH`), and with the stand-in's 64-byte signature the old reading had only happened
 to return SIGHASH\_ALL. Fifteen reason codes are added, fourteen for P2WSH and one for tapscript (121 in all). The Go code was not changed.
 The real-node check (§13) was not repeated.
+
+## Correction after `3054143`: four single-violation flags and one pre-fork verdict
+
+The independent implementer found that four attempts in `shrincs_predicate_failures_and_key_path` were marked
+single-violation although each breaks two rules at the trigger: v02 (an invalid SHRINCS signature), v10 (a 63-byte
+signature), an explicit hash type 0x00, and a control block for a leaf the output does not commit to. In each the leaf
+does not succeed, so the input is not E0 (§1), and as an elliptic-curve input it has no bundle. They are now marked as
+breaking more than one rule, so any applicable reason is acceptable (ES8 §17); the outcome is unchanged. The one
+rejected pre-fork verdict recorded the prototype's error message (`rejected: taproot: control block does not commit to
+the script`); it is now recorded as `rejected`, the verdict alone, as `VECTORS.md` rule 5 describes.
+
+No other byte of `es8_vectors.json` changed: md5 `bcdabd13ed35c0e73a62e42501b72028`, 58 scenarios, 170 attempts, 80
+single-violation rejections (84 before). The logs above are from the earlier vector file; the corrected file gives the
+same pytest, replay and mutation results. The unmodified Go implementation at `fc36759` now passes 140 of 170 (136
+before): the four corrected attempts no longer require a matching reason, and it rejects each of them.
+

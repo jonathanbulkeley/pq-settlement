@@ -66,7 +66,7 @@ class Rec:
                 legacy_consensus_accepts(tx, prev)
                 step["pre_fork_rules"] = "accepted"
             except Invalid as e:
-                step["pre_fork_rules"] = f"rejected: {e}"
+                step["pre_fork_rules"] = "rejected"           # the verdict only; messages are not normative
         self.steps.append(step)
         return step["expect"] == "valid"
 
@@ -661,12 +661,14 @@ def scenarios():
         b = bytearray(T.shr()(tx, coins, script)); b[5] ^= 1
         return bytes(b)
     out = [TxOut(T.AMT - 500, T.DEST_A)]
+    # At T each of these breaks two rules: the leaf does not succeed, so the input is not E0 (§1), and as an
+    # elliptic-curve input it has no bundle. They are therefore not single-violation attempts.
     for label, stack in (("v02 invalid SHRINCS signature", [flip]),
                          ("v10 malformed SHRINCS signature (63 bytes)", [lambda tx, c, s: T.shr()(tx, c, s)[:63]]),
                          ("explicit hash type 0x00", [lambda tx, c, s: T.shr()(tx, c, s) + b"\x00"])):
-        assert not r.attempt(label, T.sh_spend(T.UT, T.AMT, spk, T.L1, cb, stack, out), single=True)
+        assert not r.attempt(label, T.sh_spend(T.UT, T.AMT, spk, T.L1, cb, stack, out))
     assert not r.attempt("control block for a leaf the output does not commit to",
-                         T.sh_spend(T.UT, T.AMT, spk, T.L16, cb, [T.shr()], out), single=True)
+                         T.sh_spend(T.UT, T.AMT, spk, T.L16, cb, [T.shr()], out))
     kp = Tx([TxIn(*T.UT)], list(out))
     sign_p2tr(kp, 0, tk, [(T.AMT, spk)])
     assert not r.attempt("v07 key-path spend of the same output, no evidence", kp, single=True)

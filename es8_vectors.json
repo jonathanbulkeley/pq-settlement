@@ -13570,7 +13570,7 @@
      "expect": "invalid",
      "reason": "SIG.TAPSCRIPT_SHRINCS",
      "message": "tapscript: bad SHRINCS signature",
-     "single_violation": true,
+     "single_violation": false,
      "pre_fork_rules": "accepted"
     },
     {
@@ -13581,7 +13581,7 @@
      "expect": "invalid",
      "reason": "SIG.TAPSCRIPT_ENCODING",
      "message": "tapscript: bad signature encoding",
-     "single_violation": true,
+     "single_violation": false,
      "pre_fork_rules": "accepted"
     },
     {
@@ -13592,7 +13592,7 @@
      "expect": "invalid",
      "reason": "SIG.TAPSCRIPT_ENCODING",
      "message": "tapscript: bad signature encoding",
-     "single_violation": true,
+     "single_violation": false,
      "pre_fork_rules": "accepted"
     },
     {
@@ -13603,8 +13603,8 @@
      "expect": "invalid",
      "reason": "SIG.TAPROOT_COMMITMENT",
      "message": "taproot: control block does not commit to the script",
-     "single_violation": true,
-     "pre_fork_rules": "rejected: taproot: control block does not commit to the script"
+     "single_violation": false,
+     "pre_fork_rules": "rejected"
     },
     {
      "attempt": "v07 key-path spend of the same output, no evidence",
