@@ -344,6 +344,20 @@ Every rejection has a stable identifier, so two implementations can compare whic
 | `SIG.P2WSH_NULLDUMMY` | Non-empty CHECKMULTISIG dummy |
 | `SIG.P2WSH_SCRIPT` | Witness script does not hash to the program |
 | `SIG.P2WSH_WITNESS` | Empty P2WSH witness |
+| `SIG.P2WSH_ITEM_SIZE` | P2WSH: a witness stack item exceeds 520 bytes (8.6) |
+| `SIG.P2WSH_SCRIPT_SIZE` | P2WSH: the witness script exceeds 10,000 bytes (8.6) |
+| `SIG.P2WSH_PUSH_PAST_END` | P2WSH: a push, direct or `OP_PUSHDATA1/2/4`, runs past the end of the script, in an executed or unexecuted branch (8.6) |
+| `SIG.P2WSH_PUSH_SIZE` | P2WSH: a push exceeds 520 bytes, in an executed or unexecuted branch (8.6) |
+| `SIG.P2WSH_OP_COUNT` | P2WSH: more than 201 counted opcodes (every opcode above OP\_16, executed or not, plus the keys of each executed OP\_CHECKMULTISIG) (8.6) |
+| `SIG.P2WSH_STACK_SIZE` | P2WSH: more than 1,000 stack elements after an opcode (8.6) |
+| `SIG.P2WSH_DISABLED_OPCODE` | P2WSH: OP\_VERIF, OP\_VERNOTIF or one of the fifteen disabled opcodes, which fail even in an unexecuted branch (8.6) |
+| `SIG.P2WSH_BAD_OPCODE` | P2WSH: an executed opcode 0xba or above, the SHRINCS opcodes included (8.6) |
+| `SIG.P2WSH_IF_ARGUMENT` | P2WSH: OP\_IF or OP\_NOTIF with an empty stack (8.6) |
+| `SIG.P2WSH_UNBALANCED_CONDITIONAL` | P2WSH: OP\_ELSE or OP\_ENDIF without OP\_IF, or OP\_IF not closed (8.6) |
+| `SIG.P2WSH_UNDERFLOW` | P2WSH: an opcode needs more stack elements than there are (8.6) |
+| `SIG.P2WSH_NUM_SIZE` | P2WSH: a numeric operand of OP\_CHECKMULTISIG longer than 4 bytes (8.6) |
+| `SIG.P2WSH_PUBKEY_COUNT` | P2WSH: an OP\_CHECKMULTISIG key count outside 0 to 20 (8.6) |
+| `SIG.P2WSH_SIG_COUNT` | P2WSH: an OP\_CHECKMULTISIG signature count outside 0 to the key count (8.6) |
 | `SIG.TAPROOT` | Invalid Taproot key-path signature |
 | `SIG.TAPROOT_ENCODING` | Bad Taproot signature encoding |
 | `SIG.TAPROOT_HASHTYPE` | Invalid Taproot hash type |
@@ -372,9 +386,10 @@ Every rejection has a stable identifier, so two implementations can compare whic
 | `SIG.TAPSCRIPT_CHECKSIGVERIFY` | Tapscript: OP_CHECKSIGVERIFY with an empty signature (8.6) |
 | `SIG.TAPSCRIPT_SHRINCS` | Tapscript: a non-empty SHRINCS signature under a 48-byte key that does not verify (8.6) |
 | `SIG.TAPSCRIPT_CHECKSHRINCSVERIFY` | Tapscript: OP_CHECKSHRINCSVERIFY with an empty signature (8.6) |
-| `SIG.TAPSCRIPT_NUM_SIZE` | Tapscript: a numeric operand (OP_NOT, or the counter of OP_CHECKSIGADD or OP_CHECKSHRINCSADD) longer than 4 bytes (8.6) |
+| `SIG.TAPSCRIPT_NUM_SIZE` | Tapscript: a numeric operand (of OP_NOT, OP_PICK, OP_ROLL or OP_NUMEQUAL, or the counter of OP_CHECKSIGADD or OP_CHECKSHRINCSADD) longer than 4 bytes (8.6) |
 | `SIG.TAPSCRIPT_RETURN` | Tapscript: OP_RETURN executed (8.6) |
 | `SIG.TAPSCRIPT_DISABLED` | Tapscript: OP_CHECKMULTISIG or OP_CHECKMULTISIGVERIFY, disabled by BIP342 (8.6) |
+| `SIG.TAPSCRIPT_VERIF` | Tapscript: OP_VERIF or OP_VERNOTIF, which fail even in an unexecuted branch (8.6) |
 | `PROTO.TAPSCRIPT_OPCODE` | Prototype limit: a tapscript opcode outside the prototype's subset (8.6) |
 
 ## 18. Prototype scope: script subset and the pre-fork check
