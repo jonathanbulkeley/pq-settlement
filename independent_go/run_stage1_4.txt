@@ -731,6 +731,6 @@ REVISION 8.4 GAP AUDIT
 9 multi-escrow fee attribution: RESOLVED by §9 exact per-escrow required-output matching; each escrow pays only its own fixed outputs, and its residual is fee
 10 pre-fork validation scope: RESOLVED for the vector prototype by §18 enumerated input types and unknown witness-version treatment
 11 E2/PACT: REMAINS INTENTIONALLY UNSPECIFIED; reserved kind with no recovery-key scheme
-12 independent discrepancy audit: all 59 supplied attempts, both walkthroughs and all seven must_reproduce entries checked
+12 independent discrepancy audit: all 83 supplied attempts, both walkthroughs and all seven must_reproduce entries checked
 13 unnamed escrow outputs: §4 rule applied globally to every transaction kind
 14 malformed embedded transactions: §17 parser failures normalized to ENC.TRUNCATED / ENC.TRAILING / ENC.NONCANONICAL

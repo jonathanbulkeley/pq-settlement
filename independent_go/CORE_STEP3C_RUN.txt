@@ -1,0 +1,43 @@
+Core Taproot corpus — step 3c
+All runs used: ES8_RUN_CORE_ASSETS=1 CORE_START=<start> CORE_LIMIT=<limit> go test -count=1 -run TestCoreScriptAssets -v
+
+[0:500] success witnesses 500/500; final failure witnesses rejected 149/149
+[500:800] success witnesses 300/300; final failure witnesses rejected 96/96
+[800:810] success witnesses 10/10; final failure witnesses rejected 4/4
+[810:820] success witnesses 10/10; final failure witnesses rejected 4/4
+[820:830] success witnesses 10/10; final failure witnesses rejected 3/3
+[830:840] success witnesses 10/10; final failure witnesses rejected 5/5
+[840:850] success witnesses 10/10; final failure witnesses rejected 2/2
+[850:860] success witnesses 10/10; final failure witnesses rejected 1/1
+[860:870] success witnesses 10/10; final failure witnesses rejected 2/2
+[870:880] success witnesses 10/10; final failure witnesses rejected 4/4
+[880:890] success witnesses 10/10; final failure witnesses rejected 4/4
+[890:900] success witnesses 10/10; final failure witnesses rejected 4/4
+[900:910] success witnesses 10/10; final failure witnesses rejected 5/5
+[910:920] success witnesses 10/10; final failure witnesses rejected 3/3
+[920:930] success witnesses 10/10; final failure witnesses rejected 5/5
+[930:940] success witnesses 10/10; final failure witnesses rejected 3/3
+[940:950] success witnesses 10/10; final failure witnesses rejected 3/3
+[950:960] success witnesses 10/10; final failure witnesses rejected 5/5
+[960:970] success witnesses 10/10; final failure witnesses rejected 6/6
+[970:971] success witnesses 1/1; final failure witnesses rejected 1/1
+[971:980] success witnesses 9/9; final failure witnesses rejected 4/4
+[980:990] success witnesses 10/10; final failure witnesses rejected 3/3
+[990:1000] success witnesses 10/10; final failure witnesses rejected 3/3
+[1000:1010] success witnesses 10/10; final failure witnesses rejected 2/2
+[1010:1020] success witnesses 10/10; final failure witnesses rejected 5/5
+[1020:1030] success witnesses 10/10; final failure witnesses rejected 3/3
+[1030:1040] success witnesses 10/10; final failure witnesses rejected 1/1
+[1040:1050] success witnesses 10/10; final failure witnesses rejected 3/3
+[1050:1060] success witnesses 10/10; final failure witnesses rejected 3/3
+[1060:1070] success witnesses 10/10; final failure witnesses rejected 6/6
+[1070:1071] success witnesses 1/1; final failure witnesses rejected 1/1
+[1071:1080] success witnesses 9/9; final failure witnesses rejected 3/3
+[1080:1090] success witnesses 10/10; final failure witnesses rejected 2/2
+[1090:1100] success witnesses 10/10; final failure witnesses rejected 4/4
+[1100:1110] success witnesses 10/10; final failure witnesses rejected 4/4
+[1110:1119] success witnesses 9/9; final failure witnesses rejected 3/3
+
+RANGES: 36
+TOTAL SUCCESS: 1119/1119
+TOTAL FINAL FAILURES REJECTED: 359/359

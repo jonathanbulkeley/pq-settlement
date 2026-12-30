@@ -1,0 +1,40 @@
+Hashcover SHRINCS 0.2.0 step-3c audit
+
+Expected-reason comparison source: stage_86/vectors/hashcover_expected_reasons.json
+Corpus: stage_86/vectors/hashcover_pq_script_assets.json.gz
+
+SUMMARY
+74 pass/reason matches
+0 waiting for verifier
+0 unexpected mismatches
+1 deferred reason difference
+75 total
+
+STATEFUL FAILURE CASES NOW ACTUALLY VERIFIED (not stubbed; not wait-listed)
+index 10: indicator 247, signature length 660, SIG.TAPSCRIPT_SHRINCS
+index 11: indicator 246, signature length 677, SIG.TAPSCRIPT_SHRINCS
+index 12: indicator 245, signature length 693, SIG.TAPSCRIPT_SHRINCS
+index 13: indicator 254, signature length 548, SIG.TAPSCRIPT_SHRINCS
+index 33: indicator 241, signature length 757, SIG.TAPSCRIPT_SHRINCS
+index 66: indicator 232, signature length 902, SIG.TAPSCRIPT_SHRINCS
+
+STATELESS VALID SIGNATURES
+index 8: indicator 255, verified
+index 9: indicator 255, verified
+index 27: indicator 255, verified
+
+WAIT STATUS
+The test harness determines waiting status from the signature indicator byte. Only indicator 255 could be reported as WAIT_VERIFIER. No Hashcover entries remain waiting after step 3c.
+
+TAMPER TESTS
+9/9 stateful valid signatures: tampered copies rejected
+3/3 stateless valid signatures: tampered copies rejected
+6/6 invalid stateful signatures above: rejected by actual stateful verifier
+
+DEFERRED REASON DIFFERENCE
+index 73 checkshrincs/wsh: OP_CHECKSHRINCS executed: a bad opcode
+expected SIG.P2WSH_BAD_OPCODE
+actual   PROTO.P2WSH_OPCODE
+Deferred to step 7 as agreed.
+
+The full line-by-line output is in HASHCOVER_STEP3C_RUN.txt.

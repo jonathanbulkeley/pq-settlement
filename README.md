@@ -29,14 +29,14 @@ Revision 8.6 (draft, 30 December 2026) is a proposed extension, not yet frozen. 
 
 ES8 activation and the on-chain trigger are separate events. The SHRINCS opcode rules are assumed to be active from ES8 activation, while the trigger height T switches on only the settlement and evidence rules. That is what lets pre-trigger E1 rescues and E3 commitments rely on real post-quantum authorization of their carriers.
 
-The 8.5.2 results do not carry over to 8.6. The independent Go implementation has not yet been updated for its Taproot script-path interpreter or the SHRINCS predicate, so the 8.6 results are not yet independently reproduced. Before 8.6 can be frozen, four things remain open: an independent implementation of 8.6; a repeat of the real-node check; human review of both implementations; and the readiness conditions in section 7 of the minimal-core note.
+For 8.6, the independent Go implementation has been updated from the specification in a session that never saw the prototype. It reproduces all 170 vector attempts, every Taproot entry of Bitcoin Core's `script_assets_test.json` and all 75 entries of the `OP_CHECKSHRINCS` reference vectors, and agrees with the prototype on every outcome and fee in 96,390 mutated rows. Its P2WSH differential found one prototype bug, now fixed. Before 8.6 can be frozen, three things remain open: a repeat of the real-node check; human review of both implementations; and the readiness conditions in section 7 of the minimal-core note.
 
 ## Read in this order
 
 1. `docs/STRAWMAN.md`: the whole migration (four phases, three gates) and why no freeze.
 2. `docs/MINIMAL_CORE.md`: what the first soft fork must contain, what can follow, and the decisions that cannot wait.
 3. `SPEC_ES.md`: the settlement rules for Phase 4 (classes E0 to E5).
-4. `ES8.md`: byte-level rules, revision 8.5.2 with the 8.6 draft; an independent implementation reproduces 8.5.2.
+4. `ES8.md`: byte-level rules, revision 8.5.2 with the 8.6 draft; an independent implementation reproduces both.
 5. `REVIEWER.md`: how to check every claim, what is and is not shown, and the questions most
    worth a reviewer's time.
 
@@ -51,7 +51,7 @@ says why. They are kept as a record and are not evidence about the current desig
                                                            #   with model/test_scenario_model.py)
     python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
     python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (revision 8.5.2)
-    cd independent_go && go run . .                       # second implementation (revision 8.4 here; 8.5.2 on draft/per-pair-e1)
+    cd independent_go && go run . .                       # second implementation, revision 8.6: 962 checks, 170/170
     ./run_all.sh                                           # tests, replay, vector regeneration and both mutation runs
 
 ## Release status
@@ -62,7 +62,7 @@ says why. They are kept as a record and are not evidence about the current desig
 | Byte-level rules | `ES8.md`, revision 8.5 (draft; both freeze conditions met on 17 December 2026), with revision 8.6 (draft, 30 December 2026: the Taproot script path and the SHRINCS predicate), which the second implementation does not yet cover |
 | Vectors | `es8_vectors.json`, labelled 8.6 (draft), md5 `bcdabd13ed35c0e73a62e42501b72028` (58 scenarios, 170 attempts; the 43 of md5 `1db79458724a1ca11e62a996bd886ce5` unchanged, 15 Taproot script-path scenarios added) |
 | Prototype | `es8.py` and `model_es.py`: 379 tests, 105 and 33 rule mutations caught |
-| Second implementation | `independent_go/`: revision 8.4 only: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Revision 8.5.2: the updated implementation on `draft/per-pair-e1` (commit `fc36759`): 83/83 scenario attempts (739 checks, 0 failures) and 47,061 mutated rows of the 8.5.2 vectors with no verdict or fee disagreement (`DIFFERENTIAL.md` there, round 3) |
+| Second implementation | `independent_go/`: revision 8.6: 170/170 scenario attempts (962 checks, 0 failures), Core's `script_assets_test.json` 1,119/1,119 and 359/359, `OP_CHECKSHRINCS` reference vectors 75/75 with reasons, per-pair draft vectors 37/37; 96,390 mutated rows with no outcome or fee disagreement, and a P2WSH differential of 49,750 scripts that found one prototype bug, now fixed (`DIFFERENTIAL.md`, rounds 4 and 5). Revision 8.4, at tag `v8.4.5`: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Revision 8.5.2: the updated implementation on `draft/per-pair-e1` (commit `fc36759`): 83/83 scenario attempts (739 checks, 0 failures) and 47,061 mutated rows of the 8.5.2 vectors with no verdict or fee disagreement (`DIFFERENTIAL.md` there, round 3) |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
 
 The tests cover the classes E1, E3 and E5 on P2WPKH, P2WSH, Taproot key-path and script-path,
@@ -87,7 +87,7 @@ elsewhere they use the prototype's model of today's script rules.
   an E1 rescue, commitment transactions, and an unnamed escrow output) were also run on an
   unmodified Bitcoin Core v32.1 node on regtest (revision 8.5.2, repeated on 17 December 2026). In every
   case the new rules only tighten.
-- Not done: an implementation of Phase 4 in Bitcoin Core, the Go implementation of revision 8.6,
+- Not done: an implementation of Phase 4 in Bitcoin Core, the real-node check for revision 8.6,
   relay and package-relay policy, and
   review by people. That last one is
   the point of publishing.

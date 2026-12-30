@@ -1,0 +1,22 @@
+Core Taproot script-assets corpus — step 3b
+
+All bounded runs passed. Combined totals: 1,119/1,119 success witnesses accepted; 359/359 final failure witnesses rejected.
+
+Range summaries:
+[0:500]     500/500 success; 149/149 final failures rejected
+[500:800]   300/300 success; 96/96 final failures rejected
+[800:850]    50/50 success; 18/18 final failures rejected
+[850:900]    50/50 success; 15/15 final failures rejected
+[900:950]    50/50 success; 19/19 final failures rejected
+[950:960]    10/10 success; 5/5 final failures rejected
+[960:970]    10/10 success; 6/6 final failures rejected
+[970:980]    10/10 success; 5/5 final failures rejected
+[980:990]    10/10 success; 3/3 final failures rejected
+[990:1000]   10/10 success; 3/3 final failures rejected
+[1000:1040]  40/40 success; 11/11 final failures rejected
+[1040:1050]  10/10 success; 3/3 final failures rejected
+[1050:1080]  30/30 success; 13/13 final failures rejected
+[1080:1090]  10/10 success; 2/2 final failures rejected
+[1090:1119]  29/29 success; 11/11 final failures rejected
+
+The full 0:1119 run was attempted but exceeded the execution window, so the corpus was split into the bounded ranges above. All ranges exited successfully.

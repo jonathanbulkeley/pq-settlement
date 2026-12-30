@@ -24,14 +24,15 @@ review, not a proposal ready for deployment.
     md5sum es8_vectors.json                                # bcdabd13ed35c0e73a62e42501b72028
     python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.5.2)
 
-    cd independent_go && go test ./... && go run . .      # second implementation, revision 8.4: 681/681 (8.5.2: draft/per-pair-e1)
+    cd independent_go && go test ./... && go run . .      # second implementation, revision 8.6: 962 checks, 170/170
+    ./diff_round.sh && ./diff_p2wsh.sh                     # differential rounds 4 and 5 (DIFFERENTIAL.md)
 
 ## What has been shown
 
 - **Revision 8.5 (9 December 2026).** The checks above for the tests, the vector replay and
   the vector file were reproduced by an outside reviewer on the 8.5 package. The mutation runs
   have not been reproduced for 8.5 by the reviewer. The Go implementation has been updated for
-  8.5.2 on the branch `draft/per-pair-e1` (below); the copy here is the 8.4 one. The real-node
+  8.5.2 on the branch `draft/per-pair-e1` (below), and the copy here has since been updated for 8.6. The real-node
   check was repeated for 8.5.2 on 17 December 2026 on a fresh Google Cloud VM (e2-standard-2,
   Ubuntu 24.04, Python 3), against the official Bitcoin Core v32.1.0 tarball checked against
   its `SHA256SUMS` (`realnode_results.json`).

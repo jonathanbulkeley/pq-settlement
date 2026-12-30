@@ -1,0 +1,38 @@
+package main
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"testing"
+)
+
+func TestZZP2WSHDiff(t *testing.T) {
+	in := os.Getenv("P2FZ_IN")
+	if in == "" {
+		t.Skip()
+	}
+	raw, _ := os.ReadFile(in)
+	var cases []struct {
+		S string   `json:"s"`
+		W []string `json:"w"`
+	}
+	json.Unmarshal(raw, &cases)
+	out := make([][2]string, len(cases))
+	for i, c := range cases {
+		s, _ := hex.DecodeString(c.S)
+		var w [][]byte
+		for _, x := range c.W {
+			b, _ := hex.DecodeString(x)
+			w = append(w, b)
+		}
+		err := p2wshSpend(s, w...)
+		if err == nil {
+			out[i] = [2]string{"valid", ""}
+		} else {
+			out[i] = [2]string{"invalid", err.Error()}
+		}
+	}
+	b, _ := json.Marshal(out)
+	os.WriteFile(os.Getenv("P2FZ_OUT"), b, 0644)
+}

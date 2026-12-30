@@ -1,0 +1,33 @@
+{
+ "reasons": {
+  "checkshrincs/add2: empty signature adds 0": "SIG.TAPSCRIPT",
+  "checkshrincs/add2: invalid second signature of the right length": "SIG.TAPSCRIPT_SHRINCS",
+  "checkshrincs/add_num: OP_CHECKSHRINCSADD with a 5-byte number": "SIG.TAPSCRIPT_NUM_SIZE",
+  "checkshrincs/codesep: signature without the codeseparator position": "SIG.TAPSCRIPT_SHRINCS",
+  "checkshrincs/drop: a 6001-byte witness element": "SIG.TAPSCRIPT_SIZE",
+  "checkshrincs/empty_key: empty key, empty signature: fails": "SIG.TAPSCRIPT_EMPTY_KEY",
+  "checkshrincs/empty_key: empty key, signature: fails": "SIG.TAPSCRIPT_EMPTY_KEY",
+  "checkshrincs/mix_stateful: OP_CHECKSIG* checks then one SHRINCS check: budget of 1624 does not": "SIG.TAPSCRIPT_BUDGET",
+  "checkshrincs/mix_stateless: OP_CHECKSIG* checks then one SHRINCS check: budget of 6649 does not": "SIG.TAPSCRIPT_BUDGET",
+  "checkshrincs/plain_drop: no OP_CHECKSHRINCS*: the 520-byte limit stays": "SIG.TAPSCRIPT_SIZE",
+  "checkshrincs/plain_push: no OP_CHECKSHRINCS*: the 520-byte push limit stays": "SIG.TAPSCRIPT_PUSH_SIZE",
+  "checkshrincs/push_over: a 6001-byte push": "SIG.TAPSCRIPT_PUSH_SIZE",
+  "checkshrincs/single: S + 2 bytes": "SIG.TAPSCRIPT_ENCODING",
+  "checkshrincs/single: S - 1 bytes": "SIG.TAPSCRIPT_ENCODING",
+  "checkshrincs/single: SIGHASH_SINGLE without an output at its index": "SIG.TAPROOT_SINGLE",
+  "checkshrincs/single: altered byte": "SIG.TAPSCRIPT_SHRINCS",
+  "checkshrincs/single: explicit hash type 0x00": "SIG.TAPSCRIPT_ENCODING",
+  "checkshrincs/single: explicit hash type 0x04": "SIG.TAPROOT_HASHTYPE",
+  "checkshrincs/single: signature by another key": "SIG.TAPSCRIPT_SHRINCS",
+  "checkshrincs/single: signature over key_version 0": "SIG.TAPSCRIPT_SHRINCS",
+  "checkshrincs/single: signature with an empty context": "SIG.TAPSCRIPT_SHRINCS",
+  "checkshrincs/single: stateful indicator: charged 75, then verified": "SIG.TAPSCRIPT_ENCODING",
+  "checkshrincs/single: stateless indicator: charged 750 before verification": "SIG.TAPSCRIPT_BUDGET",
+  "checkshrincs/under: OP_CHECKSHRINCS with one stack item": "SIG.TAPSCRIPT_UNDERFLOW",
+  "checkshrincs/under_add: OP_CHECKSHRINCSADD with two stack items": "SIG.TAPSCRIPT_UNDERFLOW",
+  "checkshrincs/under_verify: OP_CHECKSHRINCSVERIFY with one stack item": "SIG.TAPSCRIPT_UNDERFLOW",
+  "checkshrincs/verify: OP_CHECKSHRINCSVERIFY, empty signature": "SIG.TAPSCRIPT_CHECKSHRINCSVERIFY",
+  "checkshrincs/wsh: OP_CHECKSHRINCS executed: a bad opcode": "SIG.P2WSH_BAD_OPCODE"
+ },
+ "source": "expected rejection reason (ES8.md reason IDs) for each failure entry of conformance/hashcover_pq_script_assets.json.gz, keyed by its comment"
+}

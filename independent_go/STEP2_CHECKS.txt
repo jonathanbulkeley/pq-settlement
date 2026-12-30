@@ -1,0 +1,19 @@
+$ go vet ./...
+(exit 0; no output)
+
+$ go test ./...
+ok  es8independent  (pass)
+
+$ go run . .
+(exit 0)
+pre_fork_rules: 166/166
+stage7_direct_spends: 50/90
+stage8_9_scenario_replay: 143/170
+STATIC TOTAL: 905 PASS, 68 FAIL; scenario attempts: 170 (143 PASS, 27 FAIL)
+
+$ ES8_RUN_HASHCOVER=1 go test -run TestHashcoverPQScriptAssets -count=1 -v
+Hashcover SHRINCS corpus: 56 pass; 19 wait for step 3; 0 mismatch; 75 total
+PASS
+
+$ ES8_RUN_CORE_ASSETS=1 go test -run TestCoreScriptAssets -count=1 -v (five ranges; see CORE_STEP2_RUN.txt)
+1119/1119 success; 359/359 final failures rejected

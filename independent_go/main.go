@@ -716,7 +716,7 @@ func main() {
 	fail += afail
 	static["stage8_9_scenario_replay"] = [2]int{apass, achecked}
 	fmt.Printf("STATIC\tstage8_9_scenario_replay\tfull_transaction_validation_and_fee\t%d/%d PASS\n", apass, achecked)
-	// Must-reproduce entries are independently looked up in the computed 45-row results.
+	// Must-reproduce entries are independently looked up in the computed scenario-attempt results.
 	mustPass := 0
 	fmt.Println("\nMUST_REPRODUCE RESULTS")
 	for _, mv := range arr(v["must_reproduce"]) {
@@ -775,7 +775,7 @@ func main() {
 		"9 multi-escrow fee attribution: RESOLVED by §9 exact per-escrow required-output matching; each escrow pays only its own fixed outputs, and its residual is fee",
 		"10 pre-fork validation scope: RESOLVED for the vector prototype by §18 enumerated input types and unknown witness-version treatment",
 		"11 E2/PACT: REMAINS INTENTIONALLY UNSPECIFIED; reserved kind with no recovery-key scheme",
-		"12 independent discrepancy audit: all 59 supplied attempts, both walkthroughs and all seven must_reproduce entries checked",
+		"12 independent discrepancy audit: all 83 supplied attempts (current Stage A vector set), both walkthroughs (including the 8.5 self-challenge) and all seven must_reproduce entries checked",
 		"13 unnamed escrow outputs: §4 rule applied globally to every transaction kind",
 		"14 malformed embedded transactions: §17 parser failures normalized to ENC.TRUNCATED / ENC.TRAILING / ENC.NONCANONICAL",
 	}

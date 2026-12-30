@@ -185,15 +185,69 @@ func pDouble(a point) point {
 	y := mod(new(big.Int).Sub(new(big.Int).Mul(l, new(big.Int).Sub(a.x, x)), a.y))
 	return point{x, y, false}
 }
+
+type jacPoint struct{ x, y, z *big.Int }
+
+func jDouble(p jacPoint) jacPoint {
+	if p.z.Sign() == 0 || p.y.Sign() == 0 {
+		return jacPoint{new(big.Int), new(big.Int), new(big.Int)}
+	}
+	a := mod(new(big.Int).Mul(p.x, p.x))
+	b := mod(new(big.Int).Mul(p.y, p.y))
+	c := mod(new(big.Int).Mul(b, b))
+	xp := mod(new(big.Int).Add(p.x, b))
+	d := mod(new(big.Int).Mul(big.NewInt(2), new(big.Int).Sub(new(big.Int).Sub(new(big.Int).Mul(xp, xp), a), c)))
+	e := mod(new(big.Int).Mul(big.NewInt(3), a))
+	f := mod(new(big.Int).Mul(e, e))
+	x := mod(new(big.Int).Sub(f, new(big.Int).Mul(big.NewInt(2), d)))
+	y := mod(new(big.Int).Sub(new(big.Int).Mul(e, new(big.Int).Sub(d, x)), new(big.Int).Mul(big.NewInt(8), c)))
+	z := mod(new(big.Int).Mul(big.NewInt(2), new(big.Int).Mul(p.y, p.z)))
+	return jacPoint{x, y, z}
+}
+func jAddAffine(p jacPoint, q point) jacPoint {
+	if p.z.Sign() == 0 {
+		return jacPoint{new(big.Int).Set(q.x), new(big.Int).Set(q.y), big.NewInt(1)}
+	}
+	z2 := mod(new(big.Int).Mul(p.z, p.z))
+	u := mod(new(big.Int).Mul(q.x, z2))
+	s := mod(new(big.Int).Mul(q.y, new(big.Int).Mul(p.z, z2)))
+	h := mod(new(big.Int).Sub(u, p.x))
+	r0 := mod(new(big.Int).Sub(s, p.y))
+	if h.Sign() == 0 {
+		if r0.Sign() == 0 {
+			return jDouble(p)
+		}
+		return jacPoint{new(big.Int), new(big.Int), new(big.Int)}
+	}
+	hh := mod(new(big.Int).Mul(h, h))
+	i := mod(new(big.Int).Mul(big.NewInt(4), hh))
+	j := mod(new(big.Int).Mul(h, i))
+	r := mod(new(big.Int).Mul(big.NewInt(2), r0))
+	v := mod(new(big.Int).Mul(p.x, i))
+	x := mod(new(big.Int).Sub(new(big.Int).Sub(new(big.Int).Mul(r, r), j), new(big.Int).Mul(big.NewInt(2), v)))
+	y := mod(new(big.Int).Sub(new(big.Int).Mul(r, new(big.Int).Sub(v, x)), new(big.Int).Mul(big.NewInt(2), new(big.Int).Mul(p.y, j))))
+	z := mod(new(big.Int).Sub(new(big.Int).Sub(new(big.Int).Mul(new(big.Int).Add(p.z, h), new(big.Int).Add(p.z, h)), z2), hh))
+	return jacPoint{x, y, z}
+}
 func pMul(a point, k *big.Int) point {
-	r := point{inf: true}
+	if a.inf || k.Sign() == 0 {
+		return point{inf: true}
+	}
+	r := jacPoint{new(big.Int), new(big.Int), new(big.Int)}
 	for i := k.BitLen() - 1; i >= 0; i-- {
-		r = pDouble(r)
+		r = jDouble(r)
 		if k.Bit(i) == 1 {
-			r = pAdd(r, a)
+			r = jAddAffine(r, a)
 		}
 	}
-	return r
+	if r.z.Sign() == 0 {
+		return point{inf: true}
+	}
+	zi := new(big.Int).ModInverse(r.z, secP)
+	z2 := mod(new(big.Int).Mul(zi, zi))
+	x := mod(new(big.Int).Mul(r.x, z2))
+	y := mod(new(big.Int).Mul(r.y, new(big.Int).Mul(z2, zi)))
+	return point{x, y, false}
 }
 func liftX(x *big.Int) (point, bool) {
 	if x.Sign() < 0 || x.Cmp(secP) >= 0 {
@@ -257,8 +311,14 @@ func ecdsaVerify(pub, der, msg []byte) bool {
 	}
 	r := int32(der[4:rp])
 	s := int32(der[rp+2:])
-	if r.Sign() == 0 || s.Sign() == 0 || r.Cmp(secN) >= 0 || s.Cmp(secN) >= 0 || s.Cmp(new(big.Int).Rsh(new(big.Int).Set(secN), 1)) > 0 {
+	if r.Sign() == 0 || s.Sign() == 0 || r.Cmp(secN) >= 0 || s.Cmp(secN) >= 0 {
 		return false
+	}
+	// Bitcoin Core's legacy consensus verification normalises high S before
+	// ECDSA verification. Per-pair evidence adds its own low-S rule later.
+	halfN := new(big.Int).Rsh(new(big.Int).Set(secN), 1)
+	if s.Cmp(halfN) > 0 {
+		s.Sub(secN, s)
 	}
 	w := new(big.Int).ModInverse(s, secN)
 	if w == nil {
@@ -285,8 +345,29 @@ func schnorrVerify(pub, sig, msg []byte) bool {
 	}
 	challenge := int32(tagged("BIP0340/challenge", append(append(append([]byte{}, sig[:32]...), pub...), msg...)))
 	challenge.Mod(challenge, secN)
-	R := pAdd(pMul(point{secGx, secGy, false}, s), pMul(P, new(big.Int).Sub(secN, challenge)))
-	return !R.inf && R.y.Bit(0) == 0 && R.x.Cmp(r) == 0
+	// Simultaneous double-and-add computes s*G + (n-e)*P with one
+	// doubling per bit rather than two independent scalar multiplications.
+	// This keeps the pure-Go verifier practical for the vendored Core corpus.
+	negChallenge := new(big.Int).Sub(secN, challenge)
+	G := point{secGx, secGy, false}
+	acc := jacPoint{new(big.Int), new(big.Int), new(big.Int)}
+	for i := 255; i >= 0; i-- {
+		acc = jDouble(acc)
+		if s.Bit(i) == 1 {
+			acc = jAddAffine(acc, G)
+		}
+		if negChallenge.Bit(i) == 1 {
+			acc = jAddAffine(acc, P)
+		}
+	}
+	if acc.z.Sign() == 0 {
+		return false
+	}
+	zi := new(big.Int).ModInverse(acc.z, secP)
+	z2 := mod(new(big.Int).Mul(zi, zi))
+	Rx := mod(new(big.Int).Mul(acc.x, z2))
+	Ry := mod(new(big.Int).Mul(acc.y, new(big.Int).Mul(z2, zi)))
+	return Ry.Bit(0) == 0 && Rx.Cmp(r) == 0
 }
 
 var _ = binary.LittleEndian

@@ -1,0 +1,23 @@
+Core Taproot script assets — pre-fork rules, step 2
+
+ES8_RUN_CORE_ASSETS=1 CORE_START=0 CORE_LIMIT=500
+Core Taproot [0:500]: success 500/500; final failure rejected 149/149
+PASS
+
+ES8_RUN_CORE_ASSETS=1 CORE_START=500 CORE_LIMIT=300
+Core Taproot [500:800]: success 300/300; final failure rejected 96/96
+PASS
+
+ES8_RUN_CORE_ASSETS=1 CORE_START=800 CORE_LIMIT=100
+Core Taproot [800:900]: success 100/100; final failure rejected 33/33
+PASS
+
+ES8_RUN_CORE_ASSETS=1 CORE_START=900 CORE_LIMIT=100
+Core Taproot [900:1000]: success 100/100; final failure rejected 41/41
+PASS
+
+ES8_RUN_CORE_ASSETS=1 CORE_START=1000 CORE_LIMIT=119
+Core Taproot [1000:1119]: success 119/119; final failure rejected 40/40
+PASS
+
+TOTAL: 1119/1119 success witnesses; 359/359 final failure witnesses rejected.

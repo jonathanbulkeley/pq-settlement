@@ -1,0 +1,80 @@
+=== RUN   TestHashcoverPQScriptAssets
+    hashcover_pq_script_assets_test.go:208: PASS success[0] checkshrincs/single: stateful signature, SIGHASH_DEFAULT
+    hashcover_pq_script_assets_test.go:208: PASS success[1] checkshrincs/single: explicit SIGHASH_ALL (S + 1 bytes)
+    hashcover_pq_script_assets_test.go:208: PASS success[2] checkshrincs/single: explicit SIGHASH_SINGLE
+    hashcover_pq_script_assets_test.go:208: PASS failure[3] checkshrincs/single: explicit hash type 0x00: SIG.TAPSCRIPT_ENCODING
+    hashcover_pq_script_assets_test.go:208: PASS failure[4] checkshrincs/single: explicit hash type 0x04: SIG.TAPROOT_HASHTYPE
+    hashcover_pq_script_assets_test.go:208: PASS failure[5] checkshrincs/single: S + 2 bytes: SIG.TAPSCRIPT_ENCODING
+    hashcover_pq_script_assets_test.go:208: PASS failure[6] checkshrincs/single: S - 1 bytes: SIG.TAPSCRIPT_ENCODING
+    hashcover_pq_script_assets_test.go:208: PASS success[7] checkshrincs/single: stateful signature at depth 21 (3-byte leaf index)
+    hashcover_pq_script_assets_test.go:208: PASS success[14] checkshrincs/empty_ok: empty signature: false, no weight
+    hashcover_pq_script_assets_test.go:208: PASS success[15] checkshrincs/unknown: 49-byte key, an unknown type: any signature passes
+    hashcover_pq_script_assets_test.go:208: PASS success[16] checkshrincs/unknown_relay: 49-byte key, an unknown type: relay rejects it
+    hashcover_pq_script_assets_test.go:208: PASS success[17] checkshrincs/unknown_false: 49-byte key, empty signature: false
+    hashcover_pq_script_assets_test.go:208: PASS success[18] checkshrincs/unknownadd: 49-byte key, OP_CHECKSHRINCSADD: adds 1
+    hashcover_pq_script_assets_test.go:208: PASS success[19] checkshrincs/xonly: 32-byte key, an unknown type here: any signature passes
+    hashcover_pq_script_assets_test.go:208: PASS failure[20] checkshrincs/empty_key: empty key, empty signature: fails: SIG.TAPSCRIPT_EMPTY_KEY
+    hashcover_pq_script_assets_test.go:208: PASS failure[21] checkshrincs/empty_key: empty key, signature: fails: SIG.TAPSCRIPT_EMPTY_KEY
+    hashcover_pq_script_assets_test.go:208: PASS success[22] checkshrincs/unknown_many: 200 checks of a 1-byte key: no weight
+    hashcover_pq_script_assets_test.go:208: PASS failure[23] checkshrincs/single: stateful indicator: charged 75, then verified: SIG.TAPSCRIPT_ENCODING
+    hashcover_pq_script_assets_test.go:208: PASS failure[24] checkshrincs/single: stateless indicator: charged 750 before verification: SIG.TAPSCRIPT_BUDGET
+    hashcover_pq_script_assets_test.go:208: PASS success[25] checkshrincs/mix_stateful: OP_CHECKSIG* checks then one SHRINCS check: budget of exactly 1625 suffices
+    hashcover_pq_script_assets_test.go:208: PASS failure[26] checkshrincs/mix_stateful: OP_CHECKSIG* checks then one SHRINCS check: budget of 1624 does not: SIG.TAPSCRIPT_BUDGET
+    hashcover_pq_script_assets_test.go:208: PASS failure[28] checkshrincs/mix_stateless: OP_CHECKSIG* checks then one SHRINCS check: budget of 6649 does not: SIG.TAPSCRIPT_BUDGET
+    hashcover_pq_script_assets_test.go:208: PASS success[29] checkshrincs/verify: OP_CHECKSHRINCSVERIFY, valid signature
+    hashcover_pq_script_assets_test.go:208: PASS failure[30] checkshrincs/verify: OP_CHECKSHRINCSVERIFY, empty signature: SIG.TAPSCRIPT_CHECKSHRINCSVERIFY
+    hashcover_pq_script_assets_test.go:208: PASS success[31] checkshrincs/add2: 2-of-2
+    hashcover_pq_script_assets_test.go:208: PASS failure[32] checkshrincs/add2: empty signature adds 0: SIG.TAPSCRIPT
+    hashcover_pq_script_assets_test.go:208: PASS success[34] checkshrincs/hybrid: secp256k1 and SHRINCS in one script
+    hashcover_pq_script_assets_test.go:208: PASS success[35] checkshrincs/hash: hash with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[36] checkshrincs/size: size with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[37] checkshrincs/drop: drop with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[38] checkshrincs/nip: nip with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[39] checkshrincs/swap: swap with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[40] checkshrincs/alt: alt with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[41] checkshrincs/rot: rot with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[42] checkshrincs/2swap: 2swap with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[43] checkshrincs/2rot: 2rot with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[44] checkshrincs/roll: roll with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[45] checkshrincs/dup: dup with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[46] checkshrincs/2dup: 2dup with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[47] checkshrincs/3dup: 3dup with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[48] checkshrincs/over: over with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[49] checkshrincs/2over: 2over with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[50] checkshrincs/pick: pick with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[51] checkshrincs/tuck: tuck with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[52] checkshrincs/ifdup: ifdup with a 600-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[53] checkshrincs/dup: dup of a 6000-byte element
+    hashcover_pq_script_assets_test.go:208: PASS success[54] checkshrincs/drop: a 6000-byte witness element
+    hashcover_pq_script_assets_test.go:208: PASS failure[55] checkshrincs/drop: a 6001-byte witness element: SIG.TAPSCRIPT_SIZE
+    hashcover_pq_script_assets_test.go:208: PASS success[56] checkshrincs/push_max: a 6000-byte push
+    hashcover_pq_script_assets_test.go:208: PASS failure[57] checkshrincs/push_over: a 6001-byte push: SIG.TAPSCRIPT_PUSH_SIZE
+    hashcover_pq_script_assets_test.go:208: PASS success[58] checkshrincs/final: large element left as the result
+    hashcover_pq_script_assets_test.go:208: PASS failure[59] checkshrincs/plain_drop: no OP_CHECKSHRINCS*: the 520-byte limit stays: SIG.TAPSCRIPT_SIZE
+    hashcover_pq_script_assets_test.go:208: PASS failure[60] checkshrincs/plain_push: no OP_CHECKSHRINCS*: the 520-byte push limit stays: SIG.TAPSCRIPT_PUSH_SIZE
+    hashcover_pq_script_assets_test.go:208: PASS success[61] checkshrincs/success_wins: an undefined OP_SUCCESSx still succeeds
+    hashcover_pq_script_assets_test.go:208: PASS success[62] checkshrincs/single: OP_SUCCESS210 with a garbage signature
+    hashcover_pq_script_assets_test.go:208: PASS success[63] checkshrincs/dup: OP_SUCCESS210 in an unexecuted branch
+    hashcover_pq_script_assets_test.go:208: PASS failure[64] checkshrincs/single: SIGHASH_SINGLE without an output at its index: SIG.TAPROOT_SINGLE
+    hashcover_pq_script_assets_test.go:208: PASS success[65] checkshrincs/codesep: signature with codeseparator position 0
+    hashcover_pq_script_assets_test.go:208: PASS failure[67] checkshrincs/under: OP_CHECKSHRINCS with one stack item: SIG.TAPSCRIPT_UNDERFLOW
+    hashcover_pq_script_assets_test.go:208: PASS failure[68] checkshrincs/under_verify: OP_CHECKSHRINCSVERIFY with one stack item: SIG.TAPSCRIPT_UNDERFLOW
+    hashcover_pq_script_assets_test.go:208: PASS failure[69] checkshrincs/under_add: OP_CHECKSHRINCSADD with two stack items: SIG.TAPSCRIPT_UNDERFLOW
+    hashcover_pq_script_assets_test.go:208: PASS success[70] checkshrincs/add_num: OP_CHECKSHRINCSADD, empty signature, a 4-byte number
+    hashcover_pq_script_assets_test.go:208: PASS failure[71] checkshrincs/add_num: OP_CHECKSHRINCSADD with a 5-byte number: SIG.TAPSCRIPT_NUM_SIZE
+    hashcover_pq_script_assets_test.go:208: PASS success[72] checkshrincs/push4: a 6000-byte push by OP_PUSHDATA4
+    hashcover_pq_script_assets_test.go:208: PASS success[74] checkshrincs/wsh: OP_CHECKSHRINCS in an unexecuted branch: skipped
+    hashcover_pq_script_assets_test.go:208: REASON_DIFF failure[73] checkshrincs/wsh: OP_CHECKSHRINCS executed: a bad opcode: expected=SIG.P2WSH_BAD_OPCODE actual=PROTO.P2WSH_OPCODE
+    hashcover_pq_script_assets_test.go:208: WAIT_VERIFIER success[8] checkshrincs/single: stateless signature (5777 bytes): SIG.TAPSCRIPT_SHRINCS
+    hashcover_pq_script_assets_test.go:208: WAIT_VERIFIER success[9] checkshrincs/single: stateless signature, explicit SIGHASH_ALL: SIG.TAPSCRIPT_SHRINCS
+    hashcover_pq_script_assets_test.go:208: WAIT_VERIFIER failure[10] checkshrincs/single: altered byte: expected=SIG.TAPSCRIPT_SHRINCS; actual=SIG.TAPSCRIPT_SHRINCS
+    hashcover_pq_script_assets_test.go:208: WAIT_VERIFIER failure[11] checkshrincs/single: signature over key_version 0: expected=SIG.TAPSCRIPT_SHRINCS; actual=SIG.TAPSCRIPT_SHRINCS
+    hashcover_pq_script_assets_test.go:208: WAIT_VERIFIER failure[12] checkshrincs/single: signature with an empty context: expected=SIG.TAPSCRIPT_SHRINCS; actual=SIG.TAPSCRIPT_SHRINCS
+    hashcover_pq_script_assets_test.go:208: WAIT_VERIFIER failure[13] checkshrincs/single: signature by another key: expected=SIG.TAPSCRIPT_SHRINCS; actual=SIG.TAPSCRIPT_SHRINCS
+    hashcover_pq_script_assets_test.go:208: WAIT_VERIFIER success[27] checkshrincs/mix_stateless: OP_CHECKSIG* checks then one SHRINCS check: budget of exactly 6650 suffices: SIG.TAPSCRIPT_SHRINCS
+    hashcover_pq_script_assets_test.go:208: WAIT_VERIFIER failure[33] checkshrincs/add2: invalid second signature of the right length: expected=SIG.TAPSCRIPT_SHRINCS; actual=SIG.TAPSCRIPT_SHRINCS
+    hashcover_pq_script_assets_test.go:208: WAIT_VERIFIER failure[66] checkshrincs/codesep: signature without the codeseparator position: expected=SIG.TAPSCRIPT_SHRINCS; actual=SIG.TAPSCRIPT_SHRINCS
+    hashcover_pq_script_assets_test.go:210: Hashcover SHRINCS corpus: 65 reason-matched/pass; 9 waiting for verifier; 0 unexpected mismatches; 1 reason differences (1 deferred P2WSH); 75 total
+--- PASS: TestHashcoverPQScriptAssets (0.30s)
+PASS
+ok  	es8independent	0.311s

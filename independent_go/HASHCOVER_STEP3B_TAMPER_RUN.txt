@@ -1,0 +1,5 @@
+=== RUN   TestHashcoverStatefulSignatureTampering
+    hashcover_pq_script_assets_test.go:235: tampered stateful Hashcover signatures rejected: 9
+--- PASS: TestHashcoverStatefulSignatureTampering (0.07s)
+PASS
+ok  	es8independent	0.068s

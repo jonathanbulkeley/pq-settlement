@@ -1,0 +1,19 @@
+Core Taproot corpus validation (bounded contiguous ranges; no gaps or overlaps)
+Dataset entries: 1,119; each entry checks its success witness and, when marked final, its final-failure witness.
+
+[0:300]: success 300/300; final failures rejected 81/81 (core_part_0.txt)
+[300:600]: success 300/300; final failures rejected 94/94 (core_part_300.txt)
+[600:650]: success 50/50; final failures rejected 18/18 (core_part_600_50.txt)
+[650:700]: success 50/50; final failures rejected 18/18 (core_part_650_50.txt)
+[700:750]: success 50/50; final failures rejected 19/19 (core_part_700_50.txt)
+[750:800]: success 50/50; final failures rejected 15/15 (core_part_750_50.txt)
+[800:850]: success 50/50; final failures rejected 18/18 (core_part_800_50.txt)
+[850:900]: success 50/50; final failures rejected 15/15 (core_part_850_50.txt)
+[900:950]: success 50/50; final failures rejected 19/19 (core_part_900_50.txt)
+[950:975]: success 25/25; final failures rejected 14/14 (core_part_950_25.txt)
+[975:1000]: success 25/25; final failures rejected 8/8 (core_part_975_25.txt)
+[1000:1050]: success 50/50; final failures rejected 14/14 (core_part_1000_50.txt)
+[1050:1100]: success 50/50; final failures rejected 19/19 (core_part_1050_50.txt)
+[1100:1119]: success 19/19; final failures rejected 7/7 (core_part_1100_50.txt)
+
+TOTAL: success 1119/1119; final failures rejected 359/359; covered entries [0:1119] exactly once.
