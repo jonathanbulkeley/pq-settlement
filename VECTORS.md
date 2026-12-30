@@ -1,7 +1,8 @@
-# ES8 vectors: format and pass criteria (revision 8.5.2)
+# ES8 vectors: format and pass criteria (revision 8.6, draft)
 
-This kit is for writing a second, independent implementation of ES8. Work from `ES8.md` alone.
-Do not read or adapt any other implementation. The kit contains:
+This kit is for writing a second, independent implementation of ES8. Work from `ES8.md` and the
+pinned normative specifications it relies on (BIP340, BIP341 and BIP342, the `OP_CHECKSHRINCS`
+draft and SHRINCS 0.2.0). Do not read or adapt another ES8 implementation. The kit contains:
 
 | File | What it is |
 |---|---|
@@ -9,6 +10,8 @@ Do not read or adapt any other implementation. The kit contains:
 | `es8_vectors.json` | The vectors described below |
 | `vectors/bip341_wallet_test_vectors.json` | BIP341 reference vectors (key-path sighash) |
 | `vectors/core_sighash.json` | Bitcoin Core's legacy sighash vectors |
+| `vectors/core_script_assets_taproot.json.gz` | The 1,119 Taproot entries of Bitcoin Core's `script_assets_test.json` (qa-assets `0742ab8d`), revision 8.6 |
+| `vectors/hashcover_pq_script_assets.json.gz` | The 73 P2TR and 2 P2WSH entries of the `OP_CHECKSHRINCS` reference implementation's `pq_script_assets.json` (bitcoin-hashcover/bitcoin `a1ccb975`), revision 8.6 |
 | `VECTORS.md` | This file |
 
 ## Pass criteria
@@ -29,6 +32,14 @@ Do not read or adapt any other implementation. The kit contains:
    reproduced: they pin the self-challenge flaw that 8.5 closes.
 5. **Pre-fork rules.** Where an attempt records `pre_fork_rules`, the transaction must also be
    accepted (or rejected) by Bitcoin's existing consensus rules as recorded.
+6. **Core's Taproot script assets (8.6).** Under pre-fork rules, every success witness in
+   `vectors/core_script_assets_taproot.json.gz` verifies (1,119) and every failure witness of an
+   entry marked `final` fails (359).
+7. **The `OP_CHECKSHRINCS` reference vectors (8.6).** Under the rules each entry's `flags` name
+   (with the SHRINCS opcodes defined when they include `CHECKSHRINCS`, and `OP_SUCCESS210` to
+   `OP_SUCCESS212` otherwise), every success witness in `vectors/hashcover_pq_script_assets.json.gz`
+   verifies (47) and every failure witness fails (28). The file's P2MR entries were left out because
+   ES8's prototype does not implement P2MR.
 
 Report any case where `ES8.md` and the vectors disagree. That is a specification bug, and finding
 it is the point of the exercise.
