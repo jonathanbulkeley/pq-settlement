@@ -2150,3 +2150,606 @@ def test_successive_re_escrows_settle_only_at_the_inherited_height():
     ch.mine([early])                                          # h = s0
     assert ch.h == s0 and (prev.txid, 0) not in ch.node.utxos
     assert any(c.spk == DEST_B and c.amount == AMT for c in ch.node.utxos.values())
+
+
+# ================================================================== Taproot script path and the
+# authorizing SHRINCS predicate (docs/MINIMAL_CORE.md, draft 3.15). Numbers are the note's vectors.
+# The SHRINCS scheme is a stand-in (es8.shrincs_standin_key); the opcode rules follow the pinned
+# OP_CHECKSHRINCS draft. Classification is read from the node: an input whose spend is valid before
+# T and still valid without evidence at T is E0; one that then needs evidence is elliptic-curve.
+
+from es8 import (OP_CHECKSHRINCS, OP_CHECKSHRINCSADD, OP_CHECKSHRINCSVERIFY, p2tr_scripts,
+                 shrincs_standin_key, sign_tapscript, verify_input)
+
+SH_INT = PrivateKey(bytes.fromhex("47" * 32))      # internal key of the P2TR output
+SH_KEY = PrivateKey(bytes.fromhex("58" * 32))      # the owner's SHRINCS (stand-in) key
+KS1 = PrivateKey(bytes.fromhex("69" * 32))          # a secp256k1 key in mixed leaves
+SK = shrincs_standin_key(SH_KEY)                   # 48 bytes
+KS1X = KS1.public_key.format(compressed=True)[1:]
+UT = (b"\x07" * 32, 0)
+OP_1, OP_DROP, OP_DUP, OP_IF, OP_ELSE, OP_ENDIF = b"\x51", b"\x75", b"\x76", b"\x63", b"\x67", b"\x68"
+VFY, CHK, ADD = bytes([OP_CHECKSHRINCSVERIFY]), bytes([OP_CHECKSHRINCS]), bytes([OP_CHECKSHRINCSADD])
+PUSH_SK = b"\x30" + SK
+
+L1 = PUSH_SK + VFY + OP_1                                          # vectors 1, 2, 10, 11
+L3 = OP_IF + PUSH_SK + VFY + OP_ELSE + b"\x20" + KS1X + b"\xad" + OP_ENDIF + OP_1
+L4 = VFY + OP_1                                                    # key from the witness
+L5 = PUSH_SK + CHK + OP_DROP + OP_1                                # also vector 17
+L6 = b"\x21" + b"\x02" * 33 + VFY + OP_1                           # unknown key type
+L9 = b"\x20" + KS1X + b"\xad" + PUSH_SK + CHK                       # the pinned draft's example
+L16 = PUSH_SK + CHK
+L18 = PUSH_SK + OP_DUP + OP_DROP + VFY + OP_1
+L19 = PUSH_SK + b"\x6b\x6c" + VFY + OP_1
+L20 = {"PUSHDATA1": b"\x4c\x30", "PUSHDATA2": b"\x4d\x30\x00", "PUSHDATA4": b"\x4e\x30\x00\x00\x00"}
+LADD = PUSH_SK.join([b"\x00", ADD]) + OP_1 + b"\x87"               # OP_0 <SK> CHECKSHRINCSADD 1 EQUAL
+
+
+def sh_output(script, internal=SH_INT):
+    spk, tk, cbs = p2tr_scripts(internal, [script])
+    return spk, tk, cbs[0]
+
+
+def shr(ht=0, key=SH_KEY):
+    return lambda tx, coins, script: sign_tapscript(tx, 0, key, coins, script, ht, shrincs=True)
+
+
+def k1sig(ht=0):
+    return lambda tx, coins, script: sign_tapscript(tx, 0, KS1, coins, script, ht)
+
+
+def const(b):
+    return lambda tx, coins, script: b
+
+
+def sh_spend(op, amt, spk, script, cb, stack, outs, extra_ins=(), extra_coins=()):
+    """A script-path spend of (op, amt, spk) at input 0; stack: builders for the initial stack."""
+    tx = Tx([TxIn(*op)] + list(extra_ins), outs)
+    coins = [(amt, spk)] + list(extra_coins)
+    tx.vin[0].witness = [f(tx, coins, script) for f in stack] + [script, cb]
+    return tx
+
+
+def node_class(ch, tx):
+    """'E0' or 'EC', from the node: valid at T - 1 (the script succeeds), then at T either valid
+    without evidence (E0) or refused for want of it (elliptic-curve)."""
+    ch.node.validate(tx, P.T - 1)
+    try:
+        ch.node.validate(tx, P.T)
+        return "E0"
+    except Invalid as e:
+        assert es8.reason_id(e) == "EV.MISSING_BUNDLE", e
+        return "EC"
+
+
+def sh_case(script, stack, outs=None):
+    spk, tk, cb = sh_output(script)
+    ch = chain(coins=((UT, AMT, spk),))
+    ch.mine_to(P.T - 2)
+    tx = sh_spend(UT, AMT, spk, script, cb, stack, outs or [TxOut(AMT - 500, DEST_A)])
+    return ch, tx
+
+
+SCRIPT_VECTORS = [
+    ("v01 CHECKSHRINCSVERIFY, SIGHASH_DEFAULT", L1, [shr(0x00)], "E0"),
+    ("v01 CHECKSHRINCSVERIFY, SIGHASH_ALL", L1, [shr(0x01)], "E0"),
+    ("v03 check in a branch not taken", L3, [k1sig(), const(b"")], "EC"),
+    ("v04 key taken from the witness", L4, [shr(), const(SK)], "EC"),
+    ("v05 non-verify form, result dropped", L5, [const(b"")], "EC"),
+    ("v06 unknown key type", L6, [const(b"\x01" * 64)], "EC"),
+    ("v09 mixed leaf, SHRINCS in SIGHASH_DEFAULT", L9, [shr(), k1sig()], "E0"),
+    ("v11 SIGHASH_NONE", L1, [shr(0x02)], "EC"),
+    ("v11 SIGHASH_SINGLE", L1, [shr(0x03)], "EC"),
+    ("v11 SIGHASH_ALL|ANYONECANPAY", L1, [shr(0x81)], "EC"),
+    ("v16 terminal OP_CHECKSHRINCS", L16, [shr()], "E0"),
+    ("v17 OP_CHECKSHRINCS not last", L5, [shr()], "EC"),
+    ("v18 key through OP_DUP OP_DROP", L18, [shr()], "EC"),
+    ("v19 key through the alternate stack", L19, [shr()], "EC"),
+    ("OP_CHECKSHRINCSADD never qualifies", LADD, [shr()], "EC"),
+] + [(f"v20 key pushed with {n}", pre + SK + VFY + OP_1, [shr()], "EC") for n, pre in L20.items()]
+
+
+@pytest.mark.parametrize("name,script,stack,want", SCRIPT_VECTORS, ids=[v[0] for v in SCRIPT_VECTORS])
+def test_shrincs_predicate_script_vectors(name, script, stack, want):
+    ch, tx = sh_case(script, stack)
+    assert node_class(ch, tx) == want
+    spk = ch.node.utxos[UT].spk
+    assert verify_input(tx, 0, tx.vin[0].witness, [(AMT, spk)]) == (want == "E0")
+
+
+def test_v02_invalid_shrincs_signature_fails_the_spend():
+    def bad(tx, coins, script):
+        s = bytearray(shr()(tx, coins, script)); s[5] ^= 1
+        return bytes(s)
+    ch, tx = sh_case(L1, [bad])
+    for h in (P.T - 1, P.T):
+        with pytest.raises(Invalid, match="bad SHRINCS signature"):
+            ch.node.validate(tx, h)
+
+
+def test_v02_pre_fork_rules_accept_what_the_fork_refuses():
+    """The SHRINCS opcodes are OP_SUCCESSx to a node without the fork, so a spend with a bad SHRINCS
+    signature is valid there: the new rule only refuses, as a soft fork must."""
+    def bad(tx, coins, script):
+        return b"\x00" * 64
+    ch, tx = sh_case(L1, [bad])
+    legacy_consensus_accepts(tx, [(AMT, ch.node.utxos[UT].spk)])
+    with pytest.raises(Invalid, match="bad SHRINCS signature"):
+        ch.node.validate(tx, P.T)
+
+
+def test_shrincs_rules_apply_from_activation_not_from_the_trigger():
+    """Activation is at height 0 (ES8 §4); T only switches on the evidence rules. At T - 1 a bad
+    SHRINCS signature is already invalid to the node, while a node without the fork accepts it."""
+    ch, tx = sh_case(L1, [lambda tx, coins, script: b"\x00" * 64])
+    assert P.T - 1 < P.T
+    with pytest.raises(Invalid, match="bad SHRINCS signature"):
+        ch.node.validate(tx, P.T - 1)
+    legacy_consensus_accepts(tx, [(AMT, ch.node.utxos[UT].spk)])
+
+
+def test_v10_malformed_shrincs_signature_fails_the_spend():
+    ch, tx = sh_case(L1, [lambda tx, coins, script: shr()(tx, coins, script)[:63]])
+    with pytest.raises(Invalid, match="tapscript: bad signature encoding"):
+        ch.node.validate(tx, P.T)
+
+
+def test_explicit_hash_type_zero_fails():
+    ch, tx = sh_case(L1, [lambda tx, coins, script: shr()(tx, coins, script) + b"\x00"])
+    with pytest.raises(Invalid, match="tapscript: bad signature encoding"):
+        ch.node.validate(tx, P.T)
+
+
+def test_v07_key_path_spend_of_the_same_output_is_elliptic_curve():
+    spk, tk, cb = sh_output(L1)
+    ch = chain(coins=((UT, AMT, spk),))
+    ch.mine_to(P.T - 2)
+    tx = Tx([TxIn(*UT)], [TxOut(AMT - 500, DEST_A)])
+    sign_p2tr(tx, 0, tk, [(AMT, spk)])
+    assert node_class(ch, tx) == "EC"
+
+
+def test_control_block_must_commit_to_the_leaf():
+    spk, tk, cb = sh_output(L1)
+    ch = chain(coins=((UT, AMT, spk),))
+    tx = sh_spend(UT, AMT, spk, L16, cb, [shr()], [TxOut(AMT - 500, DEST_A)])    # a leaf the output lacks
+    with pytest.raises(Invalid, match="control block does not commit"):
+        ch.node.validate(tx, P.T)
+
+
+def test_a_qualifying_spend_may_carry_no_evidence_bundle():
+    """An E0 input takes no bundle entry; a bundle in a transaction with no EC input is invalid."""
+    spk, tk, cb = sh_output(L1)
+    ch = chain(coins=((UT, AMT, spk),))
+    ch.mine_to(P.T - 1)
+    c = CARS.next(CAR_A)
+    coins = [(AMT, spk), (CAR_AMT, e0_standin(CAR_A))]
+    tx = sh_spend(UT, AMT, spk, L1, cb, [shr()], [TxOut(AMT, DEST_A), TxOut(CAR_AMT - 500, e0_standin(CAR_A))],
+                  [TxIn(*c)], coins[1:])
+    sign_e0(tx, 1, CAR_A, coins)
+    with pytest.raises(Invalid, match="bundle not allowed"):
+        ch.node.validate(with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_A))]), ch.h + 1)
+    ch.mine([tx])
+
+
+def reuse_case(script, owner_stack, attacker_stack, owner_outs, attacker_outs):
+    """The owner's signed spend is broadcast, exposing its signatures; the attacker reuses them."""
+    spk, tk, cb = sh_output(script)
+    ch = chain(coins=((UT, AMT, spk),))
+    owner = sh_spend(UT, AMT, spk, script, cb, owner_stack, owner_outs)
+    exposed = owner.vin[0].witness
+    attack = Tx([TxIn(*UT)], attacker_outs)
+    attack.vin[0].witness = [f(attack, [(AMT, spk)], script) if callable(f) else exposed[f]
+                             for f in attacker_stack] + [script, cb]
+    return ch, owner, attack
+
+
+def test_v13_reused_sighash_none_signature_passes_the_script_but_is_not_e0():
+    ch, owner, attack = reuse_case(L1, [shr(0x02)], [0], [TxOut(AMT - 500, DEST_A)], [TxOut(AMT - 500, DEST_B)])
+    assert attack.vin[0].witness[0] == owner.vin[0].witness[0]
+    assert node_class(ch, attack) == "EC"
+
+
+def test_v14_reused_sighash_single_signature_passes_the_script_but_is_not_e0():
+    ch, owner, attack = reuse_case(L1, [shr(0x03)], [0], [TxOut(60_000, DEST_A)],
+                                   [TxOut(60_000, DEST_A), TxOut(39_500, DEST_B)])
+    assert node_class(ch, attack) == "EC"
+
+
+def test_v15_mixed_leaf_fresh_ec_signature_does_not_repair_a_weak_shrincs_signature():
+    ch, owner, attack = reuse_case(L9, [shr(0x02), k1sig()], [0, k1sig()],
+                                   [TxOut(AMT - 500, DEST_A)], [TxOut(AMT - 500, DEST_B)])
+    assert node_class(ch, attack) == "EC"
+
+
+def test_v12_carrier_signature_must_be_sighash_default():
+    ch = chain()
+    ch.mine_to(P.T - 1)
+    tx, _ = escrowing(U, CLASS_E5, DEST_B)
+    coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B))]
+    from es8 import _even
+    tx.vin[1].witness = [_even(CAR_B).sign_schnorr(bip341_sighash(tx, 1, coins, 0x02), b"\x00" * 32) + b"\x02"]
+    with pytest.raises(Invalid, match="carrier: witness must be"):    # ES8 §1: sig is exactly 64 bytes
+        ch.node.validate(with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))]), ch.h + 1)
+
+
+def test_v12_challenge_citing_a_weak_mode_carrier_fails():
+    ch = chain()
+    ch.mine_to(10)
+    r, a = rescue(ch)
+    coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_A))]
+    from es8 import _even
+    r.vin[1].witness = [_even(CAR_A).sign_schnorr(bip341_sighash(r, 1, coins, 0x02), b"\x00" * 32) + b"\x02"]
+    a = ch.anchor([leaf(r)])[0]
+    t, d = stolen_after(ch)
+    with pytest.raises(Invalid) as e:
+        ch.node.validate(challenge(t, d, r, None, a, [TxOut(60_000, DEST_A), TxOut(39_000, SPK)], CAR_A), ch.h + 1)
+    assert es8.reason_id(e.value) == "CHAL.CARRIER_SIGNATURE"
+
+
+def test_direct_e1_evidence_with_a_script_path_u_is_refused():
+    """A script-path spend that does not qualify is elliptic-curve, but its E1 evidence is refused:
+    U in whole-transaction evidence must be spent through the key path (EV.U_SCRIPT_PATH)."""
+    spk, tk, cb = sh_output(L5)
+    ch = chain(coins=((UT, AMT, spk),))
+    ch.mine_to(10)
+    c = CARS.next(CAR_A)
+    coins = [(AMT, spk), (CAR_AMT, e0_standin(CAR_A))]
+    tx = sh_spend(UT, AMT, spk, L5, cb, [shr()], [TxOut(99_000, DEST_A), TxOut(CAR_AMT - 300, e0_standin(CAR_A))],
+                  [TxIn(*c)], coins[1:])
+    sign_e0(tx, 1, CAR_A, coins)
+    a = ch.anchor([leaf(tx)])[0]
+    ch.mine_to(P.T - 1)
+    with pytest.raises(Invalid) as e:
+        ch.node.validate(with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, dchange(tx)))]), ch.h + 1)
+    assert es8.reason_id(e.value) == "EV.U_SCRIPT_PATH"
+
+
+# ---- race vectors 21 to 27: one P2TR output U with the SHRINCS leaf L1 and a key path whose key
+#      the attacker can derive (R_TK). Owner carriers are CAR_A, the attacker's CAR_B.
+
+R_SPK, R_TK, R_CB = sh_output(L1)
+R_COIN = ((UT, AMT, R_SPK),)
+
+
+def owner_shrincs_spend(dest=PQ_DEST):
+    return sh_spend(UT, AMT, R_SPK, L1, R_CB, [shr()], [TxOut(AMT - 500, dest)])
+
+
+def attacker_e5(ch):
+    return e5_theft(ch, u=UT, dest=DEST_B, u_spk=R_SPK, u_key=R_TK)
+
+
+def owner_key_path_rescue(ch):
+    """A pre-trigger E1 rescue signed through the key path, anchored at once."""
+    c = CARS.next(CAR_A)
+    tx = Tx([TxIn(*UT), TxIn(*c)], [TxOut(99_000, DEST_A), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+    coins = [(AMT, R_SPK), (CAR_AMT, e0_standin(CAR_A))]
+    sign_p2tr(tx, 0, R_TK, coins)
+    sign_e0(tx, 1, CAR_A, coins)
+    return tx, ch.anchor([leaf(tx)])[0]
+
+
+def owner_script_path_e3(ch, bound):
+    """An E3 committed transaction whose U spend is the SHRINCS script path (vector 27)."""
+    d = Descriptor(UT[0], UT[1], AMT, R_SPK, CLASS_E3, DEST_A, bound)
+    c = CARS.next(CAR_A)
+    coins = [(AMT, R_SPK), (CAR_AMT, e0_standin(CAR_A))]
+    tx = sh_spend(UT, AMT, R_SPK, L1, R_CB, [shr()], [TxOut(AMT, d.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_A))],
+                  [TxIn(*c)], coins[1:])
+    sign_e0(tx, 1, CAR_A, coins)
+    return tx, d, ch.anchor([leaf(tx)])[0]
+
+
+def test_v21_owner_shrincs_spend_first_is_settled_and_the_key_path_spend_fails():
+    ch = chain(coins=R_COIN)
+    ch.mine_to(P.T)
+    ch.mine([owner_shrincs_spend()])
+    t, _ = attacker_e5(ch)
+    with pytest.raises(Invalid, match="missing or spent input"):
+        ch.node.validate(t, ch.h + 1)
+
+
+def test_v22_attacker_key_path_first_owner_recovers_with_key_path_e1():
+    ch = chain(coins=R_COIN)
+    ch.mine_to(10)
+    r, a1 = owner_key_path_rescue(ch)
+    assert a1.height < P.T
+    ch.mine_to(P.T)
+    t, d = attacker_e5(ch)
+    ch.mine([t])
+    ch.mine([challenge(t, d, r, None, a1, [TxOut(99_000, DEST_A)], CAR_A)])
+    assert any(c.spk == DEST_A and c.amount == 99_000 for c in ch.node.utxos.values())
+
+
+def test_v23_attacker_e3_commitment_has_nothing_to_challenge_when_the_owner_is_e0():
+    def world():
+        ch = chain(coins=R_COIN)
+        ch.mine_to(P.T)
+        tx_a, d_a, a_a = commit_e3(ch, u=UT, dest=DEST_B, car_key=CAR_B, u_spk=R_SPK, u_key=R_TK)
+        assert P.T <= a_a.height <= d_a.commit_h
+        ch.mine_to(d_a.commit_h + P.k - 1)                    # the owner's spend lands at e = b_a + k
+        return ch, tx_a, d_a, a_a
+    ch, tx_a, d_a, a_a = world()
+    ch.mine([owner_shrincs_spend()])
+    assert d_a.commit_h <= ch.h - P.k
+    with pytest.raises(Invalid, match="missing or spent input"):
+        ch.node.validate(e3_spend(tx_a, d_a, a_a), ch.h + 1)
+    # the counterfactual: had the owner's spend been escrowed at e, the attacker's E3 challenge wins
+    ch, tx_a, d_a, a_a = world()
+    t, d = e5_theft(ch, u=UT, dest=PQ_DEST, car_key=CAR_A, u_spk=R_SPK, u_key=R_TK)
+    ch.mine([t])
+    out, rd = reesc(ch, t, d, d_a)
+    ch.mine([challenge(t, d, tx_a, d_a, a_a, [out], CAR_B)])
+    assert rd.dest_spk == DEST_B
+
+
+def test_v24_reorg_to_the_attackers_spend_leaves_the_owners_e1_valid():
+    ch = chain(coins=R_COIN)
+    ch.mine_to(10)
+    r, a1 = owner_key_path_rescue(ch)
+    ch.mine_to(P.T)
+    ch.mine([owner_shrincs_spend()])
+    t, d = attacker_e5(ch)
+    ch.reorg(1, [Block([t])])
+    assert (t.txid, 0) in ch.node.utxos and a1.height < P.T
+    ch.mine([challenge(t, d, r, None, a1, [TxOut(99_000, DEST_A)], CAR_A)])
+
+
+def test_v25_owner_key_path_e3_anchored_k_before_the_escrow_recovers():
+    ch = chain(coins=R_COIN)
+    ch.mine_to(P.T)
+    tx_o, d_o, a_o = commit_e3(ch, u=UT, dest=DEST_A, car_key=CAR_A, u_spk=R_SPK, u_key=R_TK)
+    ch.mine_to(d_o.commit_h + P.k - 1)
+    t, d = attacker_e5(ch)
+    ch.mine([t])
+    assert P.T <= a_o.height <= d_o.commit_h <= ch.h - P.k
+    out, rd = reesc(ch, t, d, d_o)
+    ch.mine([challenge(t, d, tx_o, d_o, a_o, [out], CAR_A)])
+    assert rd.dest_spk == DEST_A
+
+
+def test_v26_owner_e3_anchored_after_the_escrow_is_too_late():
+    ch = chain(coins=R_COIN)
+    ch.mine_to(P.T)
+    t, d = attacker_e5(ch)
+    ch.mine([t])
+    e = ch.h
+    tx_o, d_o, a_o = commit_e3(ch, u=UT, dest=DEST_A, car_key=CAR_A, u_spk=R_SPK, u_key=R_TK)
+    assert d_o.commit_h >= a_o.height > e - P.k
+    out, _ = reesc(ch, t, d, d_o)
+    with pytest.raises(Invalid) as ex:
+        ch.node.validate(challenge(t, d, tx_o, d_o, a_o, [out], CAR_A), ch.h + 1)
+    assert es8.reason_id(ex.value) == "CHAL.E3_NOT_K_OLDER"
+
+
+def test_v27_script_path_u_in_e3_evidence_fails_only_on_ev_u_script_path():
+    ch = chain(coins=R_COIN)
+    ch.mine_to(P.T)
+    tx_o, d_o, a_o = owner_script_path_e3(ch, ch.h + 1)
+    ch.mine_to(d_o.commit_h + P.k - 1)
+    t, d = attacker_e5(ch)
+    ch.mine([t])
+    assert P.T <= a_o.height <= d_o.commit_h <= ch.h - P.k
+    out, _ = reesc(ch, t, d, d_o)
+    with pytest.raises(Invalid) as ex:
+        ch.node.validate(challenge(t, d, tx_o, d_o, a_o, [out], CAR_A), ch.h + 1)
+    assert es8.reason_id(ex.value) == "EV.U_SCRIPT_PATH"
+    # the same challenge with only the rule under test removed is valid: no other rule fires
+    saved = es8.require_key_path_u
+    es8.require_key_path_u = lambda *a: None
+    try:
+        ch.node.validate(challenge(t, d, tx_o, d_o, a_o, [out], CAR_A), ch.h + 1)
+    finally:
+        es8.require_key_path_u = saved
+    ch.mine_to(settle_height(ch, t, d) - 1)
+    ch.mine([settle(t, d)])
+    assert any(c.spk == DEST_B for c in ch.node.utxos.values())
+
+
+
+# ---- independent conformance: BIP341 script-path construction and Bitcoin Core's script assets
+
+from es8 import taproot_commits, taproot_output_key, tapleaf_hash, tapbranch
+
+
+def test_bip341_script_path_construction_vectors():
+    """The seven scriptPubKey cases of the BIP341 wallet vectors: leaf hashes, merkle root, tweak,
+    output key and every control block, from the internal key and script tree alone."""
+    v = json.loads((HERE / "vectors" / "bip341_wallet_test_vectors.json").read_text())
+    n_cb = 0
+    for case in v["scriptPubKey"]:
+        g, inter, exp = case["given"], case["intermediary"], case["expected"]
+        px = bytes.fromhex(g["internalPubkey"])
+        leaves = {}
+
+        def walk(t):
+            if t is None:
+                return b""
+            if isinstance(t, dict):
+                h = tapleaf_hash(bytes.fromhex(t["script"]), t["leafVersion"])
+                leaves[t["id"]] = (bytes.fromhex(t["script"]), t["leafVersion"])
+                return h
+            return tapbranch(walk(t[0]), walk(t[1]))
+        root = walk(g["scriptTree"])
+        assert [tapleaf_hash(*leaves[i]).hex() for i in sorted(leaves)] == inter.get("leafHashes", [])
+        if g["scriptTree"] is not None:
+            assert root.hex() == inter["merkleRoot"]
+        assert tagged_tweak(px, root).hex() == inter["tweak"]
+        q = taproot_output_key(px, root)
+        assert q[0].hex() == inter["tweakedPubkey"] and exp["scriptPubKey"] == "5120" + q[0].hex()
+        for i, cb in enumerate(exp.get("scriptPathControlBlocks", [])):
+            assert taproot_commits(bytes.fromhex(cb), leaves[i][0], q[0])
+            bad = bytearray(bytes.fromhex(cb)); bad[0] ^= 1
+            assert not taproot_commits(bytes(bad), leaves[i][0], q[0])      # wrong parity
+            n_cb += 1
+    assert n_cb == 12
+
+
+def tagged_tweak(px, root):
+    return es8.tagged("TapTweak", px + root)
+
+
+def test_core_script_assets_taproot():
+    """Every Taproot entry of Bitcoin Core's script_assets_test.json (qa-assets 0742ab8, vendored in
+    vectors/ with its provenance): each success witness verifies and each final failure fails, under
+    pre-fork rules, with no case outside the prototype's opcode subset."""
+    import gzip
+    from es8 import Reader
+    v = json.loads(gzip.open(HERE / "vectors" / "core_script_assets_taproot.json.gz").read())
+    assert v["commit"] == "0742ab8d70ce703a720ccaa47ac22c3dbcd3a2f9"
+
+    def txout(h):
+        b = bytes.fromhex(h)
+        r = Reader(b[8:])
+        return int.from_bytes(b[:8], "little"), r.take(r.compact())
+    ok = fail = 0
+    for t in v["tests"]:
+        prev, i = [txout(p) for p in t["prevouts"]], t["index"]
+        tx = parse_tx(bytes.fromhex(t["tx"]))
+        for side in ("success", "failure"):
+            if side not in t or (side == "failure" and not t.get("final")):
+                continue
+            w = [bytes.fromhex(x) for x in t[side]["witness"]]
+            try:
+                es8.verify_input(tx, i, w, prev, fork=False)
+                got = True
+            except Invalid as e:
+                assert not es8.reason_id(e).startswith("PROTO"), (t["comment"], e)
+                got = False
+            assert got == (side == "success"), (t["comment"], side)
+            ok += side == "success"
+            fail += side == "failure"
+    assert (len(v["tests"]), ok, fail) == (1119, 1119, 359)
+
+
+# ---- resource limits and edge cases of the tapscript interpreter
+
+def run_leaf(script, stack, fork=True):
+    """Verify a one-leaf P2TR script-path spend; returns the SHRINCS record or raises Invalid."""
+    spk, tk, cb = sh_output(script)
+    tx = Tx([TxIn(*UT)], [TxOut(AMT - 500, DEST_A)])
+    coins = [(AMT, spk)]
+    tx.vin[0].witness = [f(tx, coins, script) if callable(f) else f for f in stack] + [script, cb]
+    return verify_input(tx, 0, tx.vin[0].witness, coins, fork)
+
+
+def push_data(b):
+    return (bytes([len(b)]) if len(b) < 0x4C else b"\x4c" + bytes([len(b)]) if len(b) < 256
+            else b"\x4d" + len(b).to_bytes(2, "little")) + b
+
+
+@pytest.mark.parametrize("size,with_shrincs,ok", [(520, False, True), (521, False, False),
+                                                  (6000, True, True), (6001, True, False)])
+def test_initial_stack_element_limits(size, with_shrincs, ok):
+    tail = (OP_0x(0) + OP_IF + VFY + OP_ENDIF) if with_shrincs else b""
+    script = OP_DROP + tail + OP_1
+    if ok:
+        run_leaf(script, [b"\x01" * size])
+    else:
+        with pytest.raises(Invalid, match="initial stack element too large"):
+            run_leaf(script, [b"\x01" * size])
+
+
+def OP_0x(n):
+    return b"\x00" if n == 0 else bytes([0x50 + n])
+
+
+@pytest.mark.parametrize("size,with_shrincs,ok", [(520, False, True), (521, False, False),
+                                                  (6000, True, True), (6001, True, False)])
+def test_push_limits(size, with_shrincs, ok):
+    tail = (OP_0x(0) + OP_IF + VFY + OP_ENDIF) if with_shrincs else b""
+    script = push_data(b"\x01" * size) + OP_DROP + tail + OP_1
+    if ok:
+        run_leaf(script, [])
+    else:
+        with pytest.raises(Invalid, match="push too large"):
+            run_leaf(script, [])
+
+
+def test_the_shrincs_element_limit_does_not_apply_before_the_fork():
+    """Before the fork the SHRINCS opcodes are OP_SUCCESSx, so the script succeeds unconditionally
+    whatever its elements; under the fork 6,000 bytes is the limit."""
+    script = OP_DROP + OP_0x(0) + OP_IF + VFY + OP_ENDIF + OP_1
+    run_leaf(script, [b"\x01" * 7000], fork=False)
+    with pytest.raises(Invalid, match="initial stack element too large"):
+        run_leaf(script, [b"\x01" * 7000])
+
+
+def test_stack_limit_of_one_thousand():
+    drops = b"\x6d" * 500 + OP_1                      # 500 x OP_2DROP clears 1,000 elements
+    run_leaf(b"\x51" + drops, [b"\x01"] * 999)        # 999 + 1 = 1,000: allowed
+    with pytest.raises(Invalid, match="stack too large"):
+        run_leaf(b"\x51\x51" + drops, [b"\x01"] * 999)
+    with pytest.raises(Invalid, match="stack too large"):
+        run_leaf(OP_1, [b"\x01"] * 1001)
+
+
+def budget_script(m, key=b"\x01\x02", op=b"\xad"):
+    return (OP_DUP + key + op) * m + OP_DROP + OP_1
+
+
+def boundary(make_script, stack, cost):
+    """The largest m whose script fits the BIP342 budget, found from the witness size."""
+    m = 1
+    while m < 1000:
+        spk, tk, cb = sh_output(make_script(m + 1))
+        w = [s if not callable(s) else b"\x00" * 64 for s in stack] + [make_script(m + 1), cb]
+        size = len(es8.compact(len(w))) + sum(len(es8.varbytes(x)) for x in w)
+        if cost * (m + 1) > 50 + size:
+            return m
+        m += 1
+    raise AssertionError("no budget boundary below 1,000 checks")
+
+
+def test_sigops_budget_for_checksig():
+    stack = [b"\x01" * 64]                              # non-empty signature, 1-byte unknown key
+    m = boundary(budget_script, stack, 50)
+    run_leaf(budget_script(m), stack)
+    with pytest.raises(Invalid, match="sigops budget exceeded"):
+        run_leaf(budget_script(m + 1), stack)
+
+
+def test_sigops_budget_charges_75_per_shrincs_check():
+    def make(m):
+        return (OP_DUP + PUSH_SK + VFY) * m + OP_DROP + OP_1
+    m = boundary(make, [shr()], 75)
+    run_leaf(make(m), [shr()])
+    with pytest.raises(Invalid, match="sigops budget exceeded"):
+        run_leaf(make(m + 1), [shr()])
+
+
+def test_checkshrincsadd_edge_cases():
+    eq = lambda n: (bytes([0x50 + n]) if n else b"\x00") + b"\x87"   # <n> OP_EQUAL
+    run_leaf(b"\x00" + PUSH_SK + ADD + eq(0), [b""])                     # empty signature: n unchanged
+    run_leaf(b"\x00" + b"\x21" + b"\x02" * 33 + ADD + eq(1), [b"\x01" * 64])  # unknown key type: n + 1
+    run_leaf(b"\x00" + PUSH_SK + ADD + eq(1), [shr()])                     # verified: n + 1, no record
+    assert run_leaf(b"\x00" + PUSH_SK + ADD + eq(1), [shr()]) is False
+    with pytest.raises(Invalid, match="numeric operand longer than 4 bytes"):
+        run_leaf(b"\x05\x01\x00\x00\x00\x00" + PUSH_SK + ADD + OP_1, [shr()])
+
+
+@pytest.mark.parametrize("branch", ["executed", "unexecuted"])
+def test_undefined_op_success_makes_the_leaf_valid_and_never_qualifies(branch):
+    cond = b"\x51" if branch == "executed" else b"\x00"
+    script = PUSH_SK + VFY + cond + OP_IF + b"\x50" + OP_ENDIF + b"\x6a"   # OP_SUCCESS80, then OP_RETURN
+    assert run_leaf(script, [shr()]) is False          # succeeds unconditionally, nothing recorded
+    assert run_leaf(script, [b"\x00" * 64]) is False   # even with a bad SHRINCS signature
+
+
+def test_shrincs_standin_key_prefix_is_part_of_the_key():
+    other = b"\x5b" + SK[1:]
+    script = b"\x30" + other + VFY + OP_1
+    with pytest.raises(Invalid, match="bad SHRINCS signature"):
+        run_leaf(script, [lambda tx, coins, s: sign_tapscript(tx, 0, SH_KEY, coins, s, 0, shrincs=True)])
+
+
+def test_codeseparator_position_enters_the_signature_message():
+    script = b"\xab" + b"\x20" + KS1X + b"\xac"
+    def sig_at(pos):
+        def f(tx, coins, s):
+            msg = es8.tapscript_sighash(tx, 0, coins, 0, s, 0x00, None, pos)
+            return es8._even(KS1).sign_schnorr(msg, b"\x00" * 32)
+        return f
+    run_leaf(script, [sig_at(0)])
+    with pytest.raises(Invalid, match="tapscript: bad signature"):
+        run_leaf(script, [sig_at(0xFFFFFFFF)])

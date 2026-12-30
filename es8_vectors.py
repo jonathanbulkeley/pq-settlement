@@ -625,6 +625,205 @@ def scenarios():
     assert r.attempt("settlement presenting the escrow's own descriptor", T.settle(t, d))
     S.append(r.out)
 
+    # ---------------------------------------------------------------- Taproot script path and the
+    # authorizing SHRINCS predicate (docs/MINIMAL_CORE.md draft 3.15, vectors 1 to 27). SHRINCS is a
+    # stand-in (es8.shrincs_standin_key). Each script vector spends its own P2TR output twice: at
+    # T - 1, where it must be valid (the script succeeds), and at T without evidence, where an E0
+    # input is valid and an elliptic-curve input fails with EV.MISSING_BUNDLE.
+    cases = [(n, sc, st, want) for n, sc, st, want in T.SCRIPT_VECTORS]
+    outs = []
+    for i, (n, sc, st, want) in enumerate(cases):
+        spk, tk, cb = T.sh_output(sc)
+        outs.append(((bytes([0x70, i]) * 16, 0), spk, cb))
+    ch = T.chain(coins=tuple((op, T.AMT, spk) for op, spk, _ in outs))
+    r = Rec("shrincs_predicate_script_vectors", ch,
+            "draft 3.15 vectors 1, 3 to 6, 9, 11, 16 to 20 and OP_CHECKSHRINCSADD: each spend at T - 1, "
+            "then at T without evidence (E0 valid, elliptic-curve EV.MISSING_BUNDLE)")
+    ch.mine_to(T.P.T - 2)
+    txs = [T.sh_spend(op, T.AMT, spk, sc, cb, st, [TxOut(T.AMT - 500, T.DEST_A)])
+           for (op, spk, cb), (n, sc, st, want) in zip(outs, cases)]
+    for tx, (n, sc, st, want) in zip(txs, cases):
+        assert r.attempt(f"{n}: before T, the script succeeds", tx)
+    ch.mine()
+    for tx, (n, sc, st, want) in zip(txs, cases):
+        ok = r.attempt(f"{n}: at T without evidence, expected {want}", tx, single=(want == "EC"))
+        assert ok == (want == "E0"), n
+    S.append(r.out)
+
+    # failing scripts and the key path of a SHRINCS output
+    spk, tk, cb = T.sh_output(T.L1)
+    ch = T.chain(coins=((T.UT, T.AMT, spk),))
+    r = Rec("shrincs_predicate_failures_and_key_path", ch, "draft 3.15 vectors 2, 7 and 10, an explicit hash type 0x00, "
+            "and a control block for a leaf the output lacks")
+    ch.mine_to(T.P.T - 1)
+
+    def flip(tx, coins, script):
+        b = bytearray(T.shr()(tx, coins, script)); b[5] ^= 1
+        return bytes(b)
+    out = [TxOut(T.AMT - 500, T.DEST_A)]
+    for label, stack in (("v02 invalid SHRINCS signature", [flip]),
+                         ("v10 malformed SHRINCS signature (63 bytes)", [lambda tx, c, s: T.shr()(tx, c, s)[:63]]),
+                         ("explicit hash type 0x00", [lambda tx, c, s: T.shr()(tx, c, s) + b"\x00"])):
+        assert not r.attempt(label, T.sh_spend(T.UT, T.AMT, spk, T.L1, cb, stack, out), single=True)
+    assert not r.attempt("control block for a leaf the output does not commit to",
+                         T.sh_spend(T.UT, T.AMT, spk, T.L16, cb, [T.shr()], out), single=True)
+    kp = Tx([TxIn(*T.UT)], list(out))
+    sign_p2tr(kp, 0, tk, [(T.AMT, spk)])
+    assert not r.attempt("v07 key-path spend of the same output, no evidence", kp, single=True)
+    assert r.attempt("v01 the same output through the SHRINCS leaf, no evidence",
+                     T.sh_spend(T.UT, T.AMT, spk, T.L1, cb, [T.shr()], out))
+    S.append(r.out)
+
+    # vectors 13 to 15: an exposed weak-mode SHRINCS signature reused with other outputs
+    for label, sc, owner_st, att_st, o_out, a_out in (
+            ("v13 reused SIGHASH_NONE signature", T.L1, [T.shr(0x02)], [0],
+             [TxOut(T.AMT - 500, T.DEST_A)], [TxOut(T.AMT - 500, T.DEST_B)]),
+            ("v14 reused SIGHASH_SINGLE signature (input 0 commits output 0; output 1 added)", T.L1, [T.shr(0x03)], [0],
+             [TxOut(60_000, T.DEST_A)], [TxOut(60_000, T.DEST_A), TxOut(39_500, T.DEST_B)]),
+            ("v15 mixed leaf: reused SIGHASH_NONE SHRINCS signature, fresh secp256k1 signature", T.L9,
+             [T.shr(0x02), T.k1sig()], [0, T.k1sig()], [TxOut(T.AMT - 500, T.DEST_A)], [TxOut(T.AMT - 500, T.DEST_B)])):
+        ch, owner, attack = T.reuse_case(sc, owner_st, att_st, o_out, a_out)
+        r = Rec("shrincs_" + label.split()[0] + "_signature_reuse", ch, label)
+        ch.mine_to(T.P.T - 2)
+        assert r.attempt(f"{label}: the attacker's transaction before T, the script succeeds", attack)
+        ch.mine()
+        assert not r.attempt(f"{label}: the attacker's transaction at T without evidence", attack, single=True)
+        S.append(r.out)
+
+    # vector 12: carrier signatures in a weak mode
+    ch = T.chain()
+    r = Rec("shrincs_v12_weak_mode_carrier", ch, "draft 3.15 vector 12: a carrier signed SIGHASH_NONE, spent directly "
+            "and as the carrier of a committed transaction in a challenge")
+    ch.mine_to(10)
+    resc, _ = T.rescue(ch)
+    coins = [(T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_A))]
+    from es8 import _even, bip341_sighash
+    resc.vin[1].witness = [_even(T.CAR_A).sign_schnorr(bip341_sighash(resc, 1, coins, 0x02), b"\x00" * 32) + b"\x02"]
+    a_w = ch.anchor([T.leaf(resc)])[0]
+    ch.mine_to(T.P.T - 1)
+    tx, _ = T.escrowing(T.U, CLASS_E5, T.DEST_B)
+    coins_b = [(T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_B))]
+    good = T.with_bundle(tx, [(0, EV_NONE, e5_payload(0, T.DEST_B))])
+    weak = tx.copy()
+    weak.vin[1].witness = [_even(T.CAR_B).sign_schnorr(bip341_sighash(weak, 1, coins_b, 0x02), b"\x00" * 32) + b"\x02"]
+    assert not r.attempt("thief E5 spend whose carrier is signed SIGHASH_NONE",
+                         T.with_bundle(weak, [(0, EV_NONE, e5_payload(0, T.DEST_B))]), single=True)
+    assert r.attempt("thief E5 spend with a SIGHASH_DEFAULT carrier", good)
+    ch.mine([good])
+    d = T.Descriptor(T.U[0], T.U[1], T.AMT, T.SPK, CLASS_E5, T.DEST_B, 0)
+    assert not r.attempt("owner rescue challenge whose committed carrier is signed SIGHASH_NONE",
+                         T.challenge(good, d, resc, None, a_w, [TxOut(60_000, T.DEST_A), TxOut(39_000, T.SPK)], T.CAR_A),
+                         single=True)
+    S.append(r.out)
+
+    # script-path U in direct E1 evidence
+    spk, tk, cb = T.sh_output(T.L5)
+    ch = T.chain(coins=((T.UT, T.AMT, spk),))
+    r = Rec("shrincs_script_path_u_in_direct_e1", ch, "a non-qualifying script-path U with E1 evidence: EV.U_SCRIPT_PATH")
+    ch.mine_to(10)
+    c = T.CARS.next(T.CAR_A)
+    coins = [(T.AMT, spk), (T.CAR_AMT, e0_standin(T.CAR_A))]
+    tx = T.sh_spend(T.UT, T.AMT, spk, T.L5, cb, [T.shr()],
+                    [TxOut(99_000, T.DEST_A), TxOut(T.CAR_AMT - 300, e0_standin(T.CAR_A))], [TxIn(*c)], coins[1:])
+    T.sign_e0(tx, 1, T.CAR_A, coins)
+    a = ch.anchor([T.leaf(tx)])[0]
+    ch.mine_to(T.P.T - 1)
+    assert not r.attempt("rescue with a script-path U", T.with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, T.dchange(tx)))]),
+                         single=True)
+    S.append(r.out)
+
+    # race vectors 21 to 27
+    def race(name, note):
+        ch = T.chain(coins=T.R_COIN)
+        return ch, Rec(name, ch, note)
+
+    ch, r = race("shrincs_v21_owner_shrincs_spend_first", "the owner's SHRINCS spend is mined first and is settled under ES8")
+    ch.mine_to(T.P.T)
+    own = T.owner_shrincs_spend()
+    assert r.attempt("owner SHRINCS script-path spend, no evidence", own)
+    ch.mine([own])
+    att, _ = T.attacker_e5(ch)
+    assert not r.attempt("attacker key-path E5 spend of the spent U", att, single=True)
+    S.append(r.out)
+
+    ch, r = race("shrincs_v22_attacker_key_path_first", "the attacker's key-path spend is mined first; the owner's "
+                 "key-path E1 rescue, anchored before T, wins")
+    ch.mine_to(10)
+    resc, a1 = T.owner_key_path_rescue(ch)
+    ch.mine_to(T.P.T)
+    att, d = T.attacker_e5(ch)
+    assert r.attempt("attacker key-path E5 spend", att)
+    ch.mine([att])
+    assert r.attempt("owner E1 challenge", T.challenge(att, d, resc, None, a1, [TxOut(99_000, T.DEST_A)], T.CAR_A))
+    S.append(r.out)
+
+    for counterfactual in (False, True):
+        name = "shrincs_v23_attacker_e3_" + ("counterfactual_escrowed_owner" if counterfactual else "owner_e0")
+        ch, r = race(name, "the attacker's key-path E3 commitment, anchored after T with b_a <= e - k; "
+                     + ("counterfactual: the owner's spend escrowed at e, which the adopted rule does not do"
+                        if counterfactual else "the owner's SHRINCS spend at e is E0, leaving nothing to challenge"))
+        ch.mine_to(T.P.T)
+        tx_a, d_a, a_a = T.commit_e3(ch, u=T.UT, dest=T.DEST_B, car_key=T.CAR_B, u_spk=T.R_SPK, u_key=T.R_TK)
+        ch.mine_to(d_a.commit_h + T.P.k - 1)
+        if not counterfactual:
+            own = T.owner_shrincs_spend()
+            assert r.attempt("owner SHRINCS spend at e = b_a + k", own)
+            ch.mine([own])
+            assert not r.attempt("attacker's E3 spend of the spent U", T.e3_spend(tx_a, d_a, a_a), single=True)
+        else:
+            esc, d = T.e5_theft(ch, u=T.UT, dest=T.PQ_DEST, car_key=T.CAR_A, u_spk=T.R_SPK, u_key=T.R_TK)
+            assert r.attempt("owner's spend escrowed at e = b_a + k (counterfactual)", esc)
+            ch.mine([esc])
+            out, rd = T.reesc(ch, esc, d, d_a)
+            assert r.attempt("attacker's E3 challenge of the owner's escrow, paying the attacker's re-escrow",
+                             T.challenge(esc, d, tx_a, d_a, a_a, [out], T.CAR_B))
+        S.append(r.out)
+
+    ch, r = race("shrincs_v24_reorg_to_the_attackers_spend", "the owner's SHRINCS spend is reorganised out for the "
+                 "attacker's key-path spend; the owner's E1 rescue, anchored below T in the common ancestor, still wins")
+    ch.mine_to(10)
+    resc, a1 = T.owner_key_path_rescue(ch)
+    ch.mine_to(T.P.T)
+    own = T.owner_shrincs_spend()
+    ch.mine([own])
+    att, d = T.attacker_e5(ch)
+    ch.reorg(1, [Block([att])])
+    assert r.attempt("owner E1 challenge on the active chain", T.challenge(att, d, resc, None, a1, [TxOut(99_000, T.DEST_A)], T.CAR_A))
+    S.append(r.out)
+
+    ch, r = race("shrincs_v25_owner_key_path_e3_in_time", "no E1; the owner's key-path E3 commitment with T <= a <= b_o <= e - k")
+    ch.mine_to(T.P.T)
+    tx_o, d_o, a_o = T.commit_e3(ch, u=T.UT, dest=T.DEST_A, car_key=T.CAR_A, u_spk=T.R_SPK, u_key=T.R_TK)
+    ch.mine_to(d_o.commit_h + T.P.k - 1)
+    att, d = T.attacker_e5(ch)
+    ch.mine([att])
+    out, rd = T.reesc(ch, att, d, d_o)
+    assert r.attempt("owner E3 challenge, paying the owner's re-escrow", T.challenge(att, d, tx_o, d_o, a_o, [out], T.CAR_A))
+    S.append(r.out)
+
+    ch, r = race("shrincs_v26_owner_e3_too_late", "no E1; the owner's key-path E3 commitment anchored after the escrow, b_o > e - k")
+    ch.mine_to(T.P.T)
+    att, d = T.attacker_e5(ch)
+    ch.mine([att])
+    tx_o, d_o, a_o = T.commit_e3(ch, u=T.UT, dest=T.DEST_A, car_key=T.CAR_A, u_spk=T.R_SPK, u_key=T.R_TK)
+    out, rd = T.reesc(ch, att, d, d_o)
+    assert not r.attempt("owner E3 challenge", T.challenge(att, d, tx_o, d_o, a_o, [out], T.CAR_A), single=True)
+    S.append(r.out)
+
+    ch, r = race("shrincs_v27_script_path_u_evidence", "no E1 and no key path; the owner's E3 commitment spends U through "
+                 "the SHRINCS leaf, with T <= a <= b_o <= e - k: EV.U_SCRIPT_PATH only, and the attacker's escrow settles")
+    ch.mine_to(T.P.T)
+    tx_o, d_o, a_o = T.owner_script_path_e3(ch, ch.h + 1)
+    ch.mine_to(d_o.commit_h + T.P.k - 1)
+    att, d = T.attacker_e5(ch)
+    ch.mine([att])
+    out, rd = T.reesc(ch, att, d, d_o)
+    assert not r.attempt("owner E3 challenge with script-path U evidence", T.challenge(att, d, tx_o, d_o, a_o, [out], T.CAR_A),
+                         single=True)
+    ch.mine_to(T.settle_height(ch, att, d) - 1)
+    assert r.attempt("settlement of the attacker's escrow", T.settle(att, d))
+    S.append(r.out)
+
     return S, walk, walk85, forged_steps, collision_steps
 
 
@@ -693,8 +892,10 @@ def run():
                "outputs_reproduced": ["60,000 to DEST_A", "39,000 to U's script"], "fee_from_E": 1_000}
 
     must = [s for s in forged_steps if "attempt" in s] + [s for s in collision_steps if "attempt" in s]
-    return {"spec": "ES8 revision 8.5.2",
-            "keys": {"U_privkey": "11" * 32, "carrier_A_privkey": "aa" * 32, "carrier_B_privkey": "bb" * 32},
+    return {"spec": "ES8 revision 8.6 (draft)",
+            "keys": {"U_privkey": "11" * 32, "carrier_A_privkey": "aa" * 32, "carrier_B_privkey": "bb" * 32,
+                     "shrincs_p2tr_internal_privkey": "47" * 32, "shrincs_standin_privkey": "58" * 32,
+                     "mixed_leaf_secp256k1_privkey": "69" * 32},
             "scenarios": S,
             "must_reproduce": [{"scenario": n, "attempt": s["attempt"], "txid": s["txid"], "expect": s["expect"],
                                 **({"reason": s["reason"]} if s["expect"] == "invalid" else {"fee": s["fee"]})}

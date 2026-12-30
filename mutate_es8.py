@@ -1,4 +1,4 @@
-"""Mutation check for es8.py (revision 8.4): each consensus check removed must make a test fail."""
+"""Mutation check for es8.py (revision 8.4, extended for the SHRINCS predicate): each consensus check removed must make a test fail."""
 import pathlib, shutil, subprocess, sys, tempfile
 SRC = pathlib.Path(__file__).with_name("es8.py").read_text()
 M = {
@@ -73,6 +73,30 @@ M = {
     "8.5.1: escrow entry D_s not escrow form": ('                if is_escrow(dest):', '                if False:'),
     "8.5.1: E3 challenge CD's D_s not escrow form": ('            if is_escrow(cd.dest_spk):', '            if False:'),
     "8.5 settlement height in the hash": ('+ (u32(self.settle_h) if self.cls == CLASS_R else b""))', '+ b"")'),
+    # Taproot script path and the authorizing SHRINCS predicate (docs/MINIMAL_CORE.md draft 3.15)
+    "predicate: qualifying spends are E0": ('                 and verify_input(tx, j, tx.vin[j].witness, prevouts)}', '                 and False}'),
+    "predicate: key pushed directly by 0x30": ('direct = prev[0] == 0x30 and prev[1] is not None and len(prev[1]) == 48', 'direct = True'),
+    "predicate: only the two qualifying forms": ('form = op == OP_CHECKSHRINCSVERIFY or (op == OP_CHECKSHRINCS and n == len(ins) - 1)', 'form = True'),
+    "predicate: OP_CHECKSHRINCS only when last": ('(op == OP_CHECKSHRINCS and n == len(ins) - 1)', '(op == OP_CHECKSHRINCS)'),
+    "predicate: SIGHASH_DEFAULT or ALL only": ('if verified and direct and form and ht in (0x00, 0x01):', 'if verified and direct and form:'),
+    # "a verification ran" is not listed: with a direct 48-byte push and a qualifying form, an
+    # unverified check always fails the leaf (VERIFY fails, or the terminal result is false), so
+    # removing that condition is an equivalent mutant that no test can kill.
+    "EV.U_SCRIPT_PATH in direct evidence": ('                require_key_path_u(tx, idx, spk)\n', '                pass\n'),
+    "EV.U_SCRIPT_PATH in a challenge": ('        require_key_path_u(c, uj, d.prev_spk)\n', '        pass\n'),
+    "control block commits to the leaf": ('return q is not None and q[0] == output_key and q[1] == control[0] & 1', 'return q is not None'),
+    "control block parity": ('return q is not None and q[0] == output_key and q[1] == control[0] & 1', 'return q is not None and q[0] == output_key'),
+    "carrier signature is 64 bytes": ('if len(i.witness) not in (1, 2) or len(i.witness[0]) != 64:', 'if len(i.witness) not in (1, 2):'),
+    "tapscript stack limit on pushes": ('                st.append(data)\n                if len(st) + len(alt) > 1000:', '                st.append(data)\n                if False:'),
+    "tapscript sigops budget": ('                    budget -= 50\n', '                    budget -= 0\n'),
+    "SHRINCS sigops charge": ('                    budget -= 75', '                    budget -= 0'),
+    "tapscript 6,000-byte limit only with SHRINCS opcodes": ('limit = 6000 if fork and any(op in SHRINCS_OPS for op, _ in ins) else 520', 'limit = 6000'),
+    "OP_CODESEPARATOR position in the sighash": ('                codesep = n\n', '                pass\n'),
+    "SHRINCS signature verified": ('if pk[:16] != SHRINCS_STANDIN_SEED or not verify_schnorr(pk[16:], s64, msg):', 'if False:'),
+    "SHRINCS stand-in key prefix checked": ('if pk[:16] != SHRINCS_STANDIN_SEED or not verify_schnorr(pk[16:], s64, msg):', 'if not verify_schnorr(pk[16:], s64, msg):'),
+    "SHRINCS opcodes defined under the fork": ('success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS) if fork else TAPSCRIPT_SUCCESS', 'success_ops = TAPSCRIPT_SUCCESS'),
+    "SHRINCS opcodes are OP_SUCCESSx before the fork": ('success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS) if fork else TAPSCRIPT_SUCCESS', 'success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS)'),
+    "explicit hash type 0x00 refused": ('if len(sig) == size + 1 and sig[size] != 0x00:', 'if len(sig) == size + 1:'),
 }
 here = pathlib.Path(__file__).parent
 alive = []

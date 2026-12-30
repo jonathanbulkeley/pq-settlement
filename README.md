@@ -32,8 +32,8 @@ says why. They are kept as a record and are not evidence about the current desig
 ## Check it in ten minutes
 
     pip install pytest
-    python3 -m pytest -q test_model_es.py test_es8.py      # 258 passed
-    python3 replay_vectors.py                              # 43 scenarios, 105 attempts, 0 mismatches
+    python3 -m pytest -q test_model_es.py test_es8.py      # 328 passed
+    python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
     python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (revision 8.5.2)
     cd independent_go && go run . .                       # second implementation (revision 8.4 here; 8.5.2 on draft/per-pair-e1)
     ./run_all.sh                                           # tests, replay, vector regeneration and both mutation runs
@@ -43,9 +43,9 @@ says why. They are kept as a record and are not evidence about the current desig
 | Item | Authoritative version |
 |---|---|
 | Settlement rules | `SPEC_ES.md`, revision 8.5 (draft) |
-| Byte-level rules | `ES8.md`, revision 8.5 (draft; both freeze conditions met on 17 December 2026) |
-| Vectors | `es8_vectors.json`, labelled 8.5.2, md5 `1db79458724a1ca11e62a996bd886ce5` (43 scenarios, 105 attempts; the 32 of 8.5.2 unchanged, eleven E3 threshold, re-escrow and descriptor-bound scenarios added 30 December 2026) |
-| Prototype | `es8.py` and `model_es.py`: 258 tests, 68 and 33 rule mutations caught |
+| Byte-level rules | `ES8.md`, revision 8.5 (draft; both freeze conditions met on 17 December 2026), with revision 8.6 (draft, 30 December 2026: the Taproot script path and the SHRINCS predicate), which the second implementation does not yet cover |
+| Vectors | `es8_vectors.json`, labelled 8.6 (draft), md5 `c603f53f96f169d82ea15b472652cedb` (58 scenarios, 170 attempts; the 43 of md5 `1db79458724a1ca11e62a996bd886ce5` unchanged, 15 Taproot script-path scenarios added) |
+| Prototype | `es8.py` and `model_es.py`: 328 tests, 88 and 33 rule mutations caught |
 | Second implementation | `independent_go/`: revision 8.4 only: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Revision 8.5.2: the updated implementation on `draft/per-pair-e1` (commit `fc36759`): 83/83 scenario attempts (739 checks, 0 failures) and 47,061 mutated rows of the 8.5.2 vectors with no verdict or fee disagreement (`DIFFERENTIAL.md` there, round 3) |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
 

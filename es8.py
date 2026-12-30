@@ -9,8 +9,10 @@ Scope (stated so nothing is over-claimed):
     post-quantum output type, witness v4), with one entry per post-trigger elliptic-curve input.
   * Escrow outputs E (witness v3), challenges and settlement carry their evidence in E's own
     witness.
-  * Not yet: E2, Taproot script path, segwit v0 sighash modes other than ALL, and a second
-    independent implementation.
+  * Taproot script path (revision 8.6): a minimal tapscript interpreter, the authorizing SHRINCS
+    predicate (ES8 §1), and a stand-in for the SHRINCS signature scheme.
+  * Not yet: E2, segwit v0 sighash modes other than ALL, carrier leaves of the real post-quantum
+    output type.
 """
 from __future__ import annotations
 
@@ -475,8 +477,10 @@ def bip143_sighash(tx: Tx, idx: int, pubkey_hash: bytes, amount: int) -> bytes:
 
 # ---- BIP341 (Taproot key path), all hash types; checked against the BIP341 wallet vectors
 
-def bip341_sighash(tx: Tx, idx: int, prevouts: list, hash_type: int, annex: Optional[bytes] = None) -> bytes:
-    """prevouts: [(amount, scriptPubKey)] for every input of tx. Key-path spend (ext_flag 0)."""
+def bip341_sighash(tx: Tx, idx: int, prevouts: list, hash_type: int, annex: Optional[bytes] = None,
+                   ext: Optional[tuple] = None) -> bytes:
+    """prevouts: [(amount, scriptPubKey)] for every input of tx. Key-path spend (ext_flag 0), or with
+    ext = (tapleaf_hash, key_version, codesep_pos) the BIP342 script-path message (ext_flag 1)."""
     if hash_type not in (0x00, 0x01, 0x02, 0x03, 0x81, 0x82, 0x83):
         raise Invalid("taproot: invalid hash type")
     out_type = 0x01 if hash_type == 0x00 else hash_type & 0x03
@@ -489,7 +493,7 @@ def bip341_sighash(tx: Tx, idx: int, prevouts: list, hash_type: int, annex: Opti
         m += sha256(b"".join(u32(i.sequence) for i in tx.vin))
     if out_type == 0x01:
         m += sha256(b"".join(u64(o.value) + varbytes(o.spk) for o in tx.vout))
-    m += bytes([1 if annex is not None else 0])
+    m += bytes([(2 if ext is not None else 0) + (1 if annex is not None else 0)])
     if acp:
         i = tx.vin[idx]
         a, s = prevouts[idx]
@@ -503,6 +507,9 @@ def bip341_sighash(tx: Tx, idx: int, prevouts: list, hash_type: int, annex: Opti
             raise Invalid("taproot: SIGHASH_SINGLE without matching output")
         o = tx.vout[idx]
         m += sha256(u64(o.value) + varbytes(o.spk))
+    if ext is not None:
+        leaf_hash, key_version, codesep = ext
+        m += leaf_hash + bytes([key_version]) + u32(codesep)
     return tagged("TapSighash", m)
 
 
@@ -541,13 +548,34 @@ def verify_schnorr(xonly: bytes, sig: bytes, msg: bytes) -> bool:
         return False
 
 
-def verify_p2tr_keypath(tx: Tx, idx: int, witness: list, prevouts: list):
-    """BIP341 key path: strip an annex (last item starting 0x50 when there are >= 2 items),
-    then exactly one signature must remain."""
+def split_annex(witness: list) -> tuple:
+    """BIP341: with two or more items, a last item starting 0x50 is the annex."""
     w = list(witness)
     annex = None
     if len(w) >= 2 and w[-1][:1] == b"\x50":
         annex = w.pop()
+    return w, annex
+
+
+def is_script_path(witness: list) -> bool:
+    """BIP341: after removing the annex, two or more items is a script-path spend."""
+    return len(split_annex(witness)[0]) >= 2
+
+
+def verify_p2tr(tx: Tx, idx: int, witness: list, prevouts: list, fork: bool = True) -> bool:
+    """Taproot, either path. Returns True only for a script-path spend that satisfies the
+    authorizing SHRINCS predicate (docs/MINIMAL_CORE.md); fork=False applies pre-fork rules, under
+    which the SHRINCS opcodes are OP_SUCCESSx."""
+    if is_script_path(witness):
+        return verify_p2tr_scriptpath(tx, idx, witness, prevouts, fork)
+    verify_p2tr_keypath(tx, idx, witness, prevouts)
+    return False
+
+
+def verify_p2tr_keypath(tx: Tx, idx: int, witness: list, prevouts: list):
+    """BIP341 key path: strip an annex (last item starting 0x50 when there are >= 2 items),
+    then exactly one signature must remain."""
+    w, annex = split_annex(witness)
     if len(w) != 1:
         raise Invalid("taproot: key path needs exactly one signature")
     sig = w[0]
@@ -560,6 +588,360 @@ def verify_p2tr_keypath(tx: Tx, idx: int, witness: list, prevouts: list):
     msg = bip341_sighash(tx, idx, prevouts, ht, annex)
     if not verify_schnorr(prevouts[idx][1][2:], sig, msg):
         raise Invalid("taproot: bad signature")
+
+
+# ---- Taproot script path (BIP341 control block, BIP342 tapscript) and the OP_CHECKSHRINCS
+#      stand-in. A minimal tapscript interpreter: pushes, small integers, IF/NOTIF/ELSE/ENDIF
+#      (MINIMALIF), VERIFY, DROP, DUP, SWAP, TOALTSTACK/FROMALTSTACK, EQUAL[VERIFY], NOP,
+#      CHECKSIG[VERIFY] (BIP340) and the three opcodes of the pinned OP_CHECKSHRINCS draft
+#      (bitcoin-hashcover/bips d8af116, blob 7bc4657). Any other opcode is PROTO.TAPSCRIPT_OPCODE.
+#
+#      The SHRINCS signature scheme is a stand-in, like the carrier: a stand-in key is 48 bytes,
+#      16 fixed bytes followed by a BIP340 x-only key, and a stand-in signature is a 64-byte BIP340
+#      signature, with an optional hash-type byte, over the BIP342 message with key_version 0x03.
+#      The opcode rules around it (stack order, unknown key types, empty signatures, hash-type
+#      encoding, failure on a bad signature, the 6,000-byte element limit, the sigops charge)
+#      follow the pinned draft. It is not a SHRINCS implementation.
+
+TAPLEAF_TAPSCRIPT = 0xC0
+OP_CHECKSIG, OP_CHECKSIGVERIFY = 0xAC, 0xAD
+OP_CHECKSHRINCS, OP_CHECKSHRINCSVERIFY, OP_CHECKSHRINCSADD = 0xD2, 0xD3, 0xD4
+SHRINCS_OPS = (OP_CHECKSHRINCS, OP_CHECKSHRINCSVERIFY, OP_CHECKSHRINCSADD)
+SHRINCS_STANDIN_SEED = b"\x5a" * 16
+TAPSCRIPT_SUCCESS = ({80, 98} | set(range(126, 130)) | set(range(131, 135)) | {137, 138, 141, 142}
+                     | set(range(149, 154)) | set(range(187, 255)))
+
+
+def tapleaf_hash(script: bytes, version: int = TAPLEAF_TAPSCRIPT) -> bytes:
+    return tagged("TapLeaf", bytes([version]) + varbytes(script))
+
+
+def tapbranch(a: bytes, b: bytes) -> bytes:
+    return tagged("TapBranch", min(a, b) + max(a, b))
+
+
+def taptree(scripts: list) -> tuple:
+    """A balanced tree of tapscript leaves. Returns (merkle root, [path for each leaf])."""
+    nodes = [(tapleaf_hash(s), [i]) for i, s in enumerate(scripts)]
+    paths = [b"" for _ in scripts]
+    while len(nodes) > 1:
+        nxt = []
+        for k in range(0, len(nodes) - 1, 2):
+            (ha, la), (hb, lb) = nodes[k], nodes[k + 1]
+            for i in la:
+                paths[i] += hb
+            for i in lb:
+                paths[i] += ha
+            nxt.append((tapbranch(ha, hb), la + lb))
+        if len(nodes) % 2:
+            nxt.append(nodes[-1])
+        nodes = nxt
+    return nodes[0][0], paths
+
+
+def p2tr_scripts(internal: PrivateKey, scripts: list) -> tuple:
+    """A P2TR output with an internal key and tapscript leaves. Returns (scriptPubKey,
+    tweaked private key for the key path, [control block for each leaf])."""
+    root, paths = taptree(scripts)
+    tk, q = taproot_tweak(internal, root)
+    parity = 1 if tk.public_key.format(compressed=True)[0] == 3 else 0
+    px = internal.public_key.format(compressed=True)[1:]
+    return p2tr(q), tk, [bytes([TAPLEAF_TAPSCRIPT | parity]) + px + p for p in paths]
+
+
+def shrincs_standin_key(key: PrivateKey) -> bytes:
+    return SHRINCS_STANDIN_SEED + key.public_key.format(compressed=True)[1:]
+
+
+def _even(key: PrivateKey) -> PrivateKey:
+    return key if key.public_key.format()[0] == 2 else PrivateKey.from_int(SECP_N - key.to_int())
+
+
+def tapscript_sighash(tx: Tx, idx: int, prevouts: list, hash_type: int, script: bytes,
+                      key_version: int, annex: Optional[bytes] = None, codesep: int = 0xFFFFFFFF) -> bytes:
+    return bip341_sighash(tx, idx, prevouts, hash_type, annex, (tapleaf_hash(script), key_version, codesep))
+
+
+def sign_tapscript(tx: Tx, idx: int, key: PrivateKey, prevouts: list, script: bytes, hash_type: int = 0,
+                   shrincs: bool = False, annex: Optional[bytes] = None) -> bytes:
+    """A BIP340 signature (key_version 0x00) or a SHRINCS stand-in signature (0x03) for one leaf."""
+    msg = tapscript_sighash(tx, idx, prevouts, hash_type, script, 0x03 if shrincs else 0x00, annex)
+    sig = _even(key).sign_schnorr(msg, b"\x00" * 32)
+    return sig if hash_type == 0 else sig + bytes([hash_type])
+
+
+def parse_tapscript(script: bytes, success_ops=frozenset()) -> tuple:
+    """Parsed instructions [(opcode, payload or None)], and whether an OP_SUCCESSx was reached.
+    BIP342 decodes in order: an OP_SUCCESSx makes the script succeed, but only if every push
+    before it decoded; a push running past the end fails."""
+    out, i = [], 0
+    while i < len(script):
+        op = script[i]
+        i += 1
+        if op in success_ops:
+            return out, True
+        if 0x01 <= op <= 0x4B:
+            n = op
+        elif op in (0x4C, 0x4D, 0x4E):
+            w = {0x4C: 1, 0x4D: 2, 0x4E: 4}[op]
+            if i + w > len(script):
+                raise Invalid("tapscript: push past the end of the script")
+            n = int.from_bytes(script[i:i + w], "little")
+            i += w
+        else:
+            out.append((op, None))
+            continue
+        if i + n > len(script):
+            raise Invalid("tapscript: push past the end of the script")
+        out.append((op, script[i:i + n]))
+        i += n
+    return out, False
+
+
+def _cast_bool(b: bytes) -> bool:
+    for k, x in enumerate(b):
+        if x:
+            return not (k == len(b) - 1 and x == 0x80)
+    return False
+
+
+def _sig_and_type(sig: bytes, size: int) -> tuple:
+    """BIP342 encoding: exactly `size` bytes is SIGHASH_DEFAULT; one more byte is the hash type,
+    which may not be 0x00. Anything else fails."""
+    if len(sig) == size:
+        return sig, 0x00
+    if len(sig) == size + 1 and sig[size] != 0x00:
+        return sig[:size], sig[size]
+    raise Invalid("tapscript: bad signature encoding")
+
+
+def run_tapscript(tx: Tx, idx: int, script: bytes, stack: list, prevouts: list, annex: Optional[bytes],
+                  witness_size: int, fork: bool) -> bool:
+    """Execute one leaf. Returns the authorizing SHRINCS record for this input and leaf: True only
+    if a qualifying check ran (docs/MINIMAL_CORE.md, conditions 1 to 3) and the leaf succeeded."""
+    success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS) if fork else TAPSCRIPT_SUCCESS   # 210-212 are OP_SUCCESSx before the fork
+    ins, succeeded = parse_tapscript(script, success_ops)
+    if succeeded:
+        return False                                       # OP_SUCCESSx: valid, nothing recorded
+    limit = 6000 if fork and any(op in SHRINCS_OPS for op, _ in ins) else 520
+    if any(len(e) > limit for e in stack):
+        raise Invalid("tapscript: initial stack element too large")
+    if len(stack) > 1000:
+        raise Invalid("tapscript: stack too large")
+    budget = 50 + witness_size
+    st, alt, ex, record, codesep = list(stack), [], [], False, 0xFFFFFFFF
+    for n, (op, data) in enumerate(ins):
+        live = all(ex)
+        if data is not None:
+            if len(data) > limit:
+                raise Invalid("tapscript: push too large")
+            if live:
+                st.append(data)
+                if len(st) + len(alt) > 1000:
+                    raise Invalid("tapscript: stack too large")
+            continue
+        if op in (0x63, 0x64):                             # OP_IF, OP_NOTIF
+            v = False
+            if live:
+                if not st:
+                    raise Invalid("tapscript: IF without an argument")
+                a = st.pop()
+                if a not in (b"", b"\x01"):
+                    raise Invalid("tapscript: MINIMALIF")
+                v = (a == b"\x01") == (op == 0x63)
+            ex.append(v)
+            continue
+        if op == 0x67:                                     # OP_ELSE
+            if not ex:
+                raise Invalid("tapscript: unbalanced conditional")
+            ex[-1] = not ex[-1]
+            continue
+        if op == 0x68:                                     # OP_ENDIF
+            if not ex:
+                raise Invalid("tapscript: unbalanced conditional")
+            ex.pop()
+            continue
+        if not live:
+            continue
+        try:
+            if op == 0x00:
+                st.append(b"")
+            elif op == 0x4F:
+                st.append(b"\x81")
+            elif 0x51 <= op <= 0x60:
+                st.append(bytes([op - 0x50]))
+            elif op == 0x61:
+                pass
+            elif op == 0x6A:                               # OP_RETURN
+                raise Invalid("tapscript: OP_RETURN")
+            elif op == 0x6D:                               # OP_2DROP
+                st.pop(); st.pop()
+            elif op == 0x6E:                               # OP_2DUP
+                if len(st) < 2:
+                    raise IndexError
+                st.extend(st[-2:])
+            elif op == 0x91:                               # OP_NOT
+                a = st.pop()
+                if len(a) > 4:
+                    raise Invalid("tapscript: numeric operand longer than 4 bytes")
+                st.append(b"\x01" if _scriptnum_value(a) == 0 else b"")
+            elif op == 0xAB:                               # OP_CODESEPARATOR (BIP342: opcode position)
+                codesep = n
+            elif op in (0xAE, 0xAF):                       # disabled in tapscript (BIP342)
+                raise Invalid("tapscript: OP_CHECKMULTISIG is disabled")
+            elif op == 0x69:                               # OP_VERIFY
+                if not _cast_bool(st.pop()):
+                    raise Invalid("tapscript: VERIFY failed")
+            elif op == 0x75:
+                st.pop()
+            elif op == 0x76:
+                st.append(st[-1])
+            elif op == 0x7C:
+                st[-1], st[-2] = st[-2], st[-1]
+            elif op == 0x6B:
+                alt.append(st.pop())
+            elif op == 0x6C:
+                st.append(alt.pop())
+            elif op in (0x87, 0x88):                       # OP_EQUAL[VERIFY]
+                b2, b1 = st.pop(), st.pop()
+                if op == 0x88:
+                    if b1 != b2:
+                        raise Invalid("tapscript: EQUALVERIFY failed")
+                else:
+                    st.append(b"\x01" if b1 == b2 else b"")
+            elif op in (OP_CHECKSIG, OP_CHECKSIGVERIFY, 0xBA):   # BIP342; 0xBA is OP_CHECKSIGADD
+                if op == 0xBA:
+                    pk, num, sig = st.pop(), st.pop(), st.pop()
+                    if len(num) > 4:
+                        raise Invalid("tapscript: numeric operand longer than 4 bytes")
+                else:
+                    pk, sig = st.pop(), st.pop()
+                if sig:
+                    budget -= 50
+                    if budget < 0:
+                        raise Invalid("tapscript: sigops budget exceeded")
+                if not pk:
+                    raise Invalid("tapscript: empty public key")
+                ok = b""
+                if sig and len(pk) == 32:
+                    s64, ht = _sig_and_type(sig, 64)
+                    if not verify_schnorr(pk, s64, tapscript_sighash(tx, idx, prevouts, ht, script, 0x00, annex, codesep)):
+                        raise Invalid("tapscript: bad signature")
+                    ok = b"\x01"
+                elif sig:
+                    ok = b"\x01"                           # unknown key type
+                if op == 0xBA:
+                    st.append(_scriptnum(_scriptnum_value(num) + (1 if ok else 0)))
+                elif op == OP_CHECKSIGVERIFY:
+                    if not ok:
+                        raise Invalid("tapscript: CHECKSIGVERIFY failed")
+                else:
+                    st.append(ok)
+            elif op in SHRINCS_OPS:                        # pinned OP_CHECKSHRINCS draft
+                if op == OP_CHECKSHRINCSADD:
+                    pk, num, sig = st.pop(), st.pop(), st.pop()
+                    if len(num) > 4:
+                        raise Invalid("tapscript: numeric operand longer than 4 bytes")
+                else:
+                    pk, sig = st.pop(), st.pop()
+                if sig and len(pk) == 48:
+                    budget -= 75                           # stand-in: never the stateless form
+                    if budget < 0:
+                        raise Invalid("tapscript: sigops budget exceeded")
+                if not pk:
+                    raise Invalid("tapscript: empty public key")
+                verified, ht = False, None
+                if not sig:
+                    res = False
+                elif len(pk) != 48:
+                    res = True                             # unknown key type: no verification
+                else:
+                    s64, ht = _sig_and_type(sig, 64)
+                    msg = tapscript_sighash(tx, idx, prevouts, ht, script, 0x03, annex, codesep)
+                    if pk[:16] != SHRINCS_STANDIN_SEED or not verify_schnorr(pk[16:], s64, msg):
+                        raise Invalid("tapscript: bad SHRINCS signature")
+                    res = verified = True
+                if op == OP_CHECKSHRINCSADD:
+                    st.append(_scriptnum(_scriptnum_value(num) + (1 if res else 0)))
+                elif op == OP_CHECKSHRINCSVERIFY:
+                    if not res:
+                        raise Invalid("tapscript: CHECKSHRINCSVERIFY failed")
+                else:
+                    st.append(b"\x01" if res else b"")
+                # the authorizing SHRINCS predicate, recorded as the check runs
+                prev = ins[n - 1] if n else (None, None)
+                direct = prev[0] == 0x30 and prev[1] is not None and len(prev[1]) == 48
+                form = op == OP_CHECKSHRINCSVERIFY or (op == OP_CHECKSHRINCS and n == len(ins) - 1)
+                if verified and direct and form and ht in (0x00, 0x01):
+                    record = True
+            else:
+                raise Invalid("tapscript: opcode not in prototype")
+        except IndexError:
+            raise Invalid("tapscript: stack underflow")
+        if len(st) + len(alt) > 1000:
+            raise Invalid("tapscript: stack too large")
+    if ex:
+        raise Invalid("tapscript: unbalanced conditional")
+    if len(st) != 1 or not _cast_bool(st[0]):
+        raise Invalid("tapscript: script failed or stack not clean")
+    return record
+
+
+def _scriptnum_value(b: bytes) -> int:
+    if not b:
+        return 0
+    v = int.from_bytes(b, "little") & ~(0x80 << (8 * (len(b) - 1)))
+    return -v if b[-1] & 0x80 else v
+
+
+def _scriptnum(n: int) -> bytes:
+    if n == 0:
+        return b""
+    a, out = abs(n), bytearray()
+    while a:
+        out.append(a & 0xFF)
+        a >>= 8
+    if out[-1] & 0x80:
+        out.append(0x80 if n < 0 else 0x00)
+    elif n < 0:
+        out[-1] |= 0x80
+    return bytes(out)
+
+
+def taproot_output_key(internal_x: bytes, merkle_root: bytes) -> Optional[tuple]:
+    """BIP341: Q = lift_x(P) + int(hash_TapTweak(P || root)) * G, as (x bytes, parity), or None."""
+    from secp import G, N, _add, _lift_x, _mul
+    pt = _lift_x(int.from_bytes(internal_x, "big"))
+    t = int.from_bytes(tagged("TapTweak", internal_x + merkle_root), "big")
+    if pt is None or t >= N:
+        return None
+    q = _add(pt, _mul(t, G))
+    return None if q is None else (q[0].to_bytes(32, "big"), q[1] & 1)
+
+
+def taproot_commits(control: bytes, script: bytes, output_key: bytes) -> bool:
+    """BIP341 script-path commitment: the control block's leaf version, internal key and path, with
+    this script, reproduce the output key and its parity."""
+    k = tapleaf_hash(script, control[0] & 0xFE)
+    for j in range(33, len(control), 32):
+        k = tapbranch(k, control[j:j + 32])
+    q = taproot_output_key(control[1:33], k)
+    return q is not None and q[0] == output_key and q[1] == control[0] & 1
+
+
+def verify_p2tr_scriptpath(tx: Tx, idx: int, witness: list, prevouts: list, fork: bool = True) -> bool:
+    """BIP341 script path: the last item is the control block, the one before it the leaf script,
+    the rest the initial stack. Returns the SHRINCS predicate record (always False when fork=False)."""
+    w, annex = split_annex(witness)
+    control, script, stack = w[-1], w[-2], w[:-2]
+    if len(control) < 33 or (len(control) - 33) % 32 or len(control) > 33 + 32 * 128:
+        raise Invalid("taproot: bad control block")
+    if not taproot_commits(control, script, prevouts[idx][1][2:]):
+        raise Invalid("taproot: control block does not commit to the script")
+    if control[0] & 0xFE != TAPLEAF_TAPSCRIPT:
+        return False                                       # BIP342: other leaf versions are unencumbered
+    size = len(compact(len(witness))) + sum(len(varbytes(x)) for x in witness)
+    return run_tapscript(tx, idx, script, stack, prevouts, annex, size, fork)
 
 
 # ---- P2WSH with a minimal interpreter (pushes, small ints, DEPTH, DROP, EQUAL[VERIFY],
@@ -791,21 +1173,30 @@ def verify_p2pk(tx: "Tx", idx: int, spk: bytes, witness: list):
         raise Invalid("p2pk: bad signature")
 
 
-def verify_input(tx: "Tx", idx: int, witness: list, prevouts: list):
-    """Dispatch on the spent output's type; the input's own witness and script are untouched."""
+def verify_input(tx: "Tx", idx: int, witness: list, prevouts: list, fork: bool = True) -> bool:
+    """Dispatch on the spent output's type; the input's own witness and script are untouched.
+    Returns True only for a Taproot script-path spend satisfying the SHRINCS predicate."""
     amount, spk = prevouts[idx]
     if is_p2wpkh(spk):
         verify_p2wpkh(tx, idx, witness, spk, amount)
     elif len(spk) == 34 and spk[:2] == b"\x00\x20":
         run_p2wsh(tx, idx, witness, spk, amount)
     elif len(spk) == 34 and spk[:2] == b"\x51\x20":
-        verify_p2tr_keypath(tx, idx, witness, prevouts)
+        return verify_p2tr(tx, idx, witness, prevouts, fork)
     elif is_p2pkh(spk):
         verify_p2pkh(tx, idx, spk, witness)
     elif is_p2pk(spk):
         verify_p2pk(tx, idx, spk, witness)
     else:
         raise Invalid("prototype: unsupported input type")
+    return False
+
+
+def require_key_path_u(tx: "Tx", idx: int, spk: bytes):
+    """Excluded from the first soft fork (docs/MINIMAL_CORE.md, decision register): U's spend in E1 or
+    E3 evidence must not be a Taproot script-path spend."""
+    if len(spk) == 34 and spk[:2] == b"\x51\x20" and is_script_path(tx.vin[idx].witness):
+        raise Invalid("whole-transaction evidence: a Taproot U must be spent through the key path")
 
 
 def u_hash_type(tx: "Tx", idx: int, spk: bytes) -> int:
@@ -845,7 +1236,7 @@ def legacy_consensus_accepts(tx: "Tx", prevouts: list) -> None:
     for idx, i in enumerate(tx.vin):
         amount, spk = prevouts[idx]
         if is_p2pkh(spk) or is_p2pk(spk) or is_p2wpkh(spk) or (len(spk) == 34 and spk[:2] in (b"\x00\x20", b"\x51\x20")):
-            verify_input(tx, idx, i.witness, prevouts)
+            verify_input(tx, idx, i.witness, prevouts, fork=False)
         elif len(spk) == 34 and 0x52 <= spk[0] <= 0x60 and spk[1] == 0x20:
             continue                                     # unknown witness version: anything goes
         else:
@@ -972,6 +1363,31 @@ REASONS = {
     "E3 evidence: committed escrow does not name E's U": "CHAL.E3_U_MISMATCH",
     "E3 evidence: committed escrow output is not worth U's amount": "CHAL.E3_ESCROW_VALUE",
     "re-escrow: settlement height does not fit in 32 bits": "ALLOC.REESCROW_HEIGHT_RANGE",
+    "whole-transaction evidence: a Taproot U must be spent through the key path": "EV.U_SCRIPT_PATH",
+    "taproot: bad control block": "SIG.TAPROOT_CONTROL",
+    "taproot: control block does not commit to the script": "SIG.TAPROOT_COMMITMENT",
+    "tapscript: push past the end of the script": "SIG.TAPSCRIPT_DECODE",
+    "tapscript: initial stack element too large": "SIG.TAPSCRIPT_SIZE",
+    "tapscript: push too large": "SIG.TAPSCRIPT_PUSH_SIZE",
+    "tapscript: stack too large": "SIG.TAPSCRIPT_STACK",
+    "tapscript: IF without an argument": "SIG.TAPSCRIPT_IF_ARGUMENT",
+    "tapscript: MINIMALIF": "SIG.TAPSCRIPT_MINIMALIF",
+    "tapscript: unbalanced conditional": "SIG.TAPSCRIPT_UNBALANCED",
+    "tapscript: VERIFY failed": "SIG.TAPSCRIPT_VERIFY",
+    "tapscript: EQUALVERIFY failed": "SIG.TAPSCRIPT_EQUALVERIFY",
+    "tapscript: stack underflow": "SIG.TAPSCRIPT_UNDERFLOW",
+    "tapscript: script failed or stack not clean": "SIG.TAPSCRIPT",
+    "tapscript: sigops budget exceeded": "SIG.TAPSCRIPT_BUDGET",
+    "tapscript: empty public key": "SIG.TAPSCRIPT_EMPTY_KEY",
+    "tapscript: bad signature encoding": "SIG.TAPSCRIPT_ENCODING",
+    "tapscript: bad signature": "SIG.TAPSCRIPT_CHECKSIG",
+    "tapscript: CHECKSIGVERIFY failed": "SIG.TAPSCRIPT_CHECKSIGVERIFY",
+    "tapscript: numeric operand longer than 4 bytes": "SIG.TAPSCRIPT_NUM_SIZE",
+    "tapscript: OP_RETURN": "SIG.TAPSCRIPT_RETURN",
+    "tapscript: OP_CHECKMULTISIG is disabled": "SIG.TAPSCRIPT_DISABLED",
+    "tapscript: bad SHRINCS signature": "SIG.TAPSCRIPT_SHRINCS",
+    "tapscript: CHECKSHRINCSVERIFY failed": "SIG.TAPSCRIPT_CHECKSHRINCSVERIFY",
+    "tapscript: opcode not in prototype": "PROTO.TAPSCRIPT_OPCODE",
 }
 
 
@@ -1065,7 +1481,7 @@ class Node:
         e0_idx = [j for j, (_, s) in enumerate(prevouts) if is_e0(s)]
         for idx in e0_idx:
             i = tx.vin[idx]
-            if len(i.witness) not in (1, 2):
+            if len(i.witness) not in (1, 2) or len(i.witness[0]) != 64:      # ES8 §1: sig is exactly 64 bytes
                 raise Invalid("carrier: witness must be <sig> or <sig> <bundle>")
             if not verify_schnorr(prevouts[idx][1][2:], i.witness[0],
                                   bip341_sighash(tx, idx, prevouts, 0)):
@@ -1075,7 +1491,12 @@ class Node:
                     raise Invalid("evidence: the bundle must be on the lowest-index carrier")
                 bundles += 1
                 entries = parse_bundle(i.witness[1])
-        ec_idx = [j for j, (_, s) in enumerate(prevouts) if is_ec(s)]
+        # a Taproot script-path spend that satisfies the SHRINCS predicate is E0, not an
+        # elliptic-curve input (docs/MINIMAL_CORE.md); every other P2TR spend stays EC
+        tr_e0 = {j for j, (_, s) in enumerate(prevouts)
+                 if len(s) == 34 and s[:2] == b"\x51\x20" and is_script_path(tx.vin[j].witness)
+                 and verify_input(tx, j, tx.vin[j].witness, prevouts)}
+        ec_idx = [j for j, (_, s) in enumerate(prevouts) if is_ec(s) and j not in tr_e0]
         if after_T and ec_idx:
             if not bundles:
                 raise Invalid("post-trigger elliptic-curve input without evidence bundle")
@@ -1106,7 +1527,7 @@ class Node:
                         raise Invalid("challenge after the window")
                     required += self._challenge(d, pl[1], pl[2], pl[3], pl[4], pl[5], e, T, s)
                 continue
-            if is_e0(spk):
+            if is_e0(spk) or idx in tr_e0:
                 free_in += amount
                 continue
             if not is_ec(spk):
@@ -1117,6 +1538,7 @@ class Node:
                 continue
             kind, pl = entries[idx]
             if kind in (EV_RESCUE, EV_COMMIT):
+                require_key_path_u(tx, idx, spk)
                 require_u_all(tx, idx, spk)                   # 8.5.2
             if kind == EV_RESCUE:
                 change, a = pl
@@ -1191,6 +1613,7 @@ class Node:
         if any(len(c.vin[j].witness) != 1 for j in range(len(c.vin)) if j != uj):
             raise Invalid("committed tx must be given without its evidence")
         verify_input(c, uj, c.vin[uj].witness, cprev)        # U's signature, U's prevout
+        require_key_path_u(c, uj, d.prev_spk)
         require_u_all(c, uj, d.prev_spk)                      # 8.5.2
         check_change(c, cprev, change, [j for j in range(len(c.vin)) if j != uj])
         self.check_anchor(a, commit_leaf(c, cprev, change))   # binds prevouts and change list
