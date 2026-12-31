@@ -96,6 +96,34 @@ implementation, because none exists yet.
    `bitcoin/tapscript`. A Waystone carrier would be verified with BIP 363 and the context `bitcoin0`,
    so the pinned texts and the definition of an authorizing check would change with the output type.
 
+## The same question under BIP-360 with `OP_CHECKSHRINCS`
+
+The other route ES8 already assumes is a BIP-360 P2MR output whose leaves use the `OP_CHECKSHRINCS`
+draft that ES8 pins (`MINIMAL_CORE.md`). This section reads that pinned text; BIP-360 itself was not
+reread for it, and the prototype does not implement P2MR, so nothing here has been tested.
+
+- **The bundle fits as one element.** The pinned draft states that P2MR executes leaf version `0xc0`
+  tapscript unchanged and adds no signature scheme of its own, and that the opcodes work in P2MR
+  leaves. In any script that contains one of the opcodes, the 520-byte limit on initial stack elements
+  and pushes is raised to 6,000 bytes, and all other opcodes operate on such elements normally. A
+  carrier leaf of the form `OP_DROP <SHRINCS key> OP_CHECKSHRINCS`, spent with
+  `<sig> <bundle> <script> <control block>`, therefore holds a bundle of up to 6,000 bytes and removes
+  it before the signature check, as the Wayscript leaf above does.
+- **The signature mode needs no change.** The signature message is BIP341's, so `SIGHASH_DEFAULT`
+  and `SIGHASH_ALL` commit to every prevout, and the "BIP341 default hash" wording of §8 applies as
+  written, with the carrier leaf's tapleaf hash. The annex is signed under BIP341 as well, so it is
+  not a place for the bundle here either.
+- **Most of the five changes above still apply.** The carrier is still a leaf convention (1), a
+  carrier without a bundle still needs a second leaf or an empty-item rule (2), and a committed carrier
+  still has to be authenticated as data rather than executed (3). The size estimate (4) stands. The
+  pinned texts (5) do not change, because this is the route they already describe.
+- **Relay is narrower than consensus.** The pinned draft notes that Bitcoin Core relays tapscript
+  witness items of at most 80 bytes in P2TR and P2MR spends, and that its reference implementation
+  raises this to 5,778 bytes, one signature with its hash type, for scripts containing the opcodes. A
+  bundle between 5,779 and 6,000 bytes would be valid in a block but would not relay under that
+  policy. Either the policy would allow a dropped carrier element up to the consensus limit, or ES8
+  would cap the bundle at 5,778 bytes for this route.
+
 ## Still open
 
 Relay policy for Waystone spends is not yet published, and Waystone's reference code and test vectors
