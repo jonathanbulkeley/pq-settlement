@@ -1,6 +1,6 @@
 # ES8 design note: a time-graded settlement share
 
-Design note, 20 December 2026. Not part of the specification. The share was considered and not adopted on 29 December 2026, for the reasons recorded with the scenario modelling in docs/UNPROTECTED\_COINS.md (draft 3.2), and ES8 §15 lists it as such. This note is kept as the record of the design and of its reasoning. References are to ES8.md at revision 8.5.2.
+Design note, 20 December 2026. Not part of the specification. The share was considered and not adopted on 29 December 2026 (§12 summarises the results), for the reasons recorded with the scenario modelling in docs/UNPROTECTED\_COINS.md (draft 3.2), and ES8 §15 lists it as such. This note is kept as the record of the design and of its reasoning. References are to ES8.md at revision 8.5.2.
 
 ## 1. The objection it answers
 
@@ -124,6 +124,12 @@ Remaining questions:
 4. Is the active-chain T at settlement acceptable, or should T be fixed in the descriptor?
 5. What values of s₀ and L survive the scenario analysis in §12?
 
-## 12. Next step
+## 12. The simulation, and why the share was not adopted
 
-A scenario simulation, not a forecast. The exposed-output distribution supplies amounts and script types; everything else must be an explicit assumption: the share of owners with E1 or E2 evidence, post-trigger E3 owners and attackers, E5-only claimants, eligible and ineligible competing challenges, attacker patience and hardware cost, settlement and challenge fees, and miner inclusion, censorship and reorgs. It should run ramps of about one, two and five years and several starting shares, repeated lower-bound E3 challenges with their anchoring and challenge costs, the time value of delayed recovery, include the minimum-payout threshold, and report both what a patient claimant recovers and what an urgent, uncontested genuine owner receives. Results would be reported per scenario, as amounts paid out, burned and delayed under stated assumptions, not as an estimate of what will be burned.
+The simulation this section proposed was run as the scenario model in `model/` (drafts 10 to 10.3; results in `model/DRAFT10_3.md`). It used the census's old cohort, assumed that 5% to 20% of keys have a living owner who acts on the trigger, placed those owners in a stress case, a midpoint case and 100 random arrangements, and started the share at 20%.
+
+- A patient attacker is not affected. He waits until the ramp reaches 100% and takes the same amount as with no share.
+- Living owners are hurt. Their early claims are graded at the start of the ramp, so under random placement they recover 19.1% to 23.3% on average with the share. Without it they recover 82.5% to 91.3% when attacks begin at once, and 100% when attacks begin some years after the trigger.
+- ES8 without a share did better for living owners in all 900 combinations of seed and setting tested, by at least 36 percentage points.
+
+The share therefore misses its purpose. It was meant to reduce what a thief keeps, and in the model it reduces only what honest late claimants recover. It was considered and not adopted on 29 December 2026 (`docs/UNPROTECTED_COINS.md` §4). Only a ceiling or a freeze reduces a patient attacker's take, and ES8 adopts neither. The model's assumptions and limits are stated in `model/DRAFT10_3.md`, and the plan this section originally set out remains in the repository history.
