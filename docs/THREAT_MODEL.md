@@ -16,7 +16,7 @@ SHRINCS extension. Where this page and `ES8.md` differ, `ES8.md` governs.
 | Secrecy | No assumption is made that a break is detected. An attacker may keep a break secret for as long as it chooses. |
 | Mempool | The attacker can observe it. Propagation and reaction times are not modelled (`docs/MINIMAL_CORE.md`, "Why the current model cannot compare the two"). |
 | Mining | The attacker may mine or pay miners. How much hash power it controls, and what sustained censorship would cost, are not established. |
-| Trigger | A covert break before T is not prevented (below). Which on-chain event sets T is open (`ES8.md` §15). |
+| Trigger | A covert break before T is not prevented (below). Which on-chain event sets T is open (`ES8.md` §15). The strawman's canary ladder would warn early through bounties on smaller curves, but script cannot check a break of a smaller curve, so its lower rungs need either a new consensus rule or treatment as a public signal outside consensus. |
 | Output type | Protection depends on the adopted post-quantum output type and its signature rules (`ES8.md` §1, §14). |
 
 ## When a key is exposed
