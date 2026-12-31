@@ -39,7 +39,7 @@ post-quantum output type that is authorized by elliptic-curve keys alone. Under 
 outside these rules, so after a break an attacker who derives the relevant key can spend through that
 path without entering escrow. Whether these spends should be escrowed (decision A) and how the holder
 of a SHRINCS path in the same output could reclaim one (decision B) are open (`ES8.md` §1, §15).
-They are ES8's decisions as well as a question for the output type's authors. Neither can be made
+They are ES8's decisions as well as a question for the output type's authors. Waystone's draft BIPs of 30 December 2026 allow secp256k1 alone as a key type, so outputs relying only on secp256k1 can be created in the new type. Neither can be made
 later by extending ES8's existing bundle and escrow, because that would make valid transactions the
 first soft fork rejects. A separate mechanism in a later soft fork may be possible, but it has not
 been designed, and until it activated these spends would stay unprotected after the trigger

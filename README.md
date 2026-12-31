@@ -27,7 +27,7 @@ the hash-based signature work under way.
 
 **One dependency, stated as a condition.** The Taproot rule of revision 8.6 applies only if the adopted proposal enables SHRINCS checks in P2TR script paths, as the `OP_CHECKSHRINCS` draft does; under Waystone the question does not arise. ES8 pins the draft text it relies on, and must be checked against the adopted text before implementation (`ES8.md` §1).
 
-**A hard deployment prerequisite.** ES8 cannot deploy unless the chosen post-quantum output type gives its witness an unsigned extension slot, one item after the signature that the type's own rules ignore and no signature covers, with a stated size limit, and offers a signature mode that commits to every input's prevout (`ES8.md` §14). That request goes to the output type's authors, and it can be discussed without taking a position on unmigrated coins.
+**A hard deployment prerequisite.** ES8 cannot deploy unless the chosen post-quantum output type gives its witness an unsigned extension slot, one item after the signature that the type's own rules ignore and no signature covers, with a stated size limit, and offers a signature mode that commits to every input's prevout (`ES8.md` §14). That request goes to the output type's authors, and it can be discussed without taking a position on unmigrated coins. Waystone's draft BIPs of 30 December 2026 appear to meet both requirements without a change, through a carrier leaf that drops the bundle with `OP_DROP` (the annex cannot be used, because Waystone signatures commit to it). That would move the remaining work into ES8, which would have to fix the carrier leaf's form (`docs/WAYSCRIPT_CARRIER.md`).
 
 ## The first soft fork: the minimal core
 
