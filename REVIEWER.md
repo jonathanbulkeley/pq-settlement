@@ -20,12 +20,12 @@ review, not a proposal ready for deployment.
     pip install pytest                  # coincurve optional; a pure-Python fallback is included
     python3 -m pytest -q test_model_es.py test_es8.py      # 369 passed
     python3 mutate_es.py                                   # 33/33 rule mutations caught
-    python3 mutate_es8.py                                  # 105/105 rule mutations caught
-    python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
-    md5sum es8_vectors.json                                # bcdabd13ed35c0e73a62e42501b72028
+    python3 mutate_es8.py                                  # 107/107 rule mutations caught
+    python3 replay_vectors.py                              # 59 scenarios, 172 attempts, 0 mismatches
+    md5sum es8_vectors.json                                # 606ddc2f84b0c9a93972bd789035aa07
     python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest, steps through revision 8.6
 
-    cd independent_go && go test ./... && go run . .      # second implementation, revision 8.6: 962 checks, 170/170
+    cd independent_go && go test ./... && go run . .      # second implementation, 8.6 before the canary change: 962 checks, 170/170
     ./diff_round.sh && ./diff_p2wsh.sh                     # differential rounds 4 and 5 (DIFFERENTIAL.md)
 
 ## What has been shown
@@ -64,9 +64,9 @@ review, not a proposal ready for deployment.
   verdict or fee disagreement on 47,061 mutated rows (round 3); that version, and the record of
   its author's later exposure to prototype code, are on `draft/per-pair-e1`. On about 56,000 mutated transactions over rounds 1 and 2, the two implementations agreed on
   every valid/invalid outcome and every fee. For revision 8.6 the Go implementation was updated again,
-  in a new session that never saw the prototype. It reproduces all 170 attempts, agrees on every
-  outcome and fee in 96,390 mutated rows (round 4), and its P2WSH differential found one prototype
-  bug, now fixed (round 5; `DIFFERENTIAL.md`).
+  in a new session that never saw the prototype. Against the vectors before the d ≥ 1 change of 31 December 2026 it
+  reproduces all 170 attempts, agrees on every outcome and fee in 96,390 mutated rows (round 4), and its P2WSH differential found one prototype
+  bug, now fixed (round 5; `DIFFERENTIAL.md`). It has not yet reproduced the changed and added canary scenarios.
 
 ## What has not been shown
 

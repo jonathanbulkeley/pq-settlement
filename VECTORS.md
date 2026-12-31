@@ -58,7 +58,7 @@ normative (ES8 §17).
   "steps": [ step, ... ] }
 ```
 
-`T` null means the trigger is the first canary header plus `d` (ES0). Funded coins exist in the
+`T` null means the trigger is the first canary header plus `d` (ES0), and then `d` is at least 1 (ES8 §7, revision 8.6). When `T` is a number, `d` is unused and is ignored; the fixed-height scenarios record it as 0. Funded coins exist in the
 UTXO set before the first block, at height 0. The chain starts empty: the first block is height 0.
 
 Each step is one of:

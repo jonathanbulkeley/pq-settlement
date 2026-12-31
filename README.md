@@ -41,8 +41,9 @@ The note also records decisions that cannot be deferred. E2 (PACT) and the seed 
 
 **The current rules are revision 8.6 (draft, 30 December 2026).** They are the byte-level rules of revision 8.5.2, extended with Taproot script-path execution and the execution-based SHRINCS predicate decided in the minimal-core note. The state on 31 December 2026 is as follows.
 
-- The Python prototype implements 8.6 with real SHRINCS 0.2.0 signatures. It passes 379 tests (444 for the whole repository), the mutation runs catch all 105 rule mutations of the prototype and all 33 of the model, and it reproduces the BIP341 script-path vectors, every Taproot case in Bitcoin Core's `script_assets_test.json` and the P2TR and P2WSH cases of the `OP_CHECKSHRINCS` reference implementation's vectors.
-- An independent Go implementation, updated from the specification in a session that never saw the prototype, reproduces all 170 attempts in the 58 vector scenarios, the same Core and `OP_CHECKSHRINCS` cases, and agrees with the prototype on every outcome and fee in 96,390 mutated rows. A P2WSH differential between the two found one prototype bug, now fixed.
+- The Python prototype implements 8.6 with real SHRINCS 0.2.0 signatures. It passes 383 tests (448 for the whole repository), the mutation runs catch all 107 rule mutations of the prototype and all 33 of the model, and it reproduces the BIP341 script-path vectors, every Taproot case in Bitcoin Core's `script_assets_test.json` and the P2TR and P2WSH cases of the `OP_CHECKSHRINCS` reference implementation's vectors.
+- An independent Go implementation, updated from the specification in a session that never saw the prototype, reproduced all 170 attempts in the 58 vector scenarios as they stood before the canary change below, the same Core and `OP_CHECKSHRINCS` cases, and agrees with the prototype on every outcome and fee in 96,390 mutated rows. A P2WSH differential between the two found one prototype bug, now fixed.
+- On 31 December 2026 a canary-derived trigger was made to need d ≥ 1, so the canary block itself is before the trigger and a plain sweep of a canary bounty is valid in it (`ES8.md` §7, §15). One vector scenario changes only its d, and one is added; the Go implementation has not yet reproduced them.
 - The real-node check was run for 8.6 against the official Bitcoin Core v32.1.0 release tarball, checked against its `SHA256SUMS`, with five new steps for P2TR SHRINCS leaves, and every step gave the expected verdict (`docs/verification/2026-12-31-realnode/`).
 
 These results establish agreement between the two implementations, conformance with the stated reference vectors and, for the tested transaction kinds, that the rules only tighten. They do not establish full consensus validation. **Two things remain open before 8.6 can be frozen.** They are human review of both implementations, and the readiness conditions in section 7 of the minimal-core note.
@@ -68,11 +69,11 @@ says why. They are kept as a record and are not evidence about the current desig
 ## Reproduce the checks
 
     pip install pytest
-    python3 -m pytest -q test_model_es.py test_es8.py      # 379 passed (444 for the whole repository,
+    python3 -m pytest -q test_model_es.py test_es8.py      # 383 passed (448 for the whole repository,
                                                            #   with model/test_scenario_model.py)
-    python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
+    python3 replay_vectors.py                              # 59 scenarios, 172 attempts, 0 mismatches
     python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest, steps through revision 8.6
-    cd independent_go && go run . .                       # second implementation, revision 8.6: 962 checks, 170/170
+    cd independent_go && go run . .                       # second implementation, 8.6 before the canary change: 962 checks, 170/170
     ./run_all.sh                                           # the Python tests and replay above, plus vector regeneration
                                                            #   and both mutation runs (much longer); not the Go or real-node runs
 
@@ -81,10 +82,10 @@ says why. They are kept as a record and are not evidence about the current desig
 | Item | Authoritative version |
 |---|---|
 | Settlement rules | `SPEC_ES.md`, the rules of revision 8.5.2 with the 8.6 draft |
-| Byte-level rules | `ES8.md`, revision 8.5.2 (draft; both stated freeze conditions met on 17 December 2026), extended by revision 8.6 (draft, 30 December 2026: Taproot script-path execution and the SHRINCS predicate). The 8.6 extension has an independent Go implementation, but has passed the real-node check against the official v32.1.0 release (31 December 2026), and still awaits human review |
-| Vectors | `es8_vectors.json`, labelled 8.6 (draft), SHA-256 `4e084296493ee4f582b530dc43b8cddbf1058a2cdc6823cd2382ca1d8efc774f`, md5 `bcdabd13ed35c0e73a62e42501b72028` (58 scenarios, 170 attempts; the 43 of md5 `1db79458724a1ca11e62a996bd886ce5` unchanged, 15 Taproot script-path scenarios added) |
-| Prototype | `es8.py` and `model_es.py`: 379 tests, 105 and 33 rule mutations caught |
-| Second implementation | `independent_go/`, revision 8.6: 170/170 scenario attempts (962 checks, 0 failures), Core's `script_assets_test.json` 1,119/1,119 and 359/359, `OP_CHECKSHRINCS` reference vectors 75/75 with reasons, per-pair draft vectors 37/37; 96,390 mutated rows with no outcome or fee disagreement, and a P2WSH differential of 49,750 scripts that found one prototype bug, now fixed (`DIFFERENTIAL.md`, rounds 4 and 5). Earlier versions are recorded there: revision 8.4 at tag `v8.4.5`, and revision 8.5.2 on `draft/per-pair-e1` at commit `fc36759` |
+| Byte-level rules | `ES8.md`, revision 8.5.2 (draft; both stated freeze conditions met on 17 December 2026), extended by revision 8.6 (draft, 30 December 2026: Taproot script-path execution and the SHRINCS predicate). The 8.6 extension has an independent Go implementation, has passed the real-node check against the official v32.1.0 release (31 December 2026), and still awaits human review |
+| Vectors | `es8_vectors.json`, labelled 8.6 (draft), SHA-256 `05a337c5d6da332f639fe469a1523d1ad88d41d82aa2d7d6196ff440ce46bc41`, md5 `606ddc2f84b0c9a93972bd789035aa07` (59 scenarios, 172 attempts; of the 43 of md5 `1db79458724a1ca11e62a996bd886ce5`, 42 unchanged and one with d moved from 0 to 1; 15 Taproot script-path scenarios and one canary-block scenario added) |
+| Prototype | `es8.py` and `model_es.py`: 383 tests, 107 and 33 rule mutations caught |
+| Second implementation | `independent_go/`, revision 8.6 before the d ≥ 1 change: 170/170 scenario attempts (962 checks, 0 failures), Core's `script_assets_test.json` 1,119/1,119 and 359/359, `OP_CHECKSHRINCS` reference vectors 75/75 with reasons, per-pair draft vectors 37/37; 96,390 mutated rows with no outcome or fee disagreement, and a P2WSH differential of 49,750 scripts that found one prototype bug, now fixed (`DIFFERENTIAL.md`, rounds 4 and 5). Earlier versions are recorded there: revision 8.4 at tag `v8.4.5`, and revision 8.5.2 on `draft/per-pair-e1` at commit `fc36759` |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
 
 The tests cover the classes E1, E3 and E5 on P2WPKH, P2WSH, Taproot key-path and script-path,
@@ -101,8 +102,8 @@ elsewhere they use the prototype's model of today's script rules.
   Go implementation was then updated from the 8.5.2 text (on `draft/per-pair-e1`), and the two
   agree again on every 8.5.2 vector and on every outcome and fee in round 3.
 - For revision 8.5, an outside reviewer reproduced the tests, the vector replay and the vector
-  file when the suite had 230 tests. With the 8.6 draft the Python model and prototype pass 379
-  tests, and the whole repository 444 with the scenario model's 65. The run records for 30
+  file when the suite had 230 tests. With the 8.6 draft the Python model and prototype pass 383
+  tests, and the whole repository 448 with the scenario model's 65. The run records for 30
   December 2026 are in `docs/verification/`, dated by the state they record.
 - Every vector is checked against the prototype's model of today's script rules, and selected
   transaction types (an E3 spend and challenge, an E5 theft of a legacy coin and its settlement,

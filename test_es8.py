@@ -729,18 +729,18 @@ def test_reorg_moving_an_anchor_above_its_bound():
 
 
 def test_reorg_moving_the_canary_changes_t():
-    pc = Params(T=None, W=20, k=20, d=0)
+    pc = Params(T=None, W=20, k=20, d=1)
     ch = chain(p=pc)
     ch.mine_to(109)
     t, _ = e5_theft(ch)
     with pytest.raises(Invalid, match="not allowed before the trigger"):
         ch.mine([t])                                # no canary: a bundle is not allowed
     ch.reorg(10, [Block() for _ in range(5)] + [Block(canary=True)] + [Block() for _ in range(4)])
-    ch.mine([t])                                    # canary at 105: escrowed
+    ch.mine([t])                                    # canary at 105, T = 106: escrowed
     assert any(c.spk[:2] == b"\x53\x20" for c in ch.node.utxos.values())
 
 
-CANARY = Params(T=None, W=20, k=20, d=0)
+CANARY = Params(T=None, W=20, k=20, d=1)
 
 
 def ordinary_spend(dest=DEST_B):
@@ -750,9 +750,49 @@ def ordinary_spend(dest=DEST_B):
     return tx
 
 
+def ordinary_spend_u2(dest=DEST_B):
+    """U2 spent with no bundle and no escrow."""
+    tx = Tx([TxIn(*U2)], [TxOut(AMT - 500, dest)])
+    sign_p2wpkh(tx, 0, ALICE, AMT)
+    return tx
+
+
+def test_canary_block_is_before_the_trigger():
+    """Revision 8.6 §7: with a canary-derived trigger, d >= 1, so T = H + d is above the canary
+    header's height H. An ordinary elliptic-curve spend in the canary block itself is valid without
+    a carrier or an escrow, which is what lets a plain sweep of a bounty fire the canary. In H + 1
+    the post-trigger rules apply."""
+    ch = chain(coins=((U, AMT, SPK), (U2, AMT, SPK)), p=CANARY)
+    ch.mine_to(104)
+    ch.mine([ordinary_spend_u2()], canary=True)              # 105: the canary block, ordinary spend
+    assert ch.node.trigger() == 106
+    assert any(c.spk == DEST_B for c in ch.node.utxos.values())
+    with pytest.raises(Invalid, match="without evidence bundle"):
+        ch.node.validate(ordinary_spend(), ch.h + 1)         # 106: post-trigger, no evidence
+    t, _ = e5_theft(ch)
+    ch.mine([t])                                             # 106: the escrowing form is valid
+    assert any(c.spk[:2] == b"\x53\x20" for c in ch.node.utxos.values())
+
+
+@pytest.mark.parametrize("d", [0, -1])
+def test_canary_trigger_rejects_d_below_one(d):
+    with pytest.raises(ValueError, match="d >= 1"):
+        Params(T=None, W=20, k=20, d=d)
+
+
+def test_fixed_trigger_ignores_d_and_the_canary():
+    """When T is a fixed height, d is unused and a canary header has no effect."""
+    for d in (0, 1, 7):
+        ch = chain(p=Params(T=100, W=20, k=20, d=d))
+        ch.mine_to(49)
+        ch.mine(canary=True)                                 # 50
+        assert ch.node.trigger() == 100
+        ch.mine([ordinary_spend()])                          # 51: before T, ordinary
+
+
 @pytest.mark.parametrize("after", ["removed", "moved_later"])
 def test_canary_reorg_invalidates_a_bundled_spend_made_after_the_old_t(after):
-    """The canary at 105 sets T = 105 and an escrowing spend confirms at 106. A reorg that drops
+    """The canary at 105 sets T = 106 and an escrowing spend confirms at 106. A reorg that drops
     the canary, or moves it to 107, makes the same block invalid; the ordinary form is valid there."""
     ch = chain(p=CANARY)
     ch.mine_to(104)
@@ -782,8 +822,8 @@ def test_canary_replaced_at_the_same_height_keeps_t():
 
 
 def test_canary_moved_earlier_invalidates_an_ordinary_spend():
-    """An ordinary spend at 104 is valid with the canary at 105. Moving the canary to 102 makes it
-    a post-trigger spend without evidence; the bundled form is valid there."""
+    """An ordinary spend at 104 is valid with the canary at 105. Moving the canary to 102 (T = 103)
+    makes it a post-trigger spend without evidence; the bundled form is valid there."""
     ch = chain(p=CANARY)
     ch.mine_to(103)
     ch.mine([ordinary_spend()])                              # 104
@@ -797,16 +837,17 @@ def test_canary_moved_earlier_invalidates_an_ordinary_spend():
 
 
 def test_canary_reorg_turns_an_e3_commitment_into_invalid_e1_evidence_and_the_rescue_still_wins():
-    """Canary at 100. Alice's E3 commitment, anchored at 101, can challenge a theft at 104. A reorg
-    that moves the canary to 102 leaves her anchor below T, so the same evidence is read as E1, and
+    """Canary at 100, so T = 101. Alice's E3 commitment, anchored at 101, can challenge a theft at
+    104. A reorg that moves the canary to 102 (T = 103) leaves her anchor below T, so the same
+    evidence is read as E1, and
     E1 evidence may not contain an escrow output (§8). It does not become a rescue. Her separate
     rescue, anchored at 11, is E1 on both chains and still reclaims the coin."""
-    pc = Params(T=None, W=20, k=2, d=0)
+    pc = Params(T=None, W=20, k=2, d=1)
     ch = chain(p=pc)
     ch.mine_to(10)
     tx_r, a_r = rescue(ch)                                   # 11
     ch.mine_to(99)
-    ch.mine(canary=True)                                     # 100: T = 100
+    ch.mine(canary=True)                                     # 100: T = 101
     tx_a, d_a, a_a = commit_e3(ch)                           # anchored at 101, bound 101
     ch.mine_to(103)
     t, d = e5_theft(ch)
@@ -814,7 +855,7 @@ def test_canary_reorg_turns_an_e3_commitment_into_invalid_e1_evidence_and_the_re
     out, _ = reesc(ch, t, d, d_a)
     ch.node.validate(challenge(t, d, tx_a, d_a, a_a, [out], CAR_A), ch.h + 1)   # E3: valid
     ch.reorg(5, [Block(), ch.blocks[101], Block(canary=True), Block(), ch.blocks[104]])
-    assert ch.h == 104 and ch.node.trigger() == 102
+    assert ch.h == 104 and ch.node.trigger() == 103
     out, _ = reesc(ch, t, d, d_a)
     with pytest.raises(Invalid, match="E1 evidence: no escrow outputs"):
         ch.mine([challenge(t, d, tx_a, d_a, a_a, [out], CAR_A)])

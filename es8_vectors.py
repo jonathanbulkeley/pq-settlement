@@ -406,7 +406,17 @@ def scenarios():
     r.attempt("E3 spend with the anchor one block above the bound", T.e3_spend(tx, d, moved_a), single=True)
     S.append(r.out)
 
-    ch = T.chain(p=Params(T=None, W=20, k=20, d=0))
+    ch = T.chain(coins=((T.U, T.AMT, T.SPK), (T.U2, T.AMT, T.SPK)), p=Params(T=None, W=20, k=20, d=1))
+    r = Rec("canary_block_before_trigger", ch, "revision 8.6 §7: with a canary-derived trigger d >= 1, "
+            "so the canary block is before T and an ordinary spend in it is valid; T = 105 + 1")
+    ch.mine_to(104)
+    ch.mine([T.ordinary_spend_u2()], canary=True)
+    r.attempt("U spent with no bundle in the block after the canary", T.ordinary_spend(), single=True)
+    t5, _ = T.e5_theft(ch)
+    assert r.attempt("E5 bundle in the block after the canary", t5)
+    S.append(r.out)
+
+    ch = T.chain(p=Params(T=None, W=20, k=20, d=1))
     r = Rec("reorg: canary moves the trigger", ch)
     ch.mine_to(109)
     t5, _ = T.e5_theft(ch)

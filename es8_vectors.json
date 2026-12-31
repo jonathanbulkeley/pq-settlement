@@ -7418,13 +7418,264 @@
    ]
   },
   {
+   "name": "canary_block_before_trigger",
+   "note": "revision 8.6 \u00a77: with a canary-derived trigger d >= 1, so the canary block is before T and an ordinary spend in it is valid; T = 105 + 1",
+   "params": {
+    "T": null,
+    "W": 20,
+    "k": 20,
+    "d": 1
+   },
+   "funding": [
+    {
+     "txid": "0101010101010101010101010101010101010101010101010101010101010101",
+     "vout": 0,
+     "amount": 100000,
+     "spk": "0014fc7250a211deddc70ee5a2738de5f07817351cef"
+    },
+    {
+     "txid": "0202020202020202020202020202020202020202020202020202020202020202",
+     "vout": 0,
+     "amount": 100000,
+     "spk": "0014fc7250a211deddc70ee5a2738de5f07817351cef"
+    },
+    {
+     "txid": "00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "01aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "04aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "05aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "06aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "07aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "08aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "09aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0daaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "0faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "54206a04ab98d9e4774ad806e302dddeb63bea16b5cb5f223ee77478e861bb583eb3"
+    },
+    {
+     "txid": "00bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "01bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "02bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "03bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "04bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "05bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "06bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "07bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "08bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "09bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0dbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0ebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    },
+    {
+     "txid": "0fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "vout": 0,
+     "amount": 10000,
+     "spk": "542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5"
+    }
+   ],
+   "steps": [
+    {
+     "empty_blocks": 105
+    },
+    {
+     "block": {
+      "txs": [
+       "0200000000010102020202020202020202020202020202020202020202020202020202020202020000000000fdffffff01ac840100000000001600143bc28d6d92d9073fb5e3adf481795eaf446bceed02483045022100dfe2b7351461fdf1c511e9913f410d698e611817376e38c2322eba16dab6834802202b5f35c99371418870e921ea45656d1e118d050c1656ea3e3b2d0d3a241784e30121034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa00000000"
+      ],
+      "commit_txs": [],
+      "canary": true
+     },
+     "height": 105
+    },
+    {
+     "attempt": "U spent with no bundle in the block after the canary",
+     "height": 106,
+     "tx": "0200000000010101010101010101010101010101010101010101010101010101010101010101010000000000fdffffff01ac840100000000001600143bc28d6d92d9073fb5e3adf481795eaf446bceed024730440220185ed920aa1e1e983bec7b8fef28079d96c3ea39f1af89022092103905f6a10902206d4f24231aa21406bf6bbf806584ff34fbdcd46432d85718902b28746480c8d00121034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa00000000",
+     "txid": "433dea8103f2901f69156456cf1f99a8c0a5cc4c0162bd6f7ecd9116ac4c6dee",
+     "expect": "invalid",
+     "reason": "EV.MISSING_BUNDLE",
+     "message": "post-trigger elliptic-curve input without evidence bundle",
+     "single_violation": true,
+     "pre_fork_rules": "accepted"
+    },
+    {
+     "attempt": "E5 bundle in the block after the canary",
+     "height": 106,
+     "tx": "0200000000010201010101010101010101010101010101010101010101010101010101010101010000000000fdffffffbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb000000000000fdffffff02a086010000000000225320e6ede8288e258785d91d74d9efd37aabf67b7bf0398ccf6d77ee045a8c7fb54f1c2500000000000022542068680737c76dabb801cb2204f57dbe4e4579e4f710cd67dc1b4227592c81e9b5024830450221009016712dc997a885d043ed13d3d1efa221e528ad30c91094ccf7fbff66ad6ff602205cceb090b9f299cedcf4b4b20592ec4951c1c3033a3962fe5dd5ef2eaa45bc780121034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa0240c3a601c7a04b559b385712756f28afa3742161500aec71e7b5ebf32f7c944c8f4f11f11c5784ad9a5b34973056ea8b9c7d1e71d43cadafcd57f609ec62ed4d632445534556020100001b000000001600143bc28d6d92d9073fb5e3adf481795eaf446bceed00000000",
+     "txid": "77537254077d71ca50fd23243ba92c0cf554d772f9bb6dfc1fea62d288d7f9b9",
+     "expect": "valid",
+     "fee": 500,
+     "pre_fork_rules": "accepted"
+    }
+   ]
+  },
+  {
    "name": "reorg: canary moves the trigger",
    "note": "",
    "params": {
     "T": null,
     "W": 20,
     "k": 20,
-    "d": 0
+    "d": 1
    },
    "funding": [
     {

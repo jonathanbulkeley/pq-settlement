@@ -54,6 +54,9 @@ M = {
     "trigger from canary": ('            if self.headers[h][1]:', '            if False:'),
     "unnamed escrow output, every transaction": ('            if is_escrow(tx.vout[oi].spk):', '            if is_escrow(tx.vout[oi].spk) and after_T and ec_idx and not any(is_escrow(s) for _, s in prevouts):'),
     "trigger above 32 bits is none": ('return t if t <= 0xFFFFFFFF else None', 'return t'),
+    # revision 8.6: a canary-derived trigger lies above the canary header (d >= 1)
+    "8.6 canary trigger needs d >= 1": ('if self.T is None and self.d < 1:', 'if False:'),
+    "8.6 canary trigger offset applied": ('t = h + self.p.d                # plain', 't = h                # plain'),
     # revision 8.5: E3 challenges re-escrow with the inherited settlement height
     "8.5 settlement height inherited": ('s = d.settle_h if d.cls == CLASS_R else e + p.W', 's = e + p.W'),
     "8.5 re-escrow challenged as E3": ('if d.cls in (CLASS_E3, CLASS_R):', 'if d.cls == CLASS_E3:'),

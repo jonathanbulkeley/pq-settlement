@@ -1646,7 +1646,11 @@ class Params:
     T: Optional[int] = 100     # fixed trigger height; None = first canary header + d
     W: int = 20
     k: int = 20
-    d: int = 0
+    d: int = 0                 # unused when T is fixed; must be at least 1 when T is None (§7)
+
+    def __post_init__(self):
+        if self.T is None and self.d < 1:
+            raise ValueError("a canary-derived trigger needs d >= 1 (revision 8.6, §7)")
 
 
 @dataclass
