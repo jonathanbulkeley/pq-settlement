@@ -1,6 +1,6 @@
 # Differential test: prototype against the independent Go implementation
 
-**Rounds 1 and 2 are for revisions 8.3 and 8.4. Round 3, for revision 8.5.2, ran on the implementation updated from the 8.5.2 text, which is on the branch `draft/per-pair-e1` together with its results (47,061 mutated rows, no verdict or fee disagreement) and the `diff_round.sh` of that time. Rounds 4 and 5 are for revision 8.6 and use the implementation now in `independent_go/`.**
+**Rounds 1 and 2 are for revisions 8.3 and 8.4. Round 3, for revision 8.5.2, ran on the implementation updated from the 8.5.2 text, which is on the branch `draft/per-pair-e1` together with its results (47,061 mutated rows, no verdict or fee disagreement) and the `diff_round.sh` of that time. Rounds 4 to 6 are for revision 8.6; round 6 uses the implementation now in `independent_go/`.**
 
 `diff_fuzz.py` mutates every attempt in `es8_vectors.json` (bit and byte flips inside evidence,
 truncated and extended evidence, changed output values, dropped, duplicated or swapped outputs,
@@ -13,6 +13,7 @@ same format. The Go implementation in `independent_go/` then replays that file.
 | 2 | 8.4 | 33,453 (7 seeds), 534 valid | 0 | 0 |
 | 4 | 8.6 | 96,390 (7 seeds, originals included), 1,462 valid | 0 | 0 |
 | 5 | 8.6, P2WSH only | 49,750 random scripts and witnesses (2 seeds) | 1 family before the fix, 0 after | not applicable |
+| 6 | 8.6 with d ≥ 1 for a canary-derived trigger | 97,524 (7 seeds, originals included), 1,481 valid | 0 | 0 |
 
 The round-1 disagreement was an ambiguity in revision 8.3, not a bug in either implementation:
 both readings fitted the text, and the Go author confirmed this independently when asked to cite
@@ -55,7 +56,9 @@ boolean and the Go implementation rejects it. The bug was the prototype's; it wa
 agree on every verdict. Reasons agree on the single-violation scripts checked; the remaining
 reason differences are on scripts that break several rules.
 
-Reproduce rounds 4 and 5 (each works in a scratch copy and fails closed):
+Round 6 repeats round 4 on the vectors after the canary offset change of 31 December 2026 (59 scenarios, 172 attempts, 13,932 rows per seed), with the Go implementation updated for that change in a new session that was not shown the prototype. Every outcome and fee agrees. Reason-only differences are as in round 4, and two rows give "anchor path too long" (`docs/verification/2026-12-31-go-d1/`).
+
+Reproduce rounds 4 to 6 (each works in a scratch copy and fails closed; `diff_round.sh` on the current vectors is round 6):
 
     ./diff_round.sh      # round 4: 7 seeds, verdict and fee must agree
     ./diff_p2wsh.sh      # round 5: 2 seeds, verdicts must agree

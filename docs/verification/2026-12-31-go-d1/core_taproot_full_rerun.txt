@@ -1,0 +1,25 @@
+== 0 300
+    core_script_assets_test.go:145: Core Taproot [0:300]: success 300/300; final failure rejected 81/81
+--- PASS: TestCoreScriptAssets (5.66s)
+ok  	es8independent	5.665s
+exit 0
+== 300 300
+    core_script_assets_test.go:145: Core Taproot [300:600]: success 300/300; final failure rejected 94/94
+--- PASS: TestCoreScriptAssets (3.96s)
+ok  	es8independent	3.965s
+exit 0
+== 600 200
+    core_script_assets_test.go:145: Core Taproot [600:800]: success 200/200; final failure rejected 70/70
+--- PASS: TestCoreScriptAssets (3.15s)
+ok  	es8independent	3.148s
+exit 0
+== 800 200
+    core_script_assets_test.go:145: Core Taproot [800:1000]: success 200/200; final failure rejected 74/74
+--- PASS: TestCoreScriptAssets (13.97s)
+ok  	es8independent	13.970s
+exit 0
+== 1000 119
+    core_script_assets_test.go:145: Core Taproot [1000:1119]: success 119/119; final failure rejected 40/40
+--- PASS: TestCoreScriptAssets (8.54s)
+ok  	es8independent	8.548s
+exit 0

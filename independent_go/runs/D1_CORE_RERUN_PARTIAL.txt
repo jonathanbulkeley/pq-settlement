@@ -1,0 +1,33 @@
+Attempted documented Core Taproot ranges; execution stalled at [750:800] in this environment.
+===== CORE_START=0 CORE_LIMIT=300 =====
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [0:300]: success 300/300; final failure rejected 81/81
+--- PASS: TestCoreScriptAssets (14.37s)
+PASS
+ok  	es8independent	14.376s
+===== CORE_START=300 CORE_LIMIT=300 =====
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [300:600]: success 300/300; final failure rejected 94/94
+--- PASS: TestCoreScriptAssets (10.36s)
+PASS
+ok  	es8independent	10.370s
+===== CORE_START=600 CORE_LIMIT=50 =====
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [600:650]: success 50/50; final failure rejected 18/18
+--- PASS: TestCoreScriptAssets (1.26s)
+PASS
+ok  	es8independent	1.280s
+===== CORE_START=650 CORE_LIMIT=50 =====
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [650:700]: success 50/50; final failure rejected 18/18
+--- PASS: TestCoreScriptAssets (2.42s)
+PASS
+ok  	es8independent	2.426s
+===== CORE_START=700 CORE_LIMIT=50 =====
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [700:750]: success 50/50; final failure rejected 19/19
+--- PASS: TestCoreScriptAssets (1.82s)
+PASS
+ok  	es8independent	1.828s
+===== CORE_START=750 CORE_LIMIT=50 =====
+=== RUN   TestCoreScriptAssets

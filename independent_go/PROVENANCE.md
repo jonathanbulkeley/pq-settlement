@@ -319,3 +319,25 @@ The 44 unexercised §17 reason IDs are listed individually in `ES8_COVERAGE_MATR
 ## Independence and dependencies
 
 No third-party Go dependency was added. The Go code uses the standard library only. The final Step-7 P2WSH and annex changes were based on ES8.md revision 8.6; the supplied vectors were used to validate outcomes. The historical SHRINCS cryptographic implementation remains based on the separately pinned SHRINCS 0.2.0 specification as documented in steps 3b and 3c.
+
+
+## Revision 8.6.1 canary-offset update (31 December 2026)
+
+Scope and sources for this step: `es8_go_canary_d1_brief.md`, `ES8.md` revision 8.6, `VECTORS.md`, and the supplied `es8_vectors.json` (MD5 `606ddc2f84b0c9a93972bd789035aa07`). No other ES8 implementation was consulted.
+
+Changes:
+- `ChainState.init` now rejects a canary-derived configuration (`T == null`) when `d < 1`, returning a configuration error before chain replay. A fixed-height `T` leaves `d` unused and accepts `d = 0`.
+- Added `revision86_test.go` covering rejection of dynamic `d = 0`, acceptance of dynamic `d = 1`, and ignored fixed-height `d = 0`.
+- Updated chain replay expectations for the reorg scenario to the new trigger height 106.
+- Replaced the checked-in vector corpus with the supplied 59-scenario, 172-attempt file. The scenario and attempt counts in the chain skeleton check are now 59 and 172.
+
+Validation:
+- `go test -count=1 ./...`: PASS.
+- `go vet ./...`: PASS.
+- `go run . .`: 968 PASS / 0 FAIL; 59 chain scenarios replayed; 172/172 scenario attempts passed. The new canary-block ordinary spend is invalid with `EV.MISSING_BUNDLE`; the E5 bundled spend is valid with fee 500.
+- Hashcover SHRINCS corpus: 75/75 reason-matched/pass.
+- Stage B pair vectors: 37/37 PASS.
+- Core Taproot: the prior complete recorded run remains 1,119/1,119 success witnesses accepted and 359/359 final failure witnesses rejected (`CORE_FINAL_RUN.txt`). A fresh rerun was attempted; ranges [0:750] passed, but the [750:800] invocation did not complete in the available execution window. Its partial output is preserved at `runs/D1_CORE_RERUN_PARTIAL.txt`; the previous full result is retained as historical evidence, not represented as a completed fresh rerun.
+
+Unclear passages for this step:
+- None found in the new §7 canary-offset wording, the §15 canary-event rationale, or the `VECTORS.md` note. I read “d is a positive integer” as requiring `d >= 1` only when `T` is null, and “d is unused and ignored” as meaning no validation or trigger arithmetic is performed on `d` when `T` is fixed. This is the reading stated explicitly by the brief and vectors note.

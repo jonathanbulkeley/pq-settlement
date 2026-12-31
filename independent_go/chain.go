@@ -69,6 +69,11 @@ func bitcoinMerkleRoot(ids [][]byte) []byte {
 	return layer[0]
 }
 func (c *ChainState) init(funding []interface{}, fixedT interface{}, d uint32) error {
+	// §7 (revision 8.6): canary-derived triggers require a positive offset.
+	// A fixed-height T makes d unused, so any d value is ignored.
+	if fixedT == nil && d < 1 {
+		return errors.New("canary-derived trigger requires d >= 1")
+	}
 	c.Funding = map[Outpoint]Coin{}
 	c.Blocks = nil
 	c.D = d
@@ -355,7 +360,7 @@ func chainSmokeChecks(v J) (int, int) {
 	}
 	all := arr(v["scenarios"])
 	totalAttempts := 0
-	allOK := len(all) == 58
+	allOK := len(all) == 59
 	for _, sv := range all {
 		c, n, e := replayChainSkeleton(obj(sv))
 		totalAttempts += n
@@ -366,12 +371,12 @@ func chainSmokeChecks(v J) (int, int) {
 			fmt.Printf("CHAIN_REPLAY\t%s\tOK\tblocks=%d attempts=%d trigger=%s\n", str(obj(sv)["name"]), len(c.Blocks), n, triggerLabel(c))
 		}
 	}
-	ck(allOK && totalAttempts == 170)
+	ck(allOK && totalAttempts == 172)
 	var canaryReorgOK bool
 	for _, sv := range all {
 		if str(obj(sv)["name"]) == "reorg: canary moves the trigger" {
 			c, _, e := replayChainSkeleton(obj(sv))
-			canaryReorgOK = e == nil && c.Trigger != nil && *c.Trigger == 105
+			canaryReorgOK = e == nil && c.Trigger != nil && *c.Trigger == 106
 		}
 	}
 	ck(canaryReorgOK)
