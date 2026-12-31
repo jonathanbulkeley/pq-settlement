@@ -32,3 +32,5 @@ An unmodified node reads the SHRINCS opcodes as `OP_SUCCESS`, so it accepts ever
 run shows, for these cases, that the revision 8.6 rules accept a qualifying leaf without evidence,
 escrow a non-qualifying one, and refuse only transactions that the unmodified node accepts, so
 they only tighten.
+
+Later the same day the official run was done against the v32.1.0 release tarball on a Google Cloud VM, and its results file is byte-identical to this one; it is now `realnode_results.json` at the top of the repository (`docs/verification/2026-12-31-realnode/`).

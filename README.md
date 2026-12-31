@@ -45,7 +45,7 @@ Revision 8.6 (draft, 30 December 2026) is a proposed extension, not yet frozen. 
 
 ES8 activation and the on-chain trigger are separate events. The SHRINCS opcode rules are assumed to be active from ES8 activation, while the trigger height T switches on only the settlement and evidence rules. That is what lets pre-trigger E1 rescues and E3 commitments rely on real post-quantum authorization of their carriers.
 
-For 8.6, the independent Go implementation has been updated from the specification in a session that never saw the prototype. It reproduces all 170 vector attempts, every Taproot entry of Bitcoin Core's `script_assets_test.json` and all 75 entries of the `OP_CHECKSHRINCS` reference vectors, and agrees with the prototype on every outcome and fee in 96,390 mutated rows. Its P2WSH differential found one prototype bug, now fixed. These results establish agreement between the two implementations and conformance with the stated reference vectors. They do not establish full consensus validation, because the revision 8.6 real-node check has not yet been repeated. Its five 8.6 steps are now in `realnode_check.py` and gave the expected verdicts in a trial run on Bitcoin Core v32.1 built from source (`docs/verification/2026-12-31-realnode-trial/`); the run that counts, against the official release tarball on a clean machine, is still to be done. Before 8.6 can be frozen, three things remain open: a repeat of the real-node check; human review of both implementations; and the readiness conditions in section 7 of the minimal-core note.
+For 8.6, the independent Go implementation has been updated from the specification in a session that never saw the prototype. It reproduces all 170 vector attempts, every Taproot entry of Bitcoin Core's `script_assets_test.json` and all 75 entries of the `OP_CHECKSHRINCS` reference vectors, and agrees with the prototype on every outcome and fee in 96,390 mutated rows. Its P2WSH differential found one prototype bug, now fixed. These results establish agreement between the two implementations and conformance with the stated reference vectors. The real-node check was repeated for 8.6 on 31 December 2026 against the official Bitcoin Core v32.1.0 release tarball, checked against its `SHA256SUMS`, with five new steps for P2TR SHRINCS leaves, and every step gave the expected verdict (`docs/verification/2026-12-31-realnode/`). These results establish agreement between the two implementations, conformance with the stated reference vectors and, for the tested transaction kinds, that the rules only tighten; they do not establish full consensus validation. Before 8.6 can be frozen, two things remain open: human review of both implementations, and the readiness conditions in section 7 of the minimal-core note.
 
 ## Read in this order
 
@@ -67,8 +67,7 @@ says why. They are kept as a record and are not evidence about the current desig
     python3 -m pytest -q test_model_es.py test_es8.py      # 379 passed (444 for the whole repository,
                                                            #   with model/test_scenario_model.py)
     python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
-    python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (steps through revision 8.6;
-                                                           #   the official run on record is for 8.5.2)
+    python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest, steps through revision 8.6
     cd independent_go && go run . .                       # second implementation, revision 8.6: 962 checks, 170/170
     ./run_all.sh                                           # the Python tests and replay above, plus vector regeneration
                                                            #   and both mutation runs (much longer); not the Go or real-node runs
@@ -78,7 +77,7 @@ says why. They are kept as a record and are not evidence about the current desig
 | Item | Authoritative version |
 |---|---|
 | Settlement rules | `SPEC_ES.md`, the rules of revision 8.5.2 with the 8.6 draft |
-| Byte-level rules | `ES8.md`, revision 8.5.2 (draft; both stated freeze conditions met on 17 December 2026), extended by revision 8.6 (draft, 30 December 2026: Taproot script-path execution and the SHRINCS predicate). The 8.6 extension has an independent Go implementation, but still awaits the repeat real-node check and human review |
+| Byte-level rules | `ES8.md`, revision 8.5.2 (draft; both stated freeze conditions met on 17 December 2026), extended by revision 8.6 (draft, 30 December 2026: Taproot script-path execution and the SHRINCS predicate). The 8.6 extension has an independent Go implementation, but has passed the real-node check against the official v32.1.0 release (31 December 2026), and still awaits human review |
 | Vectors | `es8_vectors.json`, labelled 8.6 (draft), SHA-256 `4e084296493ee4f582b530dc43b8cddbf1058a2cdc6823cd2382ca1d8efc774f`, md5 `bcdabd13ed35c0e73a62e42501b72028` (58 scenarios, 170 attempts; the 43 of md5 `1db79458724a1ca11e62a996bd886ce5` unchanged, 15 Taproot script-path scenarios added) |
 | Prototype | `es8.py` and `model_es.py`: 379 tests, 105 and 33 rule mutations caught |
 | Second implementation | `independent_go/`: revision 8.6: 170/170 scenario attempts (962 checks, 0 failures), Core's `script_assets_test.json` 1,119/1,119 and 359/359, `OP_CHECKSHRINCS` reference vectors 75/75 with reasons, per-pair draft vectors 37/37; 96,390 mutated rows with no outcome or fee disagreement, and a P2WSH differential of 49,750 scripts that found one prototype bug, now fixed (`DIFFERENTIAL.md`, rounds 4 and 5). Revision 8.4, at tag `v8.4.5`: 681/681 against the 8.4 vectors (md5 `b1d5ba385b671f9f9f9bff1ebab3081e`, tag `v8.4.5`); 33,453 mutated attempts with no outcome or fee disagreement. Revision 8.5.2: the updated implementation on `draft/per-pair-e1` (commit `fc36759`): 83/83 scenario attempts (739 checks, 0 failures) and 47,061 mutated rows of the 8.5.2 vectors with no verdict or fee disagreement (`DIFFERENTIAL.md` there, round 3) |
@@ -104,10 +103,10 @@ elsewhere they use the prototype's model of today's script rules.
 - Every vector is checked against the prototype's model of today's script rules, and selected
   transaction types (an E3 spend and challenge, an E5 theft of a legacy coin and its settlement,
   an E1 rescue, commitment transactions, and an unnamed escrow output) were also run on an
-  unmodified Bitcoin Core v32.1 node on regtest (revision 8.5.2, repeated on 17 December 2026). In every
+  unmodified Bitcoin Core v32.1 node on regtest (revision 8.6, on 31 December 2026, with the 8.6 Taproot
+  script-path steps; earlier for 8.5.2 and 8.4). In every
   case the new rules only tighten.
-- Not done: an implementation of Phase 4 in Bitcoin Core, the official real-node check for revision 8.6
-  (its steps have passed only a trial run on a source build),
+- Not done: an implementation of Phase 4 in Bitcoin Core,
   relay and package-relay policy, and
   review by people. That last one is
   the point of publishing.
