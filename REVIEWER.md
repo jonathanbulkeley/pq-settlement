@@ -9,10 +9,11 @@ review, not a proposal ready for deployment.
 
 1. `SPEC_ES.md`: the settlement rules (classes E0 to E5, the trigger, escrow and challenge) and
    why they are shaped this way. About 20 minutes.
-2. `ES8.md`: the byte-level rules (revision 8.5, draft). §2 explains why all evidence sits in a
+2. `docs/THREAT_MODEL.md`: what the rules are designed to handle and what remains.
+3. `ES8.md`: the byte-level rules (revision 8.5.2 with the 8.6 draft). §2 explains why all evidence sits in a
    separate post-quantum "carrier" input; §3 and §9 cover the commitment leaf and output
    matching, which is where the attacks found so far lived.
-3. `VECTORS.md`: what a second implementation must reproduce.
+4. `VECTORS.md`: what a second implementation must reproduce.
 
 ## How to check the claims
 
@@ -48,7 +49,9 @@ review, not a proposal ready for deployment.
   unmodified Bitcoin Core v32.1 node on regtest (`realnode_results.json`). The new rules only
   tighten.
 - The prototype reproduces the official BIP143 vector, all seven BIP341 key-path vectors and all
-  500 legacy sighash vectors in Bitcoin Core's `sighash.json`.
+  500 legacy sighash vectors in Bitcoin Core's `sighash.json`, and, for revision 8.6, every Taproot
+  case in Core's `script_assets_test.json` and the P2TR and P2WSH cases of the `OP_CHECKSHRINCS`
+  reference vectors.
 - Two attacks found during review are closed and pinned by vectors (`must_reproduce`): a forged
   carrier prevout that turned an owner's destination into fee (revision 7), and an ambiguity over
   where an escrow-shaped output may be created (revision 8.3). A third flaw, a spender challenging
@@ -57,18 +60,24 @@ review, not a proposal ready for deployment.
 - A second implementation in Go, written from `ES8.md` and `VECTORS.md` alone, reproduced every
   revision 8.4 vector. Updated from the 8.5.2 text, it reproduces every 8.5.2 vector, with no
   verdict or fee disagreement on 47,061 mutated rows (round 3); that version, and the record of
-  its author's later exposure to prototype code, are on `draft/per-pair-e1`. On about 56,000 mutated transactions over two rounds, the two implementations agree on
-  every valid/invalid outcome and every fee (`DIFFERENTIAL.md`).
+  its author's later exposure to prototype code, are on `draft/per-pair-e1`. On about 56,000 mutated transactions over rounds 1 and 2, the two implementations agreed on
+  every valid/invalid outcome and every fee. For revision 8.6 the Go implementation was updated again,
+  in a new session that never saw the prototype. It reproduces all 170 attempts, agrees on every
+  outcome and fee in 96,390 mutated rows (round 4), and its P2WSH differential found one prototype
+  bug, now fixed (round 5; `DIFFERENTIAL.md`).
 
 ## What has not been shown
 
 - **No Bitcoin Core implementation.** Both implementations are models outside Core.
 - **No person has reviewed the second implementation.** It was written by a separate AI model
   working only from the specification; its value is that it did not see the prototype.
-- **Not covered:** Taproot script-path spends, segwit v0 sighash modes other than SIGHASH_ALL,
-  the E2 (PACT) class, relay policy and package relay for carriers, and miner incentives.
+- **Not covered:** segwit v0 sighash modes other than SIGHASH_ALL, the E2 (PACT) class, a real
+  post-quantum carrier in place of the stand-in, relay policy and package relay for carriers, and
+  miner incentives. The real-node check has not been repeated for revision 8.6.
 - **Deployment gate:** the design needs the future post-quantum output type to provide an
   unsigned witness slot for the carrier (`ES8.md` §14). That is a dependency on other work.
+  Waystone's draft BIPs of 30 December 2026 appear to allow one through a carrier leaf that drops
+  the bundle, but the carrier interface is not resolved (`docs/WAYSCRIPT_CARRIER.md`).
 
 ## Questions most worth a reviewer's time
 

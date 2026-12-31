@@ -76,7 +76,7 @@ says why. They are kept as a record and are not evidence about the current desig
 
 | Item | Authoritative version |
 |---|---|
-| Settlement rules | `SPEC_ES.md`, revision 8.5 (draft) |
+| Settlement rules | `SPEC_ES.md`, the rules of revision 8.5.2 with the 8.6 draft |
 | Byte-level rules | `ES8.md`, revision 8.5.2 (draft; both stated freeze conditions met on 17 December 2026), extended by revision 8.6 (draft, 30 December 2026: Taproot script-path execution and the SHRINCS predicate). The 8.6 extension has an independent Go implementation, but still awaits the repeat real-node check and human review |
 | Vectors | `es8_vectors.json`, labelled 8.6 (draft), SHA-256 `4e084296493ee4f582b530dc43b8cddbf1058a2cdc6823cd2382ca1d8efc774f`, md5 `bcdabd13ed35c0e73a62e42501b72028` (58 scenarios, 170 attempts; the 43 of md5 `1db79458724a1ca11e62a996bd886ce5` unchanged, 15 Taproot script-path scenarios added) |
 | Prototype | `es8.py` and `model_es.py`: 379 tests, 105 and 33 rule mutations caught |
@@ -98,8 +98,8 @@ elsewhere they use the prototype's model of today's script rules.
   agree again on every 8.5.2 vector and on every outcome and fee in round 3.
 - For revision 8.5, an outside reviewer reproduced the tests, the vector replay and the vector
   file when the suite had 230 tests. With the 8.6 draft the Python model and prototype pass 379
-  tests, and the whole repository 444 with the scenario model's 65
-  (`docs/verification/2026-12-30-rev8.6/`).
+  tests, and the whole repository 444 with the scenario model's 65. The run records for 30
+  December 2026 are in `docs/verification/`, dated by the state they record.
 - Every vector is checked against the prototype's model of today's script rules, and selected
   transaction types (an E3 spend and challenge, an E5 theft of a legacy coin and its settlement,
   an E1 rescue, commitment transactions, and an unnamed escrow output) were also run on an

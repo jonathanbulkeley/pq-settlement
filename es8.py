@@ -1,4 +1,4 @@
-"""ES8 byte-level prototype, revision 6: real serialized transactions for evidence-graded
+"""ES8 byte-level prototype (revision 8.6, draft; first written for revision 6): real serialized transactions for evidence-graded
 settlement, with the evidence carried in a carrier (post-quantum) input so that every block
 stays valid under the rules of nodes that have not upgraded.
 

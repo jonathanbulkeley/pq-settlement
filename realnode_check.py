@@ -1,5 +1,5 @@
-"""Real-node check: do unmodified Bitcoin Core nodes accept blocks containing the ES8 revision 7
-transactions?
+"""Real-node check: do unmodified Bitcoin Core nodes accept blocks containing ES8 transactions?
+Written for revision 7; later revisions add steps, and the last run was for revision 8.5.2.
 
 (Revision 8.4 adds step 6: an unnamed escrow-form output, which the new rules reject
 and an unmodified node accepts. Revision 8.5: Alice's E3 challenge pays a 0x13 re-escrow with

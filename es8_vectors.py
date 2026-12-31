@@ -1,4 +1,4 @@
-"""Generate the ES8 revision 8.4 test vectors (es8_vectors.json) from fixed keys.
+"""Generate the ES8 test vectors (es8_vectors.json, revision 8.6 draft) from fixed keys.
 
 Every validity result is a step in a replayable scenario: a set of funded coins, then a sequence
 of blocks, reorgs and attempted transactions. A second implementation replays each scenario from

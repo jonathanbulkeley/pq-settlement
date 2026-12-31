@@ -1,4 +1,4 @@
-# Model and ES8 prototype: files and expected results (revision 8.5.2)
+# Model and ES8 prototype: files and expected results (revision 8.6, draft)
 
 The normative texts are `ES8.md` (byte level) and `SPEC_ES.md` (settlement rules). Everything else is
 an implementation of them; where the code and the texts disagree, that is a bug to report.
@@ -23,9 +23,9 @@ Expected results for revision 8.6 (draft, 30 December 2026), with either backend
 | Check | Result |
 |---|---|
 | `test_model_es.py` | 102 passed |
-| `test_es8.py` | 267 passed |
+| `test_es8.py` | 277 passed |
 | `mutate_es.py` | 33/33 killed |
-| `mutate_es8.py` | 104/104 killed |
+| `mutate_es8.py` | 105/105 killed |
 | `replay_vectors.py` | 58 scenarios, 170 attempts, 0 mismatches |
 | `es8_vectors.json` md5 | bcdabd13ed35c0e73a62e42501b72028 (revision 8.6 draft: the 43 scenarios of md5 1db79458724a1ca11e62a996bd886ce5 unchanged, and 15 Taproot script-path scenarios added) |
 
@@ -45,10 +45,13 @@ from v32.1 are in `realnode_results.json`, from revision 8.5.2 (17 December 2026
 | `model_es.py`, `test_model_es.py`, `mutate_es.py` | Abstract model |
 | `es8.py`, `test_es8.py`, `mutate_es8.py` | Serialized-transaction prototype |
 | `REVIEWER.md` | Start here: what to read, how to check, what is and is not shown |
-| `DIFFERENTIAL.md`, `independent_go/` | Second implementation (Go, from the specification alone) and the differential test against it |
+| `DIFFERENTIAL.md`, `independent_go/` | Second implementation (Go, from the specification alone, revision 8.6) and the differential tests against it |
+| `diff_round.sh`, `diff_p2wsh.sh`, `diff_p2wsh.py`, `diff_p2wsh_harness.go.txt` | Differential rounds 4 and 5 against the Go implementation, each run in a scratch copy (`DIFFERENTIAL.md`) |
 | `diff_fuzz.py` | Differential corpus: mutated attempts judged by `es8.py`, for comparing another implementation (not part of the implementer kit) |
 | `secp.py` | secp256k1 backend selection and pure-Python fallback |
 | `es8_vectors.py`, `es8_vectors.json`, `replay_vectors.py`, `VECTORS.md` | Replayable vectors, their format and pass criteria; `must_reproduce` is mandatory for a second implementation |
 | `realnode_check.py`, `realnode_results.json` | Unmodified-node check |
 | `carrier_cost.py` | Carrier cost after the trigger: transaction sizes with SHRINCS carrier signatures (strawman open question 12) |
-| `vectors/` | External vectors: BIP341 wallet vectors, Bitcoin Core `sighash.json` |
+| `vectors/` | External vectors: BIP341 wallet vectors, Bitcoin Core `sighash.json`, the Taproot entries of Core's `script_assets_test.json`, and the `OP_CHECKSHRINCS` reference vectors with their expected reasons (`VECTORS.md`) |
+| `vendor/` | The pinned SHRINCS 0.2.0 reference implementation used for real SHRINCS signatures, with its provenance |
+| `docs/`, `model/` | Design notes, the threat model, verification records, and the scenario model with its studies |

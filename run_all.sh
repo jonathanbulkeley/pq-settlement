@@ -1,5 +1,5 @@
 #!/bin/sh
-# Reproduce every number in RESULTS.md from this folder. Python 3.10+; pytest.
+# Reproduce the prototype's test, vector and mutation results (PROTOTYPE.md) from this folder. Python 3.10+; pytest.
 # secp.py is a pure-Python fallback, so no other package is needed (requirements.txt is optional).
 set -u
 echo "== tests";                 python3 -m pytest -q -p no:cacheprovider | tail -1
