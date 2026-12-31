@@ -45,7 +45,7 @@ Revision 8.6 (draft, 30 December 2026) is a proposed extension, not yet frozen. 
 
 ES8 activation and the on-chain trigger are separate events. The SHRINCS opcode rules are assumed to be active from ES8 activation, while the trigger height T switches on only the settlement and evidence rules. That is what lets pre-trigger E1 rescues and E3 commitments rely on real post-quantum authorization of their carriers.
 
-For 8.6, the independent Go implementation has been updated from the specification in a session that never saw the prototype. It reproduces all 170 vector attempts, every Taproot entry of Bitcoin Core's `script_assets_test.json` and all 75 entries of the `OP_CHECKSHRINCS` reference vectors, and agrees with the prototype on every outcome and fee in 96,390 mutated rows. Its P2WSH differential found one prototype bug, now fixed. These results establish agreement between the two implementations and conformance with the stated reference vectors. They do not establish full consensus validation, because the revision 8.6 real-node check has not yet been repeated. Before 8.6 can be frozen, three things remain open: a repeat of the real-node check; human review of both implementations; and the readiness conditions in section 7 of the minimal-core note.
+For 8.6, the independent Go implementation has been updated from the specification in a session that never saw the prototype. It reproduces all 170 vector attempts, every Taproot entry of Bitcoin Core's `script_assets_test.json` and all 75 entries of the `OP_CHECKSHRINCS` reference vectors, and agrees with the prototype on every outcome and fee in 96,390 mutated rows. Its P2WSH differential found one prototype bug, now fixed. These results establish agreement between the two implementations and conformance with the stated reference vectors. They do not establish full consensus validation, because the revision 8.6 real-node check has not yet been repeated. Its five 8.6 steps are now in `realnode_check.py` and gave the expected verdicts in a trial run on Bitcoin Core v32.1 built from source (`docs/verification/2026-12-31-realnode-trial/`); the run that counts, against the official release tarball on a clean machine, is still to be done. Before 8.6 can be frozen, three things remain open: a repeat of the real-node check; human review of both implementations; and the readiness conditions in section 7 of the minimal-core note.
 
 ## Read in this order
 
@@ -67,7 +67,8 @@ says why. They are kept as a record and are not evidence about the current desig
     python3 -m pytest -q test_model_es.py test_es8.py      # 379 passed (444 for the whole repository,
                                                            #   with model/test_scenario_model.py)
     python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
-    python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (revision 8.5.2)
+    python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest (steps through revision 8.6;
+                                                           #   the official run on record is for 8.5.2)
     cd independent_go && go run . .                       # second implementation, revision 8.6: 962 checks, 170/170
     ./run_all.sh                                           # the Python tests and replay above, plus vector regeneration
                                                            #   and both mutation runs (much longer); not the Go or real-node runs
@@ -105,7 +106,8 @@ elsewhere they use the prototype's model of today's script rules.
   an E1 rescue, commitment transactions, and an unnamed escrow output) were also run on an
   unmodified Bitcoin Core v32.1 node on regtest (revision 8.5.2, repeated on 17 December 2026). In every
   case the new rules only tighten.
-- Not done: an implementation of Phase 4 in Bitcoin Core, the real-node check for revision 8.6,
+- Not done: an implementation of Phase 4 in Bitcoin Core, the official real-node check for revision 8.6
+  (its steps have passed only a trial run on a source build),
   relay and package-relay policy, and
   review by people. That last one is
   the point of publishing.

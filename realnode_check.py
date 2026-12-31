@@ -7,7 +7,10 @@ E's settlement height, which is then settled at that height; and step 7, an E5 e
 destination has escrow form (8.5.1), which the new rules reject and an unmodified node accepts.
 Revision 8.5.2 only refuses transactions (carrier signatures in a challenge, U signed
 SIGHASH_ALL in whole-transaction evidence); every accepted step here meets it, and its refusals
-are pinned by the vectors.)
+are pinned by the vectors. Revision 8.6 adds steps 1b, 1c and 8 to 11: P2TR script-path spends
+of SHRINCS leaves. An unmodified node treats the SHRINCS opcodes as OP_SUCCESS, so it accepts
+every such leaf; the steps show that the 8.6 rules accept a qualifying leaf without evidence,
+escrow a non-qualifying one, and only refuse what that node accepts.)
 
 Runs an unmodified Bitcoin Core v32.1 node (regtest) and, for each step of the scenario:
   1. builds the transaction with es8.py from real coins on that chain,
@@ -35,7 +38,8 @@ from es8 import (CLASS_E3, CLASS_E5, CLASS_R, EV_COMMIT, EV_NONE, EV_RESCUE, EV_
                  AnchorProof, Coin, Descriptor, Invalid, Node, Params, Tx, TxIn, TxOut, bundle,
                  challenge_payload, commit_leaf, e0_standin, e1_payload, e3_payload, e5_payload,
                  escrow_ev, merkle_branch, op_return, p2pkh, p2wpkh, sign_e0, sign_p2pkh,
-                 sign_p2wpkh, varbytes, EV_CHALLENGE)
+                 sign_p2wpkh, varbytes, EV_CHALLENGE, OP_CHECKSHRINCS, OP_CHECKSHRINCSVERIFY,
+                 p2tr_scripts, shrincs_key, shrincs_sig_size, sign_tapscript)
 
 ALICE = PrivateKey(bytes.fromhex("11" * 32))
 CAR_A, CAR_B = PrivateKey(bytes.fromhex("aa" * 32)), PrivateKey(bytes.fromhex("bb" * 32))
@@ -44,6 +48,16 @@ DEST_B = p2wpkh(PrivateKey(bytes.fromhex("33" * 32)).public_key.format())
 SPK = p2wpkh(ALICE.public_key.format())
 PKH = p2pkh(ALICE.public_key.format())
 RPCPORT = 18665
+
+# revision 8.6: P2TR outputs with one SHRINCS leaf, the same leaves as test_es8.py
+SH_INT = PrivateKey(bytes.fromhex("47" * 32))      # internal key of the P2TR outputs
+SH_KEY = PrivateKey(bytes.fromhex("58" * 32))      # seeds the owner's SHRINCS key
+PUSH_SK = b"\x30" + shrincs_key(SH_KEY)
+L1 = PUSH_SK + bytes([OP_CHECKSHRINCSVERIFY]) + b"\x51"             # qualifies: E0 after T
+L5 = PUSH_SK + bytes([OP_CHECKSHRINCS]) + b"\x75\x51"               # result dropped: elliptic-curve
+TR_L1, _, (CB_L1,) = p2tr_scripts(SH_INT, [L1])
+TR_L5, _, (CB_L5,) = p2tr_scripts(SH_INT, [L5])
+BAD_SHR = b"\xfe" + b"\x00" * (shrincs_sig_size(0xFE) - 1)            # right length, not a valid signature
 
 
 class RPC:
@@ -88,8 +102,9 @@ def main(bitcoind):
 
         # funding: one coinbase per script, then maturity
         scripts = [("U_e3", SPK), ("U_rescue", SPK), ("U_e5", PKH), ("U_dest", SPK)] + \
-                  [(f"carA{i}", e0_standin(CAR_A)) for i in range(4)] + \
-                  [(f"carB{i}", e0_standin(CAR_B)) for i in range(5)]
+                  [("tr_bad", TR_L1), ("tr_q", TR_L1), ("tr_nq", TR_L5), ("tr_nq2", TR_L5), ("tr_e1", TR_L5)] + \
+                  [(f"carA{i}", e0_standin(CAR_A)) for i in range(6)] + \
+                  [(f"carB{i}", e0_standin(CAR_B)) for i in range(6)]
         coins = {}
         for name, spk in scripts:
             bh = rpc("generatetodescriptor", 1, desc(rpc, spk))[0]
@@ -99,7 +114,7 @@ def main(bitcoind):
         rpc("generatetodescriptor", 100, desc(rpc, b"\x51"))
 
         tip = rpc("getblockcount")
-        p = Params(T=tip + 3, W=4, k=2)
+        p = Params(T=tip + 6, W=4, k=2)
         n = Node(p)
         for name, (op, amt, spk, h) in coins.items():
             n.utxos[op] = Coin(amt, spk, h)
@@ -187,6 +202,36 @@ def main(bitcoind):
         sign_e0(rescue, 1, CAR_A, [(ramt, rspk), (camt, cspk)])
         a_r = anchor(commit_leaf(rescue, [(ramt, rspk), (camt, cspk)], (1,)), car("carA1"))
 
+        def tr_spend(u, script, cb, stack, outs, extra=()):
+            """A script-path spend of coin u at input 0; stack: builders for the initial stack."""
+            uop, uamt, uspk, _ = car(u)
+            ins, prev = [TxIn(*uop)], [(uamt, uspk)]
+            for name in extra:
+                cop, camt, cspk, _ = car(name)
+                ins.append(TxIn(*cop))
+                prev.append((camt, cspk))
+            tx = Tx(ins, outs)
+            tx.vin[0].witness = [f(tx, prev) for f in stack] + [script, cb]
+            return tx, prev
+
+        def shr(script):
+            return lambda tx, prev: sign_tapscript(tx, 0, SH_KEY, prev, script, 0, shrincs=True)
+
+        # 1b. revision 8.6: a SHRINCS leaf with a well-formed but invalid signature, before T.
+        # The SHRINCS rules apply from activation, so the new rules reject it; an unmodified node
+        # reads the opcode as OP_SUCCESS and accepts it, so the rule only tightens.
+        uamt = car("tr_bad")[1]
+        tb, _ = tr_spend("tr_bad", L1, CB_L1, [lambda tx, prev: BAD_SHR], [TxOut(uamt - 1_000, DEST_B)])
+        mine("invalid SHRINCS signature in a P2TR leaf, before T (8.6)", [tb])
+
+        # 1c. revision 8.6: a pre-trigger rescue whose U is spent through a non-qualifying SHRINCS
+        # leaf, anchored before T; step 11 broadcasts it after T with its E1 bundle.
+        uamt, camt = car("tr_e1")[1], car("carA4")[1]
+        r6, prev6 = tr_spend("tr_e1", L5, CB_L5, [shr(L5)],
+                             [TxOut(uamt - 1_000, DEST_A), TxOut(camt - 300, e0_standin(CAR_A))], ["carA4"])
+        sign_e0(r6, 1, CAR_A, prev6)
+        a_r6 = anchor(commit_leaf(r6, prev6, (1,)), car("carA5"))
+
         # 2. reach the trigger, then commitments by Alice and Bob for U_e3
         while rpc("getblockcount") < p.T - 1:
             rpc("generatetodescriptor", 1, desc(rpc, b"\x51"))
@@ -264,6 +309,33 @@ def main(bitcoind):
         t7, _ = escrowing("U_dest", CLASS_E5, bad_dest, 0, "carB4")
         t7 = with_bundle(t7, [(0, EV_NONE, e5_payload(0, bad_dest))])
         mine("E5 escrow whose destination has escrow form (8.5.1)", [t7])
+
+        # 8. revision 8.6: a qualifying SHRINCS script-path spend after T is E0 and needs no evidence
+        uamt = car("tr_q")[1]
+        tq, _ = tr_spend("tr_q", L1, CB_L1, [shr(L1)], [TxOut(uamt - 1_000, DEST_A)])
+        mine("qualifying SHRINCS script-path spend after T, no evidence (8.6: E0)", [tq])
+
+        # 9. revision 8.6: a non-qualifying script-path spend after T is elliptic-curve. Without a
+        # bundle the new rules reject it; an unmodified node accepts it, so the rule only tightens.
+        uamt = car("tr_nq")[1]
+        tn, _ = tr_spend("tr_nq", L5, CB_L5, [lambda tx, prev: b""], [TxOut(uamt - 1_000, DEST_B)])
+        mine("non-qualifying script-path spend after T, no evidence (8.6)", [tn])
+
+        # 10. revision 8.6: the same kind of spend with an E5 bundle goes into escrow
+        uop, uamt, uspk, _ = car("tr_nq2")
+        camt, cspk = car("carB5")[1], car("carB5")[2]
+        d10 = Descriptor(uop[0], uop[1], uamt, uspk, CLASS_E5, DEST_B, 0)
+        t10, prev10 = tr_spend("tr_nq2", L5, CB_L5, [lambda tx, prev: b""],
+                               [TxOut(uamt, d10.spk()), TxOut(camt - 1_000, cspk)], ["carB5"])
+        sign_e0(t10, 1, CAR_B, prev10)
+        mine("non-qualifying script-path spend after T, E5 escrow (8.6)",
+             [with_bundle(t10, [(0, EV_NONE, e5_payload(0, DEST_B))])])
+
+        # 11. revision 8.6: the step 1c rescue after T. U in whole-transaction evidence must be spent
+        # through the key path (EV.U_SCRIPT_PATH), so the new rules reject it; an unmodified node
+        # accepts it, so the rule only tightens.
+        mine("pre-trigger rescue with a script-path U, after T (8.6)",
+             [with_bundle(r6, [(0, EV_RESCUE, e1_payload(a_r6, (1,)))])])
     finally:
         try:
             rpc("stop")

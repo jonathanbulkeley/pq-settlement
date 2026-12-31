@@ -23,7 +23,8 @@ review, not a proposal ready for deployment.
     python3 mutate_es8.py                                  # 105/105 rule mutations caught
     python3 replay_vectors.py                              # 58 scenarios, 170 attempts, 0 mismatches
     md5sum es8_vectors.json                                # bcdabd13ed35c0e73a62e42501b72028
-    python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest (revision 8.5.2)
+    python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest, steps through revision 8.6
+                                                           #   (official run on record: 8.5.2)
 
     cd independent_go && go test ./... && go run . .      # second implementation, revision 8.6: 962 checks, 170/170
     ./diff_round.sh && ./diff_p2wsh.sh                     # differential rounds 4 and 5 (DIFFERENTIAL.md)
@@ -73,7 +74,8 @@ review, not a proposal ready for deployment.
   working only from the specification; its value is that it did not see the prototype.
 - **Not covered:** segwit v0 sighash modes other than SIGHASH_ALL, the E2 (PACT) class, a real
   post-quantum carrier in place of the stand-in, relay policy and package relay for carriers, and
-  miner incentives. The real-node check has not been repeated for revision 8.6.
+  miner incentives. The real-node check has not been repeated for revision 8.6 against the official release; its
+  8.6 steps passed a trial run on a source build of v32.1 (`docs/verification/2026-12-31-realnode-trial/`).
 - **Deployment gate:** the design needs the future post-quantum output type to provide an
   unsigned witness slot for the carrier (`ES8.md` §14). That is a dependency on other work.
   Waystone's draft BIPs of 30 December 2026 appear to allow one through a carrier leaf that drops
