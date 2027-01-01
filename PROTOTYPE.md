@@ -46,7 +46,7 @@ v32.1.0 tarball).
 | `model_es.py`, `test_model_es.py`, `mutate_es.py` | Abstract model |
 | `es8.py`, `test_es8.py`, `mutate_es8.py` | Serialized-transaction prototype |
 | `REVIEWER.md` | Start here: what to read, how to check, what is and is not shown |
-| `DIFFERENTIAL.md`, `independent_go/` | Second implementation (Go, from the specification alone, revision 8.6) and the differential tests against it |
+| `DIFFERENTIAL.md`, `independent_go/` | Second implementation (Go, from the specification alone, revision 8.7) and the differential tests against it |
 | `diff_round.sh`, `diff_p2wsh.sh`, `diff_p2wsh.py`, `diff_p2wsh_harness.go.txt` | Differential rounds against the Go implementation (`diff_round.sh` was round 4 and, on the current vectors, is round 6; the P2WSH files are round 5), each run in a scratch copy (`DIFFERENTIAL.md`) |
 | `diff_fuzz.py` | Differential corpus: mutated attempts judged by `es8.py`, for comparing another implementation (not part of the implementer kit) |
 | `secp.py` | secp256k1 backend selection and pure-Python fallback |

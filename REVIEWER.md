@@ -10,7 +10,7 @@ review, not a proposal ready for deployment.
 1. `SPEC_ES.md`: the settlement rules (classes E0 to E5, the trigger, escrow and challenge) and
    why they are shaped this way. About 20 minutes.
 2. `docs/THREAT_MODEL.md`: what the rules are designed to handle and what remains.
-3. `ES8.md`: the byte-level rules (revision 8.5.2 with the 8.6 draft). §2 explains why all evidence sits in a
+3. `ES8.md`: the byte-level rules (revision 8.5.2 with the 8.6 and 8.7 drafts). §2 explains why all evidence sits in a
    separate post-quantum "carrier" input; §3 and §9 cover the commitment leaf and output
    matching, which is where the attacks found so far lived.
 4. `VECTORS.md`: what a second implementation must reproduce.
@@ -67,7 +67,9 @@ review, not a proposal ready for deployment.
   in a new session that never saw the prototype. It reproduces all 172
   attempts, agrees on every outcome and fee in 96,390 mutated rows before the d ≥ 1 change of
   31 December 2026 (round 4) and 97,524 after it (round 6), and its P2WSH differential found one
-  prototype bug, now fixed (round 5; `DIFFERENTIAL.md`).
+  prototype bug, now fixed (round 5; `DIFFERENTIAL.md`). On 1 January 2027, with the reason-coverage
+  vectors and then revision 8.7, it was updated twice more in new sessions and reproduces all 261
+  attempts, with no outcome or fee disagreement in 142,884 and 147,987 mutated rows (rounds 7 and 8).
 
 ## What has not been shown
 
