@@ -23,11 +23,11 @@ Expected results for revision 8.6 (draft, 30 December 2026), with either backend
 | Check | Result |
 |---|---|
 | `test_model_es.py` | 102 passed |
-| `test_es8.py` | 281 passed |
+| `test_es8.py` | 282 passed |
 | `mutate_es.py` | 33/33 killed |
-| `mutate_es8.py` | 107/107 killed |
-| `replay_vectors.py` | 59 scenarios, 172 attempts, 0 mismatches |
-| `es8_vectors.json` md5 | 606ddc2f84b0c9a93972bd789035aa07 (revision 8.6 draft: of the 43 scenarios of md5 1db79458724a1ca11e62a996bd886ce5, 42 unchanged and one with d moved from 0 to 1; 15 Taproot script-path scenarios and one canary-block scenario added) |
+| `mutate_es8.py` | 108/108 killed |
+| `replay_vectors.py` | 139 scenarios, 252 attempts, 0 mismatches |
+| `es8_vectors.json` md5 | aaf9a9e89c40bd7282fb2c8a900a04f4 (1 January 2027: 80 reason-coverage scenarios added to the 59 of md5 606ddc2f84b0c9a93972bd789035aa07, which are unchanged; that file, revision 8.6 draft: of the 43 scenarios of md5 1db79458724a1ca11e62a996bd886ce5, 42 unchanged and one with d moved from 0 to 1; 15 Taproot script-path scenarios and one canary-block scenario added) |
 
 Revision 8.4.5 (tag `v8.4.5`) gave 82, 105, 27/27, 51/51 and md5 b1d5ba385b671f9f9f9bff1ebab3081e.
 The abstract model represents a committed transaction as spending U alone; multi-input committed

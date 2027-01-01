@@ -58,7 +58,9 @@ reason differences are on scripts that break several rules.
 
 Round 6 repeats round 4 on the vectors after the canary offset change of 31 December 2026 (59 scenarios, 172 attempts, 13,932 rows per seed), with the Go implementation updated for that change in a new session that was not shown the prototype. Every outcome and fee agrees. Reason-only differences are as in round 4, and two rows give "anchor path too long" (`docs/verification/2026-12-31-go-d1/`).
 
-Reproduce rounds 4 to 6 (each works in a scratch copy and fails closed; `diff_round.sh` on the current vectors is round 6):
+Round 7 repeats round 4 on the vectors with the reason-coverage scenarios of 1 January 2027 (139 scenarios, 252 attempts, 20,412 rows per seed, 142,884 rows in all), with the Go implementation updated for them in a new session that was not shown the prototype. Every outcome and fee agrees. Reason-only differences are 138 to 162 per seed, all on mutants that break more than one rule, and two rows give "anchor path too long". Round 5's P2WSH differential was also repeated against the updated code, with no verdict disagreement (`docs/verification/2027-01-01-reason-coverage/`).
+
+Reproduce rounds 4 to 7 (each works in a scratch copy and fails closed; `diff_round.sh` on the current vectors is round 7):
 
     ./diff_round.sh      # round 4: 7 seeds, verdict and fee must agree
     ./diff_p2wsh.sh      # round 5: 2 seeds, verdicts must agree

@@ -39,11 +39,12 @@ The note also records decisions that cannot be deferred. E2 (PACT) and the seed 
 
 ## Current status
 
-**The current rules are revision 8.6 (draft, 30 December 2026).** They are the byte-level rules of revision 8.5.2, extended with Taproot script-path execution and the execution-based SHRINCS predicate decided in the minimal-core note. The state on 31 December 2026 is as follows.
+**The current rules are revision 8.6 (draft, 30 December 2026).** They are the byte-level rules of revision 8.5.2, extended with Taproot script-path execution and the execution-based SHRINCS predicate decided in the minimal-core note. The state on 1 January 2027 is as follows.
 
-- The Python prototype implements 8.6 with real SHRINCS 0.2.0 signatures. It passes 383 tests (448 for the whole repository), the mutation runs catch all 107 rule mutations of the prototype and all 33 of the model, and it reproduces the BIP341 script-path vectors, every Taproot case in Bitcoin Core's `script_assets_test.json` and the P2TR and P2WSH cases of the `OP_CHECKSHRINCS` reference implementation's vectors.
-- An independent Go implementation, updated from the specification in a session that never saw the prototype, reproduces all 172 attempts in the 59 vector scenarios, the same Core and `OP_CHECKSHRINCS` cases, and agrees with the prototype on every outcome and fee in 96,390 mutated rows of the vectors before the canary change below and 97,524 after it. A P2WSH differential between the two found one prototype bug, now fixed.
+- The Python prototype implements 8.6 with real SHRINCS 0.2.0 signatures. It passes 384 tests (449 for the whole repository), the mutation runs catch all 108 rule mutations of the prototype and all 33 of the model, and it reproduces the BIP341 script-path vectors, every Taproot case in Bitcoin Core's `script_assets_test.json` and the P2TR and P2WSH cases of the `OP_CHECKSHRINCS` reference implementation's vectors.
+- An independent Go implementation, updated from the specification in a session that never saw the prototype, reproduces all 252 attempts in the 139 vector scenarios, the same Core and `OP_CHECKSHRINCS` cases, and agrees with the prototype on every outcome and fee in 96,390 mutated rows of the vectors before the canary change below, 97,524 after it and 142,884 on the reason-coverage vectors. A P2WSH differential between the two found one prototype bug, now fixed.
 - On 31 December 2026 a canary-derived trigger was made to need d ≥ 1, so the canary block itself is before the trigger and a plain sweep of a canary bounty is valid in it (`ES8.md` §7, §15). One vector scenario changes only its d, and one is added. The Go implementation was updated for the change in a new session that was not shown the prototype, and reproduces both (`docs/verification/2026-12-31-go-d1/`).
+- On 1 January 2027 the vectors were extended so that every §17 reason that can be broken alone is named by a single-violation attempt: 80 `reason_*` scenarios were added and the 59 existing ones are unchanged (139 scenarios, 252 attempts; `VECTORS.md`, "Reason coverage"). Unchanged, the Go implementation matched every outcome and fee on the new vectors and differed on three reasons, all on its side: it stored W in 32 bits, so W = 2³² became 0; it appended the opcode to `SIG.P2WSH_BAD_OPCODE`; and it reported a key-path `SIGHASH_SINGLE` without a matching output as an invalid hash type. Its first run also showed that the prototype's pre-fork check accepted a transaction spending one outpoint twice, which Bitcoin rejects; that is fixed (`ES8.md` §18). The Go implementation was then updated in a new session that was not shown the prototype and reproduces all 252 attempts, and in differential round 7 (142,884 mutated rows) it agrees with the prototype on every outcome and fee (`docs/verification/2027-01-01-reason-coverage/`).
 - The real-node check was run for 8.6 against the official Bitcoin Core v32.1.0 release tarball, checked against its `SHA256SUMS`, with five new steps for P2TR SHRINCS leaves, and every step gave the expected verdict (`docs/verification/2026-12-31-realnode/`).
 
 These results establish agreement between the two implementations, conformance with the stated reference vectors and, for the tested transaction kinds, that the rules only tighten. They do not establish full consensus validation. **Two things remain open before 8.6 can be frozen.** They are human review of both implementations, and the readiness conditions in section 7 of the minimal-core note.
@@ -69,11 +70,11 @@ says why. They are kept as a record and are not evidence about the current desig
 ## Reproduce the checks
 
     pip install pytest
-    python3 -m pytest -q test_model_es.py test_es8.py      # 383 passed (448 for the whole repository,
+    python3 -m pytest -q test_model_es.py test_es8.py      # 384 passed (449 for the whole repository,
                                                            #   with model/test_scenario_model.py)
-    python3 replay_vectors.py                              # 59 scenarios, 172 attempts, 0 mismatches
+    python3 replay_vectors.py                              # 139 scenarios, 252 attempts, 0 mismatches
     python3 realnode_check.py /path/to/unmodified/bitcoind # unmodified Core v32.1, regtest, steps through revision 8.6
-    cd independent_go && go run . .                       # second implementation, revision 8.6: 968 checks, 172/172
+    cd independent_go && go run . .                       # second implementation, revision 8.6: 1,194 checks, 252/252
     ./run_all.sh                                           # the Python tests and replay above, plus vector regeneration
                                                            #   and both mutation runs (much longer); not the Go or real-node runs
 
@@ -83,9 +84,9 @@ says why. They are kept as a record and are not evidence about the current desig
 |---|---|
 | Settlement rules | `SPEC_ES.md`, the rules of revision 8.5.2 with the 8.6 draft |
 | Byte-level rules | `ES8.md`, revision 8.5.2 (draft; both stated freeze conditions met on 17 December 2026), extended by revision 8.6 (draft, 30 December 2026: Taproot script-path execution and the SHRINCS predicate). The 8.6 extension has an independent Go implementation, has passed the real-node check against the official v32.1.0 release (31 December 2026), and still awaits human review |
-| Vectors | `es8_vectors.json`, labelled 8.6 (draft), SHA-256 `05a337c5d6da332f639fe469a1523d1ad88d41d82aa2d7d6196ff440ce46bc41`, md5 `606ddc2f84b0c9a93972bd789035aa07` (59 scenarios, 172 attempts; of the 43 of md5 `1db79458724a1ca11e62a996bd886ce5`, 42 unchanged and one with d moved from 0 to 1; 15 Taproot script-path scenarios and one canary-block scenario added) |
-| Prototype | `es8.py` and `model_es.py`: 383 tests, 107 and 33 rule mutations caught |
-| Second implementation | `independent_go/`, revision 8.6 with the d ≥ 1 rule: 172/172 scenario attempts (968 checks, 0 failures), Core's `script_assets_test.json` 1,119/1,119 and 359/359, `OP_CHECKSHRINCS` reference vectors 75/75 with reasons, per-pair draft vectors 37/37; 96,390 mutated rows before the d ≥ 1 change and 97,524 after it with no outcome or fee disagreement, and a P2WSH differential of 49,750 scripts that found one prototype bug, now fixed (`DIFFERENTIAL.md`, rounds 4 to 6). Earlier versions are recorded there: revision 8.4 at tag `v8.4.5`, and revision 8.5.2 on `draft/per-pair-e1` at commit `fc36759` |
+| Vectors | `es8_vectors.json`, labelled 8.6 (draft), SHA-256 `a9d3436dbd19b6c86694f0ecd94be8240747f8433ded31fa5d4ede8f1cac6965`, md5 `aaf9a9e89c40bd7282fb2c8a900a04f4` (139 scenarios, 252 attempts: the 59 of md5 `606ddc2f84b0c9a93972bd789035aa07` unchanged and 80 reason-coverage scenarios added on 1 January 2027; that file, in turn: of the 43 of md5 `1db79458724a1ca11e62a996bd886ce5`, 42 unchanged and one with d moved from 0 to 1; 15 Taproot script-path scenarios and one canary-block scenario added) |
+| Prototype | `es8.py` and `model_es.py`: 384 tests, 108 and 33 rule mutations caught |
+| Second implementation | `independent_go/`, revision 8.6 with the d ≥ 1 rule and the reason-coverage vectors: 252/252 scenario attempts (1,194 checks, 0 failures), Core's `script_assets_test.json` 1,119/1,119 and 359/359, `OP_CHECKSHRINCS` reference vectors 75/75 with reasons, per-pair draft vectors 37/37; 96,390 mutated rows before the d ≥ 1 change and 97,524 after it, and 142,884 on the reason-coverage vectors, with no outcome or fee disagreement, and a P2WSH differential of 49,750 scripts that found one prototype bug, now fixed (`DIFFERENTIAL.md`, rounds 4 to 7). Earlier versions are recorded there: revision 8.4 at tag `v8.4.5`, and revision 8.5.2 on `draft/per-pair-e1` at commit `fc36759` |
 | Historical, superseded | `docs/FEASIBILITY.md`, `docs/history/SETTLEMENT_DRAFT.md`, `baseline_core/` |
 
 The tests cover the classes E1, E3 and E5 on P2WPKH, P2WSH, Taproot key-path and script-path,
@@ -102,8 +103,8 @@ elsewhere they use the prototype's model of today's script rules.
   Go implementation was then updated from the 8.5.2 text (on `draft/per-pair-e1`), and the two
   agree again on every 8.5.2 vector and on every outcome and fee in round 3.
 - For revision 8.5, an outside reviewer reproduced the tests, the vector replay and the vector
-  file when the suite had 230 tests. With the 8.6 draft the Python model and prototype pass 383
-  tests, and the whole repository 448 with the scenario model's 65. The run records for 30
+  file when the suite had 230 tests. With the 8.6 draft the Python model and prototype pass 384
+  tests, and the whole repository 449 with the scenario model's 65. The run records for 30
   December 2026 are in `docs/verification/`, dated by the state they record.
 - Every vector is checked against the prototype's model of today's script rules, and selected
   transaction types (an E3 spend and challenge, an E5 theft of a legacy coin and its settlement,

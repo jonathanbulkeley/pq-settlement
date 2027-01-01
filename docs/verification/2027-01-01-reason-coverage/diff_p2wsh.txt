@@ -1,0 +1,3 @@
+seed 1: compared 19886, verdict disagreements 0
+seed 2: compared 29864, verdict disagreements 0
+all seeds passed

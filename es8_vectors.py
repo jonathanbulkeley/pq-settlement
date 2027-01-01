@@ -839,6 +839,503 @@ def scenarios():
     return S, walk, walk85, forged_steps, collision_steps
 
 
+def reason_scenarios():
+    """Reason coverage (1 January 2027): one scenario per §17 reason that no earlier vector named,
+    each ending in a single-violation attempt built to break only that rule. The generator checks
+    that the prototype names the intended reason, so a change of reason fails generation."""
+    from es8 import (CLASS_E3, CLASS_R, EV_CHALLENGE, EV_SETTLE, AnchorProof, Descriptor, challenge_payload,
+                     e3_payload, escrow_ev, parse_tx, sign_e0)
+    S = []
+
+    def case(name, note, reason, label, coins=None, p=None):
+        def wrap(build):
+            ch = T.chain(**({"coins": coins} if coins else {}), **({"p": p} if p else {}))
+            r = Rec("reason_" + name, ch, note)
+            tx = build(ch)
+            assert not r.attempt(label, tx, single=True), name
+            got = r.steps[-1]["reason"]
+            assert got == reason, (name, got)
+            S.append(r.out)
+            return build
+        return wrap
+
+    @case("tx_duplicate_input", "a transaction spending one carrier coin twice, before the trigger",
+          "TX.DUPLICATE_INPUT", "carrier coin spent twice in one transaction")
+    def _(ch):
+        ch.mine_to(10)
+        c = T.CARS.next(T.CAR_A)
+        tx = Tx([TxIn(*c), TxIn(*c)], [TxOut(T.CAR_AMT - 500, T.DEST_A)])
+        coins = [(T.CAR_AMT, e0_standin(T.CAR_A))] * 2
+        sign_e0(tx, 0, T.CAR_A, coins)
+        sign_e0(tx, 1, T.CAR_A, coins)
+        return tx
+
+    def rescue_after_t(ch, mutate_anchor):
+        ch.mine_to(10)
+        tx, a = T.rescue(ch)
+        ch.mine_to(T.P.T - 1)
+        return T.with_bundle(tx, [(0, EV_RESCUE, e1_payload(mutate_anchor(a), T.dchange(tx)))])
+
+    @case("anchor_witness", "an E1 rescue whose anchor proof gives the commitment transaction with a witness; "
+          "its txid is unchanged", "ANCHOR.WITNESS", "rescue whose commitment transaction carries a witness")
+    def _(ch):
+        def w(a):
+            ctx = parse_tx(a.commit_tx)
+            ctx.vin[0].witness = [b"\x01"]
+            return replace(a, commit_tx=ctx.ser(witness=True))
+        return rescue_after_t(ch, w)
+
+    @case("class_e3_before_t", "an E3 commitment anchored below T, spent directly after T as E3",
+          "CLASS.E3_BEFORE_T", "direct E3 spend whose commitment is anchored before the trigger")
+    def _(ch):
+        ch.mine_to(T.P.T - 10)
+        tx, d, a = T.commit_e3(ch, bound=T.P.T + 5)          # anchored at T - 9, bound T + 5
+        ch.mine_to(T.P.T + 5 + T.P.k)
+        return T.e3_spend(tx, d, a)
+
+    def funded_escrow(d):
+        return ((T.U, T.AMT, T.SPK), ((b"\x0e" * 32, 0), T.AMT, d.spk()))
+
+    d_cls = Descriptor(T.U[0], T.U[1], T.AMT, T.SPK, 0x07, T.DEST_B, 0)
+
+    @case("desc_class", "an escrow-form coin existing before activation whose program is the hash of a "
+          "descriptor with the unknown class 0x07, settled with that descriptor",
+          "DESC.CLASS", "settlement with a class 0x07 descriptor", coins=funded_escrow(d_cls))
+    def _(ch):
+        ch.mine_to(T.P.T + T.P.W)
+        return Tx([TxIn(b"\x0e" * 32, 0, witness=[escrow_ev(EV_SETTLE, varbytes(d_cls.ser()))])],
+                  [TxOut(T.AMT, T.DEST_B)])
+
+    d_r0 = Descriptor(T.U[0], T.U[1], T.AMT, T.SPK, CLASS_R, T.DEST_B, 0, 150)
+
+    @case("desc_e13_bound", "an escrow-form coin existing before activation whose program is the hash of a "
+          "0x13 descriptor with bound 0, settled with that descriptor",
+          "DESC.E13_BOUND", "settlement with a 0x13 descriptor that declares no bound", coins=funded_escrow(d_r0))
+    def _(ch):
+        ch.mine_to(150)
+        return Tx([TxIn(b"\x0e" * 32, 0, witness=[escrow_ev(EV_SETTLE, varbytes(d_r0.ser()))])],
+                  [TxOut(T.AMT, T.DEST_B)])
+
+    def settled(ch):
+        ch.mine_to(T.P.T - 1)
+        t, d = T.e5_theft(ch)
+        ch.mine([t])
+        ch.mine_to(ch.h + T.P.W - 1)
+        return t, d
+
+    @case("escrow_witness", "a settlement at its settlement height whose escrow witness has a second item",
+          "ESCROW.WITNESS", "settlement with two witness items")
+    def _(ch):
+        t, d = settled(ch)
+        st = T.settle(t, d)
+        st.vin[0].witness.append(b"\x00")
+        return st
+
+    @case("ev_escrow_version", "a settlement at its settlement height whose evidence version byte is 0x02",
+          "EV.ESCROW_VERSION", "settlement evidence with an unknown version")
+    def _(ch):
+        t, d = settled(ch)
+        st = T.settle(t, d)
+        w = bytearray(st.vin[0].witness[0]); w[4] = 0x02
+        st.vin[0].witness = [bytes(w)]
+        return st
+
+    @case("escrow_descriptor", "a settlement at its settlement height with a descriptor whose amount is one "
+          "satoshi less", "ESCROW.DESCRIPTOR", "settlement with a descriptor amount that differs from E's")
+    def _(ch):
+        t, d = settled(ch)
+        return T.settle(t, replace(d, amount=T.AMT - 1))
+
+    @case("alloc_escrow_output_mismatch", "an E5 spend whose escrow output holds 500 less than U",
+          "ALLOC.ESCROW_OUTPUT_MISMATCH", "E5 spend whose escrow output value differs from U's amount")
+    def _(ch):
+        ch.mine_to(T.P.T - 1)
+        d = Descriptor(T.U[0], 0, T.AMT, T.SPK, T.CLASS_E5, T.DEST_B, 0)
+        c = T.CARS.next(T.CAR_B)
+        tx = Tx([TxIn(*T.U), TxIn(*c)], [TxOut(T.AMT - 500, d.spk()), TxOut(T.CAR_AMT, e0_standin(T.CAR_B))])
+        T.sign_all(tx, [(T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_B))], {0: T.ALICE}, T.CAR_B)
+        return T.with_bundle(tx, [(0, EV_NONE, e5_payload(0, T.DEST_B))])
+
+    @case("alloc_reescrow_height_range", "W = 2^32, so an E5 escrow's settlement height does not fit in 32 bits; "
+          "an E3 challenge cannot form its 0x13 re-escrow", "ALLOC.REESCROW_HEIGHT_RANGE",
+          "E3 challenge of an escrow whose settlement height exceeds 32 bits", p=replace(T.P, W=2 ** 32))
+    def _(ch):
+        ch.mine_to(T.P.T - 1)
+        tx_b, d_b, a_b = T.commit_e3(ch, dest=T.DEST_B, car_key=T.CAR_B)
+        ch.mine_to(d_b.commit_h + T.P.k + 1)
+        t, d = T.e5_theft(ch)
+        ch.mine([t])
+        rd = Descriptor(d.txid, d.vout, d.amount, d.prev_spk, CLASS_R, d_b.dest_spk, d_b.commit_h, 0xFFFFFFFF)
+        return T.challenge(t, d, tx_b, d_b, a_b, [TxOut(T.AMT, rd.spk())], T.CAR_B)
+
+    def e5_escrow_with_e3(ch, **kw):
+        """An E3 commitment for U anchored at T (bound T), then an E5 theft k blocks later."""
+        ch.mine_to(T.P.T - 1)
+        tx_a, d_a, a_a = T.commit_e3(ch, **kw)
+        ch.mine_to(d_a.commit_h + T.P.k)
+        t, d = T.e5_theft(ch)
+        ch.mine([t])
+        return tx_a, d_a, a_a, t, d
+
+    @case("chal_e1_escrow", "E3-form evidence (an escrow output and its descriptor) anchored before the trigger, "
+          "presented in a challenge, where it is read as E1", "CHAL.E1_ESCROW",
+          "challenge with pre-trigger evidence containing an escrow output")
+    def _(ch):
+        ch.mine_to(T.P.T - 10)
+        tx_a, d_a, a_a = T.commit_e3(ch, bound=T.P.T - 9)
+        ch.mine_to(T.P.T)
+        t, d = T.e5_theft(ch)
+        ch.mine([t])
+        return T.challenge(t, d, tx_a, d_a, a_a, [T.reesc(ch, t, d, d_a)[0]], T.CAR_A)
+
+    @case("chal_e3_above_bound", "an E3 commitment declaring bound T, anchored at T + 1, challenging a later E5 "
+          "escrow", "CHAL.E3_ABOVE_BOUND", "challenge whose E3 evidence is anchored above its declared bound")
+    def _(ch):
+        ch.mine_to(T.P.T - 1)
+        tx_a, d_a = T.escrowing(T.U, CLASS_E3, T.DEST_A, T.P.T, car_key=T.CAR_A)
+        ch.mine()
+        a_a = ch.anchor([T.leaf(tx_a)])[0]                  # at T + 1
+        ch.mine_to(T.P.T + 1 + T.P.k)
+        t, d = T.e5_theft(ch)
+        ch.mine([t])
+        return T.challenge(t, d, tx_a, d_a, a_a, [T.reesc(ch, t, d, d_a)[0]], T.CAR_A)
+
+    @case("chal_e3_descriptor", "an E3 challenge whose supplied descriptor CD names another destination, so it "
+          "does not hash to the committed escrow output", "CHAL.E3_DESCRIPTOR",
+          "E3 challenge with a descriptor that does not match the committed escrow output")
+    def _(ch):
+        tx_a, d_a, a_a, t, d = e5_escrow_with_e3(ch)
+        return T.challenge(t, d, tx_a, replace(d_a, dest_spk=T.DEST_B), a_a, [T.reesc(ch, t, d, d_a)[0]], T.CAR_A)
+
+    @case("chal_e3_u_mismatch", "an anchored E3 commitment whose escrow descriptor declares U's amount plus one",
+          "CHAL.E3_U_MISMATCH", "E3 challenge whose committed descriptor does not name E's U")
+    def _(ch):
+        ch.mine_to(T.P.T - 1)
+        bad = Descriptor(T.U[0], T.U[1], T.AMT + 1, T.SPK, CLASS_E3, T.DEST_A, ch.h + 1)
+        c = T.CARS.next(T.CAR_A)
+        tx = Tx([TxIn(*T.U), TxIn(*c)], [TxOut(T.AMT, bad.spk()), TxOut(T.CAR_AMT - 500, e0_standin(T.CAR_A))])
+        T.sign_all(tx, [(T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_A))], {0: T.ALICE}, T.CAR_A)
+        a = ch.anchor([T.leaf(tx)])[0]
+        ch.mine_to(ch.h + T.P.k + 1)
+        t, d = T.e5_theft(ch)
+        ch.mine([t])
+        return T.challenge(t, d, tx, bad, a, [T.reesc(ch, t, d, bad)[0]], T.CAR_A)
+
+    @case("chal_has_bundle", "an E3 challenge whose committed transaction is given with its bundle",
+          "CHAL.HAS_BUNDLE", "E3 challenge with the bundle left in the committed transaction")
+    def _(ch):
+        tx_a, d_a, a_a, t, d = e5_escrow_with_e3(ch)
+        bad = tx_a.copy()
+        bad.vin[1].witness = [bad.vin[1].witness[0], bundle([(0, EV_NONE, e5_payload(0, T.DEST_A))])]
+        return T.challenge(t, d, bad, d_a, a_a, [T.reesc(ch, t, d, d_a)[0]], T.CAR_A)
+
+    @case("chal_other_ec_input", "a pre-trigger anchored transaction spending U and a second P2WPKH coin, presented "
+          "as E1 evidence", "CHAL.OTHER_EC_INPUT", "challenge whose committed transaction has a second "
+          "elliptic-curve input", coins=((T.U, T.AMT, T.SPK), (T.U2, T.AMT, T.SPK)))
+    def _(ch):
+        ch.mine_to(10)
+        two = Tx([TxIn(*T.U), TxIn(*T.U2)], [TxOut(2 * T.AMT - 1000, T.DEST_A)])
+        T.sign_p2wpkh(two, 0, T.ALICE, T.AMT)
+        T.sign_p2wpkh(two, 1, T.ALICE, T.AMT)
+        a = ch.anchor([T.leaf(two)])[0]
+        ch.mine_to(T.P.T - 1)
+        t, d = T.e5_theft(ch)
+        ch.mine([t])
+        w = escrow_ev(EV_CHALLENGE, challenge_payload(d, two, None, [(T.AMT, T.SPK)], a, T.dchange(two)))
+        return Tx([TxIn(t.txid, 0, witness=[w])], [TxOut(2 * T.AMT - 1000, T.DEST_A)])
+
+    @case("chal_spends_u", "an E3 commitment for another coin U2 presented against U's escrow",
+          "CHAL.SPENDS_U", "challenge whose committed transaction does not spend U",
+          coins=((T.U, T.AMT, T.SPK), (T.U2, T.AMT, T.SPK)))
+    def _(ch):
+        ch.mine_to(T.P.T - 1)
+        tx_w, d_w, a_w = T.commit_e3(ch, u=T.U2)
+        ch.mine_to(d_w.commit_h + T.P.k)
+        t, d = T.e5_theft(ch)
+        ch.mine([t])
+        return T.challenge(t, d, tx_w, d_w, a_w, [T.reesc(ch, t, d, d_w)[0]], T.CAR_A)
+
+    @case("class_e1_after_t", "a rescue anchored at T, spent directly as E1", "CLASS.E1_AFTER_T",
+          "direct E1 spend whose rescue is anchored at the trigger")
+    def _(ch):
+        ch.mine_to(T.P.T - 1)
+        tx, a = T.rescue(ch)
+        return T.with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, T.dchange(tx)))])
+
+    @case("class_same_escrow_output", "two E5 entries naming output 0", "CLASS.SAME_ESCROW_OUTPUT",
+          "two inputs naming the same escrow output", coins=((T.U, T.AMT, T.SPK), (T.U2, T.AMT, T.SPK)))
+    def _(ch):
+        ch.mine_to(T.P.T - 1)
+        d1 = Descriptor(T.U[0], 0, T.AMT, T.SPK, T.CLASS_E5, T.DEST_B, 0)
+        d2 = Descriptor(T.U2[0], 0, T.AMT, T.SPK, T.CLASS_E5, T.DEST_B, 0)
+        c = T.CARS.next(T.CAR_B)
+        tx = Tx([TxIn(*T.U), TxIn(*T.U2), TxIn(*c)],
+                [TxOut(T.AMT, d1.spk()), TxOut(T.AMT, d2.spk()), TxOut(T.CAR_AMT - 500, e0_standin(T.CAR_B))])
+        T.sign_all(tx, [(T.AMT, T.SPK), (T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_B))], {0: T.ALICE, 1: T.ALICE},
+                   T.CAR_B)
+        tx.vin[2].witness.append(bundle([(0, EV_NONE, e5_payload(0, T.DEST_B)), (1, EV_NONE, e5_payload(0, T.DEST_B))]))
+        return tx
+
+    def theft_bundle(mutate):
+        def build(ch):
+            ch.mine_to(T.P.T - 1)
+            t, _ = T.e5_theft(ch)
+            t.vin[1].witness[1] = mutate(t.vin[1].witness[1])
+            return t
+        return build
+
+    case("ev_bundle_version", "an E5 spend whose bundle version byte is 0x03", "EV.BUNDLE_VERSION",
+         "E5 spend with an unknown bundle version")(theft_bundle(lambda b: b[:4] + b"\x03" + b[5:]))
+    case("ev_kind", "an E5 spend whose one entry has evidence kind 0x7f", "EV.KIND",
+         "E5 spend with an unknown evidence kind")(theft_bundle(lambda b: b[:7] + b"\x7f" + b[8:]))
+
+    @case("ev_entry_coverage", "an E5 spend whose one entry names the carrier input, not U", "EV.ENTRY_COVERAGE",
+          "bundle entry naming the carrier instead of the elliptic-curve input")
+    def _(ch):
+        ch.mine_to(T.P.T - 1)
+        tx, _ = T.escrowing(T.U, T.CLASS_E5, T.DEST_B)
+        return T.with_bundle(tx, [(1, EV_NONE, e5_payload(0, T.DEST_B))])
+
+    @case("ev_entry_order", "two E5 entries in decreasing input order", "EV.ENTRY_ORDER",
+          "bundle entries in decreasing input order", coins=((T.U, T.AMT, T.SPK), (T.U2, T.AMT, T.SPK)))
+    def _(ch):
+        ch.mine_to(T.P.T - 1)
+        d1 = Descriptor(T.U[0], 0, T.AMT, T.SPK, T.CLASS_E5, T.DEST_B, 0)
+        d2 = Descriptor(T.U2[0], 0, T.AMT, T.SPK, T.CLASS_E5, T.DEST_B, 0)
+        c = T.CARS.next(T.CAR_B)
+        tx = Tx([TxIn(*T.U), TxIn(*T.U2), TxIn(*c)],
+                [TxOut(T.AMT, d1.spk()), TxOut(T.AMT, d2.spk()), TxOut(T.CAR_AMT - 500, e0_standin(T.CAR_B))])
+        T.sign_all(tx, [(T.AMT, T.SPK), (T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_B))], {0: T.ALICE, 1: T.ALICE},
+                   T.CAR_B)
+        tx.vin[2].witness.append(bundle([(1, EV_NONE, e5_payload(1, T.DEST_B)), (0, EV_NONE, e5_payload(0, T.DEST_B))]))
+        return tx
+
+    return S
+
+
+def sig_reason_scenarios():
+    """Reason coverage for the unchanged script rules (1 January 2027): each scenario funds one coin and
+    spends it before the trigger, at height 11, in a transaction whose only fault is the script or
+    signature named by the reason. Before T no evidence rule applies, so the script is the only rule broken."""
+    from es8 import (p2pk, p2pkh, p2wpkh, p2wsh, sign_e0, sign_p2pk, sign_p2pkh, sign_p2tr, sign_p2wpkh,
+                     sign_tapscript)
+    S, BAD = [], []
+    OUT = [TxOut(T.AMT - 500, T.DEST_A)]
+    KEYX = T.KS1X
+
+    def run_case(name, reason, label, spk, build):
+        ch = T.chain(coins=((T.UT, T.AMT, spk),))
+        r = Rec("reason_" + name, ch, label)
+        ch.mine_to(10)
+        tx = build()
+        ok = r.attempt(label, tx, single=True)
+        got = r.steps[-1].get("reason")
+        if ok or got != reason:
+            BAD.append((name, reason, got))
+        S.append(r.out)
+
+    # ---- P2WSH: witness = items + [script]
+    def wsh(name, reason, label, script, items, spk_script=None):
+        spk = p2wsh(spk_script if spk_script is not None else script)
+
+        def build():
+            tx = Tx([TxIn(*T.UT)], list(OUT))
+            tx.vin[0].witness = list(items) + ([script] if script is not None else [])
+            return tx
+        run_case("sig_p2wsh_" + name, reason, label, spk, build)
+
+    P520 = b"\x4d\x09\x02" + b"\x00" * 521                  # PUSHDATA2 of 521 bytes
+    C520 = b"\x4d\x08\x02" + b"\x00" * 520 + b"\x75"        # a 520-byte push, dropped
+    wsh("witness", "SIG.P2WSH_WITNESS", "P2WSH spend with an empty witness", None, [], spk_script=b"\x51")
+    wsh("script", "SIG.P2WSH_SCRIPT", "P2WSH witness script that does not hash to the program", b"\x52",
+        [], spk_script=b"\x51")
+    wsh("equalverify", "SIG.P2WSH_EQUALVERIFY", "P2WSH script 1 2 EQUALVERIFY 1", b"\x51\x52\x88\x51", [])
+    wsh("nulldummy", "SIG.P2WSH_NULLDUMMY", "P2WSH 0-of-0 CHECKMULTISIG with a dummy of 0x01", b"\x00\x00\xae",
+        [b"\x01"])
+    wsh("bad_opcode", "SIG.P2WSH_BAD_OPCODE", "P2WSH script executing 0xd2, undefined in witness v0", b"\xd2\x51", [])
+    wsh("if_argument", "SIG.P2WSH_IF_ARGUMENT", "P2WSH script IF 1 ENDIF on an empty stack", b"\x63\x51\x68", [])
+    wsh("unbalanced", "SIG.P2WSH_UNBALANCED_CONDITIONAL", "P2WSH script 1 IF 1 with no ENDIF", b"\x51\x63\x51", [])
+    wsh("push_past_end", "SIG.P2WSH_PUSH_PAST_END", "P2WSH script pushing 2 bytes with 1 left", b"\x51\x02\x01", [])
+    wsh("push_size", "SIG.P2WSH_PUSH_SIZE", "P2WSH script with a 521-byte push", P520 + b"\x75\x51", [])
+    wsh("disabled", "SIG.P2WSH_DISABLED_OPCODE", "P2WSH script with OP_CAT in an unexecuted branch",
+        b"\x00\x63\x7e\x68\x51", [])
+    wsh("op_count", "SIG.P2WSH_OP_COUNT", "P2WSH script with 202 counted opcodes",
+        b"\x51" + b"\x74\x75" * 101, [])
+    wsh("script_size", "SIG.P2WSH_SCRIPT_SIZE", "P2WSH script of 10,481 bytes", b"\x51" + C520 * 20, [])
+    wsh("underflow", "SIG.P2WSH_UNDERFLOW", "P2WSH script DROP 1 on an empty stack", b"\x75\x51", [])
+    wsh("stack_size", "SIG.P2WSH_STACK_SIZE", "P2WSH script OP_1 over 1,000 witness items", b"\x51",
+        [b""] * 1000)
+    wsh("num_size", "SIG.P2WSH_NUM_SIZE", "P2WSH CHECKMULTISIG whose key count is a 5-byte number",
+        b"\x05\x01\x00\x00\x00\x00\xae", [])
+    wsh("pubkey_count", "SIG.P2WSH_PUBKEY_COUNT", "P2WSH CHECKMULTISIG with a key count of 21", b"\x01\x15\xae", [])
+    wsh("sig_count", "SIG.P2WSH_SIG_COUNT", "P2WSH CHECKMULTISIG with 1 signature over 0 keys",
+        b"\x51\x00\xae", [])
+    wsh("item_size", "SIG.P2WSH_ITEM_SIZE", "P2WSH witness item of 521 bytes", b"\x75\x51", [b"\x00" * 521])
+    wsh("false", "SIG.P2WSH", "P2WSH script OP_0", b"\x00", [])
+
+    # ---- tapscript leaves (leaf version 0xc0): witness = items + [script, control block]
+    def tap(name, reason, label, script, items, cb_fn=None):
+        spk, tk, cb = T.sh_output(script)
+
+        def build():
+            tx = Tx([TxIn(*T.UT)], list(OUT))
+            coins = [(T.AMT, spk)]
+            tx.vin[0].witness = [f(tx, coins, script) if callable(f) else f for f in items] + \
+                [script, cb_fn(cb) if cb_fn else cb]
+            return tx
+        run_case("sig_tapscript_" + name, reason, label, spk, build)
+
+    KS = lambda tx, coins, script: sign_tapscript(tx, 0, T.KS1, coins, script)
+    tap("control", "SIG.TAPROOT_CONTROL", "tapscript spend whose control block is one byte short", b"\x51", [],
+        cb_fn=lambda cb: cb[:-1])
+    tap("decode", "SIG.TAPSCRIPT_DECODE", "tapscript 1 followed by a push past the end", b"\x51\x02\x01", [])
+    tap("size", "SIG.TAPSCRIPT_SIZE", "tapscript DROP 1 over a 521-byte initial stack element", b"\x75\x51",
+        [b"\x00" * 521])
+    tap("push_size", "SIG.TAPSCRIPT_PUSH_SIZE", "tapscript with a 521-byte push", P520 + b"\x75\x51", [])
+    tap("stack", "SIG.TAPSCRIPT_STACK", "tapscript OP_1 over 1,001 initial stack elements", b"\x51", [b""] * 1001)
+    tap("if_argument", "SIG.TAPSCRIPT_IF_ARGUMENT", "tapscript IF 1 ENDIF on an empty stack", b"\x63\x51\x68", [])
+    tap("minimalif", "SIG.TAPSCRIPT_MINIMALIF", "tapscript IF 1 ENDIF on the argument 0x02", b"\x63\x51\x68",
+        [b"\x02"])
+    tap("unbalanced", "SIG.TAPSCRIPT_UNBALANCED", "tapscript 1 IF 1 with no ENDIF", b"\x51\x63\x51", [])
+    tap("verify", "SIG.TAPSCRIPT_VERIFY", "tapscript 0 VERIFY 1", b"\x00\x69\x51", [])
+    tap("equalverify", "SIG.TAPSCRIPT_EQUALVERIFY", "tapscript 1 2 EQUALVERIFY 1", b"\x51\x52\x88\x51", [])
+    tap("underflow", "SIG.TAPSCRIPT_UNDERFLOW", "tapscript DROP 1 on an empty stack", b"\x75\x51", [])
+    tap("false", "SIG.TAPSCRIPT", "tapscript OP_0", b"\x00", [])
+    tap("empty_key", "SIG.TAPSCRIPT_EMPTY_KEY", "tapscript CHECKSIG with an empty key and a non-empty signature",
+        b"\x00\xac", [b"\x01" * 64])
+    tap("checksig", "SIG.TAPSCRIPT_CHECKSIG", "tapscript CHECKSIG with a non-empty invalid signature",
+        b"\x20" + KEYX + b"\xac", [b"\x01" * 64])
+    tap("checksigverify", "SIG.TAPSCRIPT_CHECKSIGVERIFY", "tapscript CHECKSIGVERIFY with an empty signature",
+        b"\x20" + KEYX + b"\xad\x51", [b""])
+    tap("num_size", "SIG.TAPSCRIPT_NUM_SIZE", "tapscript CHECKSIGADD whose number is 5 bytes",
+        b"\x20" + KEYX + b"\xba", [b"", b"\x01" * 5])
+    tap("return", "SIG.TAPSCRIPT_RETURN", "tapscript OP_RETURN", b"\x6a", [])
+    tap("disabled", "SIG.TAPSCRIPT_DISABLED", "tapscript executing OP_CHECKMULTISIG", b"\x00\x00\xae", [])
+    tap("verif", "SIG.TAPSCRIPT_VERIF", "tapscript with OP_VERIF in an unexecuted branch", b"\x00\x63\x65\x68\x51", [])
+    tap("checkshrincsverify", "SIG.TAPSCRIPT_CHECKSHRINCSVERIFY",
+        "tapscript CHECKSHRINCSVERIFY with an empty signature", T.L1, [b""])
+
+    BUDGET = (b"\x76\x20" + KEYX + b"\xad") * 10 + b"\x20" + KEYX + b"\xac"
+    tap("budget", "SIG.TAPSCRIPT_BUDGET", "tapscript with eleven valid signature checks of one signature, "
+        "exceeding the validation weight budget", BUDGET, [KS])
+    spk1, _, cb1 = T.sh_output(b"\x51")
+
+    def wrong_leaf():
+        tx = Tx([TxIn(*T.UT)], list(OUT))
+        tx.vin[0].witness = [b"\x52", cb1]                # OP_2 with the control block of the OP_1 leaf
+        return tx
+    run_case("sig_taproot_commitment", "SIG.TAPROOT_COMMITMENT",
+             "tapscript spend whose leaf is not the one the control block commits to", spk1, wrong_leaf)
+    tap("shrincs_encoding", "SIG.TAPSCRIPT_ENCODING", "tapscript CHECKSHRINCSVERIFY with a 63-byte signature",
+        T.L1, [lambda tx, c, sc: T.shr()(tx, c, sc)[:63]])
+
+    def bad_shr(tx, c, sc):
+        b = bytearray(T.shr()(tx, c, sc)); b[5] ^= 1
+        return bytes(b)
+    tap("shrincs", "SIG.TAPSCRIPT_SHRINCS", "tapscript CHECKSHRINCSVERIFY with one byte of the signature changed",
+        T.L1, [bad_shr])
+
+    # ---- Taproot key path
+    def keypath(name, reason, label, mutate, outs=None, extra=False):
+        def build():
+            ins = [TxIn(*T.UT)]
+            coins = [(T.AMT, T.TR_SPK)]
+            tx = Tx(ins, list(outs if outs is not None else OUT))
+            mutate(tx, coins)
+            return tx
+        run_case("sig_taproot_" + name, reason, label, T.TR_SPK, build)
+
+    def kp_ht(ht, tail=b""):
+        def m(tx, coins):
+            sign_p2tr(tx, 0, T.TR_TWEAKED, coins, 0)
+            tx.vin[0].witness = [tx.vin[0].witness[0] + bytes([ht]) if ht is not None else tx.vin[0].witness[0][:63]]
+        return m
+    keypath("witness", "SIG.TAPROOT_WITNESS", "Taproot key-path spend with an empty witness",
+            lambda tx, coins: None)
+    def kp_flip(tx, coins):
+        sign_p2tr(tx, 0, T.TR_TWEAKED, coins, 0)
+        b = bytearray(tx.vin[0].witness[0]); b[5] ^= 1
+        tx.vin[0].witness = [bytes(b)]
+    keypath("sig", "SIG.TAPROOT", "Taproot key-path signature with one byte changed", kp_flip)
+    keypath("encoding", "SIG.TAPROOT_ENCODING", "Taproot key-path signature of 63 bytes", kp_ht(None))
+    keypath("hashtype", "SIG.TAPROOT_HASHTYPE", "Taproot key-path signature with hash type 0x04", kp_ht(0x04))
+
+    def single():
+        c = T.CARS.next(T.CAR_A)
+        tx = Tx([TxIn(*c), TxIn(*T.UT)], list(OUT))
+        coins = [(T.CAR_AMT, e0_standin(T.CAR_A)), (T.AMT, T.TR_SPK)]
+        tx.vin[1].witness = [b"\x01" * 64 + b"\x03"]       # no output 1, so no SIGHASH_SINGLE message
+        sign_e0(tx, 0, T.CAR_A, coins)
+        return tx
+    run_case("sig_taproot_single", "SIG.TAPROOT_SINGLE",
+             "Taproot key-path SIGHASH_SINGLE at input 1 of a transaction with one output", T.TR_SPK, single)
+
+    # ---- P2WPKH, P2PKH, bare P2PK
+    K = T.ALICE
+    W_SPK = p2wpkh(K.public_key.format())
+
+    def wpkh(name, reason, label, mutate):
+        def build():
+            tx = Tx([TxIn(*T.UT)], list(OUT))
+            sign_p2wpkh(tx, 0, K, T.AMT)
+            mutate(tx)
+            return tx
+        run_case("sig_p2wpkh_" + name, reason, label, W_SPK, build)
+
+    def flip_sig(items):
+        b = bytearray(items[0]); b[10] ^= 1
+        return [bytes(b)] + items[1:]
+    wpkh("witness", "SIG.P2WPKH_WITNESS", "P2WPKH witness with only the signature",
+         lambda tx: tx.vin[0].witness.pop())
+    wpkh("key", "SIG.P2WPKH_KEY", "P2WPKH witness with another public key",
+         lambda tx: tx.vin[0].witness.__setitem__(1, T.KS1.public_key.format()))
+    wpkh("sig", "SIG.P2WPKH", "P2WPKH signature with one byte changed",
+         lambda tx: setattr(tx.vin[0], "witness", flip_sig(tx.vin[0].witness)))
+
+    H_SPK = p2pkh(K.public_key.format())
+
+    def pkh(name, reason, label, mutate):
+        def build():
+            tx = Tx([TxIn(*T.UT)], list(OUT))
+            sign_p2pkh(tx, 0, K)
+            mutate(tx)
+            return tx
+        run_case("sig_p2pkh_" + name, reason, label, H_SPK, build)
+
+    def resig(tx, key):
+        tx.vin[0].script_sig = b""
+        sign_p2pkh(tx, 0, key)
+    pkh("witness", "SIG.P2PKH_WITNESS", "P2PKH spend that also carries a witness",
+        lambda tx: tx.vin[0].witness.append(b"\x01"))
+    pkh("key", "SIG.P2PKH_KEY", "P2PKH scriptSig with another key and its valid signature",
+        lambda tx: resig(tx, T.KS1))
+
+    def pkh_flip(tx):
+        ss = bytearray(tx.vin[0].script_sig); ss[10] ^= 1
+        tx.vin[0].script_sig = bytes(ss)
+    pkh("sig", "SIG.P2PKH", "P2PKH signature with one byte changed", pkh_flip)
+
+    PK_SPK = p2pk(K.public_key.format())
+
+    def pk(name, reason, label, mutate):
+        def build():
+            tx = Tx([TxIn(*T.UT)], list(OUT))
+            sign_p2pk(tx, 0, K, PK_SPK)
+            mutate(tx)
+            return tx
+        run_case("sig_p2pk_" + name, reason, label, PK_SPK, build)
+    pk("witness", "SIG.P2PK_WITNESS", "bare P2PK spend that also carries a witness",
+       lambda tx: tx.vin[0].witness.append(b"\x01"))
+
+    def pk_ht(tx):
+        ss = bytearray(tx.vin[0].script_sig); ss[-1] = 0x02
+        tx.vin[0].script_sig = bytes(ss)
+    pk("sighash", "SIG.P2PK_SIGHASH", "bare P2PK signature whose hash type byte is 0x02", pk_ht)
+    pk("sig", "SIG.P2PK", "bare P2PK signature with one byte changed", pkh_flip)
+    assert not BAD, BAD
+    return S
+
+
 def static_vectors():
     batching = []
     for n in (3, 5, 7):
@@ -865,6 +1362,7 @@ def static_vectors():
 
 def run():
     S, w, w85, forged_steps, collision_steps = scenarios()
+    S = S + reason_scenarios() + sig_reason_scenarios()
     batching, adversarial = static_vectors()
 
     def desc(d):

@@ -117,6 +117,7 @@ M = {
     "SHRINCS opcodes defined under the fork": ('success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS) if fork else TAPSCRIPT_SUCCESS', 'success_ops = TAPSCRIPT_SUCCESS'),
     "SHRINCS opcodes are OP_SUCCESSx before the fork": ('success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS) if fork else TAPSCRIPT_SUCCESS', 'success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS)'),
     "explicit hash type 0x00 refused": ('if len(sig) == size + 1 and sig[size] != 0x00:', 'if len(sig) == size + 1:'),
+    "pre-fork check rejects duplicate inputs": ('if len({(i.txid, i.vout) for i in tx.vin}) != len(tx.vin):\n        raise Invalid("duplicate input")\n    for idx', 'if False:\n        raise Invalid("duplicate input")\n    for idx'),
 }
 here = pathlib.Path(__file__).parent
 alive = []

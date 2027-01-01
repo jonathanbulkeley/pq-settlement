@@ -373,7 +373,13 @@ func verifyECInputWithSHRINCS(tx Tx, prev []Prevout, idx int, shrincsActive bool
 		}
 		msg, e := tapKeySigMsg(tx, prev, idx, ht, annex)
 		if e != nil {
-			return errors.New("SIG.TAPROOT_HASHTYPE")
+			if e.Error() == "SIGHASH_SINGLE without output" {
+				return errors.New("SIG.TAPROOT_SINGLE")
+			}
+			if e.Error() == "invalid taproot hash type" {
+				return errors.New("SIG.TAPROOT_HASHTYPE")
+			}
+			return errors.New("SIG.TAPROOT")
 		}
 		d := tagged("TapSighash", msg)
 		if !schnorrVerify(spk[2:], sig[:64], d) {
@@ -799,7 +805,7 @@ func evalWitnessScript(script []byte, stack [][]byte, tx Tx, prev []Prevout, idx
 			}
 		default:
 			if op >= 0xba {
-				return nil, fmt.Errorf("SIG.P2WSH_BAD_OPCODE 0x%02x", op)
+				return nil, errors.New("SIG.P2WSH_BAD_OPCODE")
 			}
 			return nil, fmt.Errorf("PROTO.P2WSH_OPCODE 0x%02x", op)
 		}
@@ -889,7 +895,7 @@ func ellipticCurveInputIndices(tx Tx, prev []Prevout, shrincsActive bool) ([]uin
 	return indices, nil
 }
 
-func ValidateDirectSpend(tx Tx, prev []Prevout, height uint32, trigger *uint32, k uint32, headers map[uint32][]byte) error {
+func ValidateDirectSpend(tx Tx, prev []Prevout, height uint32, trigger *uint32, k uint64, headers map[uint32][]byte) error {
 	if len(prev) != len(tx.ins) {
 		return errors.New("LEAF.PREVOUT_COUNT")
 	}
@@ -969,7 +975,7 @@ func ValidateDirectSpend(tx Tx, prev []Prevout, height uint32, trigger *uint32, 
 			if ent.Anchor.Height > ent.CommitH {
 				return errors.New("CLASS.E3_ABOVE_BOUND")
 			}
-			if height < k || ent.Anchor.Height > height-k {
+			if uint64(height) < k || uint64(ent.Anchor.Height) > uint64(height)-k {
 				return errors.New("CLASS.E3_YOUNGER_THAN_K")
 			}
 			if er := validateChangeList(tx, prev, ent.Change); er != nil {
@@ -1090,7 +1096,7 @@ func directAttemptAudit(v J) (int, int, int) {
 			h := uint32(num(st["height"]))
 			err := classErr
 			if err == nil {
-				err = ValidateDirectSpend(tx, prev, h, c.Trigger, uint32(num(params["k"])), c.Headers)
+				err = ValidateDirectSpend(tx, prev, h, c.Trigger, uint64(num(params["k"])), c.Headers)
 			}
 			if err == nil {
 				bundle, be := CheckBundlePlacement(tx, prev, c.Trigger != nil && h >= *c.Trigger)

@@ -233,6 +233,18 @@ def test_carrier_layout_passes_pre_fork_rules():
     legacy_consensus_accepts(t, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B))])
 
 
+def test_pre_fork_check_rejects_a_duplicate_input():
+    """The pre-fork check includes Core's CheckTransaction rule against spending one outpoint twice
+    (1 January 2027; the Go implementation applied it and the prototype did not)."""
+    c = car_op(CAR_A, 0)
+    tx = Tx([TxIn(*c), TxIn(*c)], [TxOut(CAR_AMT - 500, DEST_A)])
+    coins = [(CAR_AMT, e0_standin(CAR_A))] * 2
+    sign_e0(tx, 0, CAR_A, coins)
+    sign_e0(tx, 1, CAR_A, coins)
+    with pytest.raises(Invalid, match="duplicate input"):
+        legacy_consensus_accepts(tx, coins)
+
+
 # every block applied in this file is also checked against pre-fork rules (Node.check_legacy);
 # a violation raises SoftForkViolation, which no test expects.
 

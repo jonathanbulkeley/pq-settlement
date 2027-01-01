@@ -1458,7 +1458,10 @@ def is_ec(spk: bytes) -> bool:
 def legacy_consensus_accepts(tx: "Tx", prevouts: list) -> None:
     """The rules a node without this soft fork applies to each input (BIP141/BIP341 as in
     Core's VerifyWitnessProgram and VerifyScript): known types must verify exactly as today;
-    unknown witness versions (escrow v3, carrier v4) accept any witness. Raises Invalid."""
+    unknown witness versions (escrow v3, carrier v4) accept any witness. Raises Invalid.
+    A transaction spending one outpoint twice is rejected, as Core's CheckTransaction does."""
+    if len({(i.txid, i.vout) for i in tx.vin}) != len(tx.vin):
+        raise Invalid("duplicate input")
     for idx, i in enumerate(tx.vin):
         amount, spk = prevouts[idx]
         if is_p2pkh(spk) or is_p2pk(spk) or is_p2wpkh(spk) or (len(spk) == 34 and spk[:2] in (b"\x00\x20", b"\x51\x20")):

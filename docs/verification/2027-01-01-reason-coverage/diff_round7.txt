@@ -1,0 +1,9 @@
+252 attempts, 20412 rows expected per seed
+seed 11: rows 20412, valid 287, verdict disagreements 0, fee disagreements 0, reason-only differences 154, non-ID reasons {'anchor path too long': 1}, Go exit 0
+seed 12: rows 20412, valid 315, verdict disagreements 0, fee disagreements 0, reason-only differences 138, non-ID reasons none, Go exit 0
+seed 13: rows 20412, valid 314, verdict disagreements 0, fee disagreements 0, reason-only differences 150, non-ID reasons none, Go exit 0
+seed 14: rows 20412, valid 275, verdict disagreements 0, fee disagreements 0, reason-only differences 148, non-ID reasons none, Go exit 0
+seed 15: rows 20412, valid 302, verdict disagreements 0, fee disagreements 0, reason-only differences 162, non-ID reasons {'anchor path too long': 1}, Go exit 0
+seed 16: rows 20412, valid 290, verdict disagreements 0, fee disagreements 0, reason-only differences 150, non-ID reasons none, Go exit 0
+seed 17: rows 20412, valid 320, verdict disagreements 0, fee disagreements 0, reason-only differences 151, non-ID reasons none, Go exit 0
+all seeds passed

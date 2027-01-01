@@ -40,7 +40,7 @@ func sumOutputs(tx Tx, skip map[uint64]bool) (uint64, error) {
 }
 
 // ValidateChallenge implements §8. It returns the outputs fixed by this E input.
-func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEvidence, height uint32, trigger *uint32, k, w uint32, headers map[uint32][]byte) ([]RequiredOutput, error) {
+func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEvidence, height uint32, trigger *uint32, k, w uint64, headers map[uint32][]byte) ([]RequiredOutput, error) {
 	if ev.Kind != 0x10 {
 		return nil, errors.New("EV.KIND")
 	}
@@ -180,7 +180,7 @@ func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEviden
 				return nil, errors.New("CHAL.E3_NOT_OLDER")
 			}
 		} else if escrow.Class == 5 {
-			if escrowCoin.Height < k || own.CommitH > escrowCoin.Height-k {
+			if uint64(escrowCoin.Height) < k || uint64(own.CommitH) > uint64(escrowCoin.Height)-k {
 				return nil, errors.New("CHAL.E3_NOT_K_OLDER")
 			}
 		}
@@ -188,7 +188,7 @@ func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEviden
 	// E3 replaces the committed class-0x03 escrow with a class-0x13 re-escrow.
 	var reescrowDesc []byte
 	if isE3 {
-		s64 := uint64(escrowCoin.Height) + uint64(w)
+		s64 := uint64(escrowCoin.Height) + w
 		if escrow.Class == 0x13 {
 			s64 = uint64(escrow.SettlementHeight)
 		}
@@ -225,7 +225,7 @@ func ValidateChallenge(escrow EscrowDescriptor, escrowCoin Coin, ev EscrowEviden
 }
 
 // ValidateEscrowInput checks the descriptor and settlement/challenge timing.
-func ValidateEscrowInput(tx Tx, idx int, coin Coin, height uint32, trigger *uint32, k, w uint32, headers map[uint32][]byte) (EscrowSpend, error) {
+func ValidateEscrowInput(tx Tx, idx int, coin Coin, height uint32, trigger *uint32, k, w uint64, headers map[uint32][]byte) (EscrowSpend, error) {
 	var out EscrowSpend
 	out.InputIndex = idx
 	out.Coin = coin
@@ -323,7 +323,7 @@ func validateEscrowOutputNames(tx Tx, bundle *EvidenceBundle) error {
 	return nil
 }
 
-func ValidateES8Transaction(tx Tx, prev []Prevout, coins []Coin, height uint32, trigger *uint32, k, w uint32, headers map[uint32][]byte) (uint64, error) {
+func ValidateES8Transaction(tx Tx, prev []Prevout, coins []Coin, height uint32, trigger *uint32, k, w uint64, headers map[uint32][]byte) (uint64, error) {
 	if len(prev) != len(tx.ins) || len(coins) != len(tx.ins) {
 		return 0, errors.New("LEAF.PREVOUT_COUNT")
 	}
@@ -578,7 +578,7 @@ func replayAllAttempts(v J) (int, int, int, map[string]AttemptResult) {
 						for i, coin := range coins {
 							prev[i] = Prevout{coin.Amount, coin.Script}
 						}
-						fee, pe = ValidateES8Transaction(tx, prev, coins, uint32(num(st["height"])), c.Trigger, uint32(num(params["k"])), uint32(num(params["W"])), c.Headers)
+						fee, pe = ValidateES8Transaction(tx, prev, coins, uint32(num(st["height"])), c.Trigger, uint64(num(params["k"])), uint64(num(params["W"])), c.Headers)
 						if pe != nil {
 							actual = "invalid"
 							reason = pe.Error()
@@ -690,7 +690,7 @@ func validateVectorTx(c ChainState, st J, params J) (uint64, error) {
 	for i, coin := range coins {
 		prev[i] = Prevout{coin.Amount, coin.Script}
 	}
-	return ValidateES8Transaction(tx, prev, coins, uint32(num(st["height"])), c.Trigger, uint32(num(params["k"])), uint32(num(params["W"])), c.Headers)
+	return ValidateES8Transaction(tx, prev, coins, uint32(num(st["height"])), c.Trigger, uint64(num(params["k"])), uint64(num(params["W"])), c.Headers)
 }
 
 func sameCompactList(got []uint64, want interface{}) bool {

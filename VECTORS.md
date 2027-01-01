@@ -49,6 +49,12 @@ implementation, all marked `single_violation`. There, a different outcome or fee
 different reason on a mutant that breaks several rules is not, because the order of checks is not
 normative (ES8 §17).
 
+## Reason coverage (1 January 2027)
+
+The scenarios whose names begin `reason_` were added so that every §17 reason that can be broken alone is named by at least one single-violation attempt. Each ends in one rejected attempt. The 23 for ES8's own rules build the situation each rule governs; the 57 for the unchanged script and signature rules (`reason_sig_*`) fund one coin and spend it at height 11, before the trigger, so the script or signature is the only rule the transaction breaks. Two scenarios fund an escrow-form coin at height 0, standing for an output created before activation, so that a settlement can present a descriptor of an unknown class (`DESC.CLASS`) or a 0x13 descriptor without a bound (`DESC.E13_BOUND`).
+
+After this addition, 111 of the 121 reason IDs are named by a single-violation attempt. The other ten are the four `PROTO.*` prototype limits, which are not rules; `ANCHOR.INNER_POSITION`, which the static `batching_adversarial` vector names; `CHANGE.CAP`, `CHANGE.NOT_CARRIER` and `EV.NOT_LOWEST_CARRIER`, which appear only in attempts that break more than one rule; `ANCHOR.NO_HEADER`, which cannot be broken alone, because an anchor with no header is above the tip and so, after the trigger, also at or above T or above its bound; and `LEAF.PREVOUT_COUNT`, which validation cannot reach, because a challenge's prevout count is checked first under another reason.
+
 ## Scenario format
 
 ```
@@ -58,7 +64,7 @@ normative (ES8 §17).
   "steps": [ step, ... ] }
 ```
 
-`T` null means the trigger is the first canary header plus `d` (ES0), and then `d` is at least 1 (ES8 §7, revision 8.6). When `T` is a number, `d` is unused and is ignored; the fixed-height scenarios record it as 0. Funded coins exist in the
+`T` null means the trigger is the first canary header plus `d` (ES0), and then `d` is at least 1 (ES8 §7, revision 8.6). `W` and `k` are plain non-negative integers and are not limited to 32 bits: scenario `reason_alloc_reescrow_height_range` uses W = 2³², so an implementation must not store them in a 32-bit type. When `T` is a number, `d` is unused and is ignored; the fixed-height scenarios record it as 0. Funded coins exist in the
 UTXO set before the first block, at height 0. The chain starts empty: the first block is height 0.
 
 Each step is one of:
