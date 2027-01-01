@@ -426,11 +426,17 @@ func CheckBundlePlacement(tx Tx, prev []Prevout, trigger bool) (*EvidenceBundle,
 		}
 		w := tx.ins[i].wit
 		has := false
-		if low == i && len(w) == 2 {
-			has = true
-		}
 		if len(w) < 1 || len(w) > 2 {
 			return nil, errors.New("CARRIER.WITNESS")
+		}
+		// §6 (revision 8.7): the bundle's size is the witness item length,
+		// excluding its witness-serialization length prefix. Check before parsing
+		// the tag or any bundle fields, wherever a bundle item is presented.
+		if len(w) == 2 && len(w[1]) > 6000 {
+			return nil, errors.New("EV.BUNDLE_SIZE")
+		}
+		if low == i && len(w) == 2 {
+			has = true
 		}
 		if i != low && len(w) > 1 {
 			return nil, errors.New("EV.NOT_LOWEST_CARRIER")

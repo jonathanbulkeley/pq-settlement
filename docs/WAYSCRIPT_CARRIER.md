@@ -88,10 +88,10 @@ implementation, because none exists yet.
    that the script and control block prove the leaf against the declared prevout's program, that the
    leaf is one of the permitted carrier templates, and that the signature verifies with `SIGHASH_ALL`
    and without `SIGHASH_ANYONECANPAY`.
-4. **Size.** The 6,000-byte cap applies to the bundle as one element, as §14 already assumes for
-   Hashcover, so its estimate of 5 to 10 E1 or E3 entries, or about 140 E5 entries, per bundle stands.
-   Splitting a bundle across several dropped elements would need a leaf that drops a fixed number of
-   them and a change to the bundle grammar. The maximum bundle size is still open (§15).
+4. **Size.** The 6,000-byte cap applies to the bundle as one element, as §14 assumes for Hashcover.
+   Revision 8.7 makes it an ES8 rule (§6, `EV.BUNDLE_SIZE`): about 140 E5 entries, or 4 to 11 E1 or E3
+   entries, per bundle. Splitting a bundle across several dropped elements would need a leaf that drops
+   a fixed number of them and a change to the bundle grammar, and is not proposed.
 5. **Pinned texts.** ES8 pins the `OP_CHECKSHRINCS` draft for SHRINCS checks, with the context
    `bitcoin/tapscript`. A Waystone carrier would be verified with BIP 363 and the context `bitcoin0`,
    so the pinned texts and the definition of an authorizing check would change with the output type.

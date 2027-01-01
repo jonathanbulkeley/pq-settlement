@@ -314,6 +314,7 @@ def agg_climb(leaf: bytes, br: tuple, pos: int) -> bytes:
 EV_TAG = b"ESEV"
 BUNDLE_VERSION = 0x02          # evidence bundle in the carrier input's witness
 ESCROW_EV_VERSION = 0x01       # challenge / settlement evidence in an escrow input's witness
+MAX_BUNDLE = 6000              # revision 8.7: the carrier's initial-stack element limit (ES8 §6, §14)
 EV_NONE, EV_RESCUE, EV_COMMIT = 0x00, 0x01, 0x03
 EV_CHALLENGE, EV_SETTLE = 0x10, 0x11
 
@@ -1526,6 +1527,7 @@ REASONS = {
     "anchor: merkle path does not reach the header": "ANCHOR.MERKLE",
     "evidence: missing or wrong tag": "EV.TAG",
     "evidence: unknown bundle version": "EV.BUNDLE_VERSION",
+    "evidence: bundle larger than 6,000 bytes": "EV.BUNDLE_SIZE",
     "evidence: entries must be in strictly increasing input order": "EV.ENTRY_ORDER",
     "evidence: unknown kind": "EV.KIND",
     "evidence: unknown version": "EV.ESCROW_VERSION",
@@ -1737,6 +1739,8 @@ class Node:
             if len(i.witness) == 2:
                 if idx != e0_idx[0]:
                     raise Invalid("evidence: the bundle must be on the lowest-index carrier")
+                if len(i.witness[1]) > MAX_BUNDLE:                # 8.7: checked before the bundle is parsed
+                    raise Invalid("evidence: bundle larger than 6,000 bytes")
                 bundles += 1
                 entries = parse_bundle(i.witness[1])
         # a Taproot script-path spend that satisfies the SHRINCS predicate is E0, not an

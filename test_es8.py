@@ -3003,3 +3003,82 @@ def test_codeseparator_position_enters_the_signature_message():
     run_leaf(script, [sig_at(0)])
     with pytest.raises(Invalid, match="tapscript: bad signature"):
         run_leaf(script, [sig_at(0xFFFFFFFF)])
+
+
+# ================================================================== revision 8.7: bundle size
+
+def sized_e5(size, dest_fill=b"\x00"):
+    """An E5 spend of U whose bundle is exactly `size` bytes (size >= 264), made so by padding D_s.
+    Bundle = tag 4 + version 1 + count 1 + index 1 + kind 1 + compact(P) 3 + P, P = 4 + 3 + len(D_s)."""
+    dlen = size - 18
+    dest = b"\x6a" + dest_fill * (dlen - 1)          # OP_RETURN-led script: no escrow form, valid to create
+    tx, d = escrowing(U, CLASS_E5, dest)
+    t = with_bundle(tx, [(0, EV_NONE, e5_payload(0, dest))])
+    assert len(t.vin[1].witness[1]) == size
+    return t, d
+
+
+@pytest.mark.parametrize("size", [5778, 5779, 6000])
+def test_87_bundle_up_to_6000_bytes_is_valid(size):
+    ch = chain(); ch.mine_to(P.T - 1)
+    t, _ = sized_e5(size)
+    ch.mine([t])
+
+
+def test_87_bundle_of_6001_bytes_is_rejected_by_the_stand_in_carrier():
+    """The stand-in carrier is an unknown witness version, which accepts any witness before the
+    fork; ES8 now rejects a bundle that no real carrier could hold."""
+    ch = chain(); ch.mine_to(P.T - 1)
+    t, _ = sized_e5(6001)
+    legacy_consensus_accepts(t, prevs(t))                  # nodes without the fork accept it
+    with pytest.raises(Invalid) as e:
+        ch.mine([t])
+    assert es8.reason_id(e.value) == "EV.BUNDLE_SIZE"
+
+
+def test_87_oversized_malformed_bundle_is_invalid():
+    ch = chain(); ch.mine_to(P.T - 1)
+    t, _ = sized_e5(6001)
+    t.vin[1].witness[1] = b"XSEV" + t.vin[1].witness[1][4:]
+    with pytest.raises(Invalid) as e:
+        ch.mine([t])
+    assert es8.reason_id(e.value) == "EV.BUNDLE_SIZE"      # the prototype checks size first; not normative
+
+
+def test_87_6000_byte_bundle_with_a_malformed_entry_gets_the_parse_reason():
+    ch = chain(); ch.mine_to(P.T - 1)
+    t, _ = sized_e5(6000)
+    b = bytearray(t.vin[1].witness[1]); b[7] = 0x7F        # kind byte of the one entry
+    t.vin[1].witness[1] = bytes(b)
+    with pytest.raises(Invalid) as e:
+        ch.mine([t])
+    assert es8.reason_id(e.value) == "EV.KIND"
+
+
+def anchor_through(ch, leaf_, extra_out_size):
+    """Anchor one leaf through a commitment transaction with an extra output of the given script size."""
+    from es8 import commitment_tx, merkle_branch
+    ctx = commitment_tx(leaf_, 77_000 + ch.h)
+    ctx.vout.append(TxOut(0, b"\x6a" + b"\x00" * (extra_out_size - 1)))
+    ch.mine([], [ctx])
+    return AnchorProof(ch.h, ctx.ser(witness=False), 0, (), 0, merkle_branch([ctx.txid], 0), 0)
+
+
+def test_87_oversized_e1_evidence_is_usable_through_a_self_escrow_and_challenge():
+    """E1 evidence too large for the bundle cannot be spent directly, but the owner can spend U as
+    E5 to herself and challenge that escrow with it: escrow evidence is not in the bundle."""
+    ch = chain(); ch.mine_to(10)
+    c = CARS.next(CAR_A)
+    tx = Tx([TxIn(*U), TxIn(*c)], [TxOut(60_000, DEST_A), TxOut(39_000, SPK), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
+    sign_all(tx, [(AMT, SPK), (CAR_AMT, e0_standin(CAR_A))], {0: ALICE}, CAR_A)
+    a = anchor_through(ch, leaf(tx), 6_000)
+    ch.mine_to(P.T - 1)
+    direct = with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, dchange(tx)))])
+    assert len(direct.vin[1].witness[1]) > 6000
+    with pytest.raises(Invalid) as e:
+        ch.mine([direct])
+    assert es8.reason_id(e.value) == "EV.BUNDLE_SIZE"
+    own, d = e5_theft(ch, dest=DEST_A, car_key=CAR_A)      # the owner's own E5 spend
+    ch.mine([own])
+    ch.mine([challenge(own, d, tx, None, a, [TxOut(60_000, DEST_A), TxOut(39_000, SPK)], CAR_A)])
+    assert any(c.spk == DEST_A and c.amount == 60_000 for c in ch.node.utxos.values())

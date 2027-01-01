@@ -1,4 +1,4 @@
-# ES8 vectors: format and pass criteria (revision 8.6, draft)
+# ES8 vectors: format and pass criteria (revision 8.7, draft)
 
 This kit is for writing a second, independent implementation of ES8. Work from `ES8.md` and the
 pinned normative specifications it relies on (BIP340, BIP341 and BIP342, the `OP_CHECKSHRINCS`
@@ -53,7 +53,11 @@ normative (ES8 §17).
 
 The scenarios whose names begin `reason_` were added so that every §17 reason that can be broken alone is named by at least one single-violation attempt. Each ends in one rejected attempt. The 23 for ES8's own rules build the situation each rule governs; the 57 for the unchanged script and signature rules (`reason_sig_*`) fund one coin and spend it at height 11, before the trigger, so the script or signature is the only rule the transaction breaks. Two scenarios fund an escrow-form coin at height 0, standing for an output created before activation, so that a settlement can present a descriptor of an unknown class (`DESC.CLASS`) or a 0x13 descriptor without a bound (`DESC.E13_BOUND`).
 
-After this addition, 111 of the 121 reason IDs are named by a single-violation attempt. The other ten are the four `PROTO.*` prototype limits, which are not rules; `ANCHOR.INNER_POSITION`, which the static `batching_adversarial` vector names; `CHANGE.CAP`, `CHANGE.NOT_CARRIER` and `EV.NOT_LOWEST_CARRIER`, which appear only in attempts that break more than one rule; `ANCHOR.NO_HEADER`, which cannot be broken alone, because an anchor with no header is above the tip and so, after the trigger, also at or above T or above its bound; and `LEAF.PREVOUT_COUNT`, which validation cannot reach, because a challenge's prevout count is checked first under another reason.
+After this addition, 111 of the 121 reason IDs of revision 8.6 are named by a single-violation attempt; revision 8.7 adds a 122nd, `EV.BUNDLE_SIZE`, which its own scenario names (below). The other ten are the four `PROTO.*` prototype limits, which are not rules; `ANCHOR.INNER_POSITION`, which the static `batching_adversarial` vector names; `CHANGE.CAP`, `CHANGE.NOT_CARRIER` and `EV.NOT_LOWEST_CARRIER`, which appear only in attempts that break more than one rule; `ANCHOR.NO_HEADER`, which cannot be broken alone, because an anchor with no header is above the tip and so, after the trigger, also at or above T or above its bound; and `LEAF.PREVOUT_COUNT`, which validation cannot reach, because a challenge's prevout count is checked first under another reason.
+
+## Bundle size (revision 8.7)
+
+Two scenarios, whose names begin `8.7 bundle size`, test the 6,000-byte bundle limit (ES8 §6). The first makes E5 spends of U whose bundles are 5,778, 5,779 and 6,000 bytes, all valid, and 6,001 bytes, rejected with `EV.BUNDLE_SIZE` as a single violation. The size is set by padding the one entry's destination, a script led by `OP_RETURN`, which has no escrow form and is valid to create, so nothing else differs between the attempts. It also has a 6,001-byte bundle with a wrong tag, which breaks two rules and is not single-violation, and a 6,000-byte bundle whose entry has kind 0x7f, rejected as `EV.KIND`. The second anchors a rescue through a commitment transaction with a 6,000-byte extra output, so its E1 entry is too large for a direct spend (`EV.BUNDLE_SIZE`). The owner then spends U as E5 to her own destination and challenges that escrow with the same evidence, which is valid, because escrow evidence is not in the bundle.
 
 ## Scenario format
 

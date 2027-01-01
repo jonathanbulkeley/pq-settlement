@@ -1,4 +1,4 @@
-# Model and ES8 prototype: files and expected results (revision 8.6, draft)
+# Model and ES8 prototype: files and expected results (revision 8.7, draft)
 
 The normative texts are `ES8.md` (byte level) and `SPEC_ES.md` (settlement rules). Everything else is
 an implementation of them; where the code and the texts disagree, that is a bug to report.
@@ -18,16 +18,16 @@ No network access is needed. `secp.py` uses coincurve when installed and otherwi
 secp256k1 (slow, not constant-time, test use only). `ES8_PURE=1` forces the fallback.
 `python3 -c "import secp; secp.check_fallback()"` compares the two when coincurve is present.
 
-Expected results for revision 8.6 (draft, 30 December 2026), with either backend:
+Expected results for revision 8.7 (draft, 1 January 2027), with either backend:
 
 | Check | Result |
 |---|---|
 | `test_model_es.py` | 102 passed |
-| `test_es8.py` | 282 passed |
+| `test_es8.py` | 289 passed |
 | `mutate_es.py` | 33/33 killed |
-| `mutate_es8.py` | 108/108 killed |
-| `replay_vectors.py` | 139 scenarios, 252 attempts, 0 mismatches |
-| `es8_vectors.json` md5 | aaf9a9e89c40bd7282fb2c8a900a04f4 (1 January 2027: 80 reason-coverage scenarios added to the 59 of md5 606ddc2f84b0c9a93972bd789035aa07, which are unchanged; that file, revision 8.6 draft: of the 43 scenarios of md5 1db79458724a1ca11e62a996bd886ce5, 42 unchanged and one with d moved from 0 to 1; 15 Taproot script-path scenarios and one canary-block scenario added) |
+| `mutate_es8.py` | 109/109 killed |
+| `replay_vectors.py` | 141 scenarios, 261 attempts, 0 mismatches |
+| `es8_vectors.json` md5 | 4288d24d70e6a89f8588a6d51b86a83b (revision 8.7: the 139 scenarios of md5 aaf9a9e89c40bd7282fb2c8a900a04f4 unchanged and two bundle-size scenarios added; that file, 1 January 2027: 80 reason-coverage scenarios added to the 59 of md5 606ddc2f84b0c9a93972bd789035aa07, which are unchanged; that file, revision 8.6 draft: of the 43 scenarios of md5 1db79458724a1ca11e62a996bd886ce5, 42 unchanged and one with d moved from 0 to 1; 15 Taproot script-path scenarios and one canary-block scenario added) |
 
 Revision 8.4.5 (tag `v8.4.5`) gave 82, 105, 27/27, 51/51 and md5 b1d5ba385b671f9f9f9bff1ebab3081e.
 The abstract model represents a committed transaction as spending U alone; multi-input committed

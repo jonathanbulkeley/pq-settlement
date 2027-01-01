@@ -1,0 +1,70 @@
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [0:300]: success 300/300; final failure rejected 81/81
+--- PASS: TestCoreScriptAssets (5.97s)
+PASS
+ok  	es8independent	5.974s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [300:600]: success 300/300; final failure rejected 94/94
+--- PASS: TestCoreScriptAssets (4.24s)
+PASS
+ok  	es8independent	4.238s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [600:650]: success 50/50; final failure rejected 18/18
+--- PASS: TestCoreScriptAssets (0.50s)
+PASS
+ok  	es8independent	0.507s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [650:700]: success 50/50; final failure rejected 18/18
+--- PASS: TestCoreScriptAssets (1.02s)
+PASS
+ok  	es8independent	1.025s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [700:750]: success 50/50; final failure rejected 19/19
+--- PASS: TestCoreScriptAssets (0.76s)
+PASS
+ok  	es8independent	0.759s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [750:800]: success 50/50; final failure rejected 15/15
+--- PASS: TestCoreScriptAssets (1.31s)
+PASS
+ok  	es8independent	1.318s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [800:850]: success 50/50; final failure rejected 18/18
+--- PASS: TestCoreScriptAssets (1.25s)
+PASS
+ok  	es8independent	1.253s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [850:900]: success 50/50; final failure rejected 15/15
+--- PASS: TestCoreScriptAssets (2.95s)
+PASS
+ok  	es8independent	2.949s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [900:950]: success 50/50; final failure rejected 19/19
+--- PASS: TestCoreScriptAssets (2.91s)
+PASS
+ok  	es8independent	2.917s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [950:975]: success 25/25; final failure rejected 14/14
+--- PASS: TestCoreScriptAssets (2.39s)
+PASS
+ok  	es8independent	2.388s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [975:1000]: success 25/25; final failure rejected 8/8
+--- PASS: TestCoreScriptAssets (4.69s)
+PASS
+ok  	es8independent	4.694s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [1000:1050]: success 50/50; final failure rejected 14/14
+--- PASS: TestCoreScriptAssets (3.12s)
+PASS
+ok  	es8independent	3.119s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [1050:1100]: success 50/50; final failure rejected 19/19
+--- PASS: TestCoreScriptAssets (5.31s)
+PASS
+ok  	es8independent	5.310s
+=== RUN   TestCoreScriptAssets
+    core_script_assets_test.go:145: Core Taproot [1100:1119]: success 19/19; final failure rejected 7/7
+--- PASS: TestCoreScriptAssets (0.30s)
+PASS
+ok  	es8independent	0.300s

@@ -18,14 +18,14 @@ review, not a proposal ready for deployment.
 ## How to check the claims
 
     pip install pytest                  # coincurve optional; a pure-Python fallback is included
-    python3 -m pytest -q test_model_es.py test_es8.py      # 384 passed
+    python3 -m pytest -q test_model_es.py test_es8.py      # 391 passed
     python3 mutate_es.py                                   # 33/33 rule mutations caught
-    python3 mutate_es8.py                                  # 108/108 rule mutations caught
-    python3 replay_vectors.py                              # 139 scenarios, 252 attempts, 0 mismatches
-    md5sum es8_vectors.json                                # aaf9a9e89c40bd7282fb2c8a900a04f4
+    python3 mutate_es8.py                                  # 109/109 rule mutations caught
+    python3 replay_vectors.py                              # 141 scenarios, 261 attempts, 0 mismatches
+    md5sum es8_vectors.json                                # 4288d24d70e6a89f8588a6d51b86a83b
     python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest, steps through revision 8.6
 
-    cd independent_go && go test ./... && go run . .      # second implementation, revision 8.6: 1,194 checks, 252/252
+    cd independent_go && go test ./... && go run . .      # second implementation, revision 8.7: 1,220 checks, 261/261
     ./diff_round.sh && ./diff_p2wsh.sh                     # differential rounds 6 and 5 (DIFFERENTIAL.md; round 4 used the same script)
 
 ## What has been shown

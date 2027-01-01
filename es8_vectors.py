@@ -1336,6 +1336,52 @@ def sig_reason_scenarios():
     return S
 
 
+def bundle_size_scenarios():
+    """Revision 8.7: the 6,000-byte bundle limit (ES8 §6). Bundle sizes are set by padding one E5
+    destination, a script led by OP_RETURN, which has no escrow form and is valid to create."""
+    S = []
+    ch = T.chain()
+    r = Rec("8.7 bundle size: boundary", ch, "E5 spends of U at T whose bundles are 5,778, 5,779, 6,000 and 6,001 "
+            "bytes, and two malformed bundles at the boundary")
+    ch.mine_to(T.P.T - 1)
+    for n in (5778, 5779, 6000):
+        t, _ = T.sized_e5(n)
+        assert r.attempt(f"bundle of {n:,} bytes", t)
+    t, _ = T.sized_e5(6001)
+    assert not r.attempt("bundle of 6,001 bytes", t, single=True)
+    assert r.steps[-1]["reason"] == "EV.BUNDLE_SIZE"
+    bad = t.copy(); bad.vin[1].witness[1] = b"XSEV" + bad.vin[1].witness[1][4:]
+    assert not r.attempt("bundle of 6,001 bytes with a wrong tag (two rules broken)", bad)
+    t6, _ = T.sized_e5(6000)
+    b = bytearray(t6.vin[1].witness[1]); b[7] = 0x7F
+    t6.vin[1].witness[1] = bytes(b)
+    assert not r.attempt("bundle of 6,000 bytes whose entry has kind 0x7f", t6, single=True)
+    assert r.steps[-1]["reason"] == "EV.KIND"
+    S.append(r.out)
+
+    ch = T.chain()
+    r = Rec("8.7 bundle size: oversized E1 evidence through a self-escrow", ch,
+            "a rescue anchored through a commitment transaction with a 6,000-byte extra output: too large for a "
+            "direct E1 spend, used instead to challenge the owner's own E5 escrow")
+    ch.mine_to(10)
+    c = T.CARS.next(T.CAR_A)
+    tx = Tx([TxIn(*T.U), TxIn(*c)],
+            [TxOut(60_000, T.DEST_A), TxOut(39_000, T.SPK), TxOut(T.CAR_AMT - 300, e0_standin(T.CAR_A))])
+    T.sign_all(tx, [(T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_A))], {0: T.ALICE}, T.CAR_A)
+    a = T.anchor_through(ch, T.leaf(tx), 6_000)
+    ch.mine_to(T.P.T - 1)
+    assert not r.attempt("direct E1 spend with the oversized evidence",
+                         T.with_bundle(tx, [(0, EV_RESCUE, e1_payload(a, T.dchange(tx)))]), single=True)
+    assert r.steps[-1]["reason"] == "EV.BUNDLE_SIZE"
+    own, d = T.e5_theft(ch, dest=T.DEST_A, car_key=T.CAR_A)
+    assert r.attempt("the owner's E5 spend of U to her own destination", own)
+    ch.mine([own])
+    assert r.attempt("E1 challenge of that escrow with the same evidence",
+                     T.challenge(own, d, tx, None, a, [TxOut(60_000, T.DEST_A), TxOut(39_000, T.SPK)], T.CAR_A))
+    S.append(r.out)
+    return S
+
+
 def static_vectors():
     batching = []
     for n in (3, 5, 7):
@@ -1362,7 +1408,7 @@ def static_vectors():
 
 def run():
     S, w, w85, forged_steps, collision_steps = scenarios()
-    S = S + reason_scenarios() + sig_reason_scenarios()
+    S = S + reason_scenarios() + sig_reason_scenarios() + bundle_size_scenarios()
     batching, adversarial = static_vectors()
 
     def desc(d):
@@ -1402,7 +1448,7 @@ def run():
                "outputs_reproduced": ["60,000 to DEST_A", "39,000 to U's script"], "fee_from_E": 1_000}
 
     must = [s for s in forged_steps if "attempt" in s] + [s for s in collision_steps if "attempt" in s]
-    return {"spec": "ES8 revision 8.6 (draft)",
+    return {"spec": "ES8 revision 8.7 (draft)",
             "keys": {"U_privkey": "11" * 32, "carrier_A_privkey": "aa" * 32, "carrier_B_privkey": "bb" * 32,
                      "shrincs_p2tr_internal_privkey": "47" * 32, "shrincs_seed_privkey": "58" * 32,
                      "mixed_leaf_secp256k1_privkey": "69" * 32},
