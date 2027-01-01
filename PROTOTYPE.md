@@ -23,7 +23,7 @@ Expected results for revision 8.7 (draft, 1 January 2027), with either backend:
 | Check | Result |
 |---|---|
 | `test_model_es.py` | 102 passed |
-| `test_es8.py` | 289 passed |
+| `test_es8.py` | 290 passed |
 | `mutate_es.py` | 33/33 killed |
 | `mutate_es8.py` | 109/109 killed |
 | `replay_vectors.py` | 141 scenarios, 261 attempts, 0 mismatches |

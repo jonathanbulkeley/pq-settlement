@@ -3082,3 +3082,39 @@ def test_87_oversized_e1_evidence_is_usable_through_a_self_escrow_and_challenge(
     ch.mine([own])
     ch.mine([challenge(own, d, tx, None, a, [TxOut(60_000, DEST_A), TxOut(39_000, SPK)], CAR_A)])
     assert any(c.spk == DEST_A and c.amount == 60_000 for c in ch.node.utxos.values())
+
+
+def test_silent_attacker_earlier_commitment_takes_an_owner_escrow_opened_later():
+    """model/DRAFT11.md section 4: the attacker commits by E3 as soon as he breaks the key and stays
+    silent; the owner, acting later, commits and spends directly by E3, which opens an escrow; the
+    attacker's strictly lower bound challenges it, the coin is re-escrowed to him at the original
+    settlement height, the owner's later bound cannot displace him, and the re-escrow settles to him at
+    that height and not before. An owner who committed before the break is not exposed to this."""
+    ch = chain(); ch.mine_to(P.T - 1)
+    tx_att, d_att, a_att = commit_e3(ch, dest=DEST_B, car_key=CAR_B)      # at the break, anchored silently
+    ch.mine_to(ch.h + 20)                                                 # no visible action meanwhile
+    tx_own, d_own, a_own = commit_e3(ch, dest=DEST_A, car_key=CAR_A)      # the owner, after the break
+    assert d_att.commit_h < d_own.commit_h                                # strictly lower bound
+    deep(ch, a_own)
+    own = e3_spend(tx_own, d_own, a_own); ch.mine([own])                  # opens the owner's escrow
+    e = ch.node.utxos[(own.txid, 0)].height
+    s_orig = e + P.W
+    assert d_att.commit_h <= e - P.k                                      # the attacker's commitment is eligible
+    out, rd = reesc(ch, own, d_own, d_att)
+    assert rd.cls == CLASS_R and rd.settle_h == s_orig                    # 0x13 re-escrow, original height kept
+    att = challenge(own, d_own, tx_att, d_att, a_att, [out], CAR_B)
+    ch.mine([att])                                                        # the attacker goes loud
+    out2, _ = reesc(ch, att, rd, d_own)
+    with pytest.raises(Invalid) as ex:                                    # the owner's later bound loses
+        ch.mine([challenge(att, rd, tx_own, d_own, a_own, [out2], CAR_A)])
+    assert es8.reason_id(ex.value) == "CHAL.E3_NOT_OLDER"
+    ch.mine_to(s_orig - 2)
+    early = settle(att, rd)
+    with pytest.raises(Invalid) as ex:
+        ch.mine([early])                                                  # one block before s: rejected
+    assert es8.reason_id(ex.value) == "ESCROW.EARLY_SETTLEMENT"
+    ch.mine_to(s_orig - 1)
+    ch.mine([settle(att, rd)])                                            # at s_orig: accepted
+    assert ch.h == s_orig
+    assert any(c.spk == DEST_B and c.amount == AMT for c in ch.node.utxos.values())
+    assert not any(c.spk == DEST_A and c.amount == AMT for c in ch.node.utxos.values())

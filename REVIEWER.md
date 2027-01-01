@@ -18,7 +18,7 @@ review, not a proposal ready for deployment.
 ## How to check the claims
 
     pip install pytest                  # coincurve optional; a pure-Python fallback is included
-    python3 -m pytest -q test_model_es.py test_es8.py      # 391 passed
+    python3 -m pytest -q test_model_es.py test_es8.py      # 392 passed
     python3 mutate_es.py                                   # 33/33 rule mutations caught
     python3 mutate_es8.py                                  # 109/109 rule mutations caught
     python3 replay_vectors.py                              # 141 scenarios, 261 attempts, 0 mismatches

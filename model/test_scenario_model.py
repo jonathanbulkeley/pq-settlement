@@ -545,3 +545,62 @@ if __name__ == "__main__":
     for t in tests:
         t()
     print(f"{len(tests)} tests passed")
+
+
+# ---- draft 11: the silent attacker -----------------------------------------------------------------
+
+import draft11_studies as d11
+import draft9_studies as d9
+
+
+def test_draft11_silent_zero_is_the_immediate_attacker_under_es8_today():
+    for aware in (0.0, 0.5, 1.0):
+        for seed in range(5):
+            imm = d9.run_once("es8_today", "", None, 0, 10, aware, "none", seed)[:2]
+            sil = d11.run_silent("es8_today", 10_000, 0, 0, 10, aware, "none", seed)
+            assert abs(imm[0] - sil[0]) < 1e-9 and abs(imm[1] - sil[1]) < 1e-6
+
+
+def test_draft11_silence_beats_immediate_when_no_owner_acts_on_the_trigger():
+    for seed in range(5):
+        imm = d9.run_once("es8_today", "", None, 0, 10, 0.0, "none", seed)[1]
+        sil = d11.run_silent("es8_today", 10_000, 0, 91, 10, 0.0, "none", seed)[1]
+        assert sil > imm
+
+
+def test_draft11_silence_costs_the_attacker_when_every_owner_acts_on_the_trigger():
+    for seed in range(5):
+        imm = d9.run_once("es8_today", "", None, 0, 10, 1.0, "none", seed)[1]
+        sil = d11.run_silent("es8_today", 10_000, 0, 365, 10, 1.0, "none", seed)[1]
+        assert sil < imm
+
+
+def test_draft11_an_owner_who_commits_before_the_break_always_wins():
+    """Silence cannot take a coin whose owner committed before its key was broken."""
+    coins, up, plan = d9.build(0.0, "none", 3)
+    d9.owner_days(coins, up, plan, 56)
+    d11.resolve_silent(coins, up, plan, 56, 10)
+    for c in up:
+        if c.own_day < c.rank / 10:
+            assert c.winner == "owner"
+
+
+import draft11b_studies as d11b
+
+
+def test_draft11b_reveals_the_first_coin_broken():
+    """Every output in the large case holds 1,000 BTC, so the staged strategy's single early disclosure is
+    the first coin broken; it tests timing, not a decoy of lower value (review of draft 11.1)."""
+    coins, up, plan = d9.build(0.5, "none", 2)
+    c = d11b.revealed_coin(coins, 28, 10)
+    broken = [x for x in coins if not (x.pop == "A" and x.prepared) and x.rank / 10 <= 28]
+    assert len({x.amount for x in broken}) == 1
+    assert c is min(broken, key=lambda x: x.rank)
+
+
+def test_draft11b_holding_back_after_the_alarm_never_helps_under_es8_without_a_share():
+    """Once the alarm is given, holding coins back cannot slow any owner; at best it changes nothing."""
+    for seed in range(5):
+        sil = d11.run_silent("es8_today", 10_000, 0, 28, 10, 0.5, "none", seed)[1]
+        sel = d11b.run_select("es8_today", 10_000, 0, 28, 365, 10, 0.5, "none", seed)[1]
+        assert sel <= sil

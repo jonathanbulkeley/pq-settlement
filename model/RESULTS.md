@@ -134,7 +134,7 @@ The share grades an owner's prompt claim and a thief's prompt claim identically.
 
 ## 6. Preparation dominates
 
-"Patient" means something different under each policy. Under a share, waiting raises the attacker's share. Under es8\_today, waiting gains nothing, so the patient type is the same as immediate. Under the freeze, waiting gains nothing and only risks owners moving first. So the rational attacker is patient under a share and immediate under es8\_today and the freeze.
+"Patient" means something different under each policy. Under a share, waiting raises the attacker's share. Under es8\_today, waiting gains nothing, so the patient type is the same as immediate. Under the freeze, waiting gains nothing and only risks owners moving first. So the rational attacker is patient under a share and immediate under es8\_today and the freeze. This holds for the owner behaviours of this section, which act on the trigger and do not react to thefts. For owners who act only on the first visible theft, a different population, an attacker who commits silently and delays his first spend does better under es8\_today and the freeze too (`model/DRAFT11.md`).
 
 Owners' recovery against each policy's rational attacker, in BTC of the 800,000 BTC they held (large case, two-year ramp, s₀ = 0, C = 50):
 
