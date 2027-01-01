@@ -604,3 +604,39 @@ def test_draft11b_holding_back_after_the_alarm_never_helps_under_es8_without_a_s
         sil = d11.run_silent("es8_today", 10_000, 0, 28, 10, 0.5, "none", seed)[1]
         sel = d11b.run_select("es8_today", 10_000, 0, 28, 365, 10, 0.5, "none", seed)[1]
         assert sel <= sil
+
+
+# ---- draft 12: lead time between the trigger and the first real break ------------------------------
+
+import draft12_studies as d12
+
+
+def test_draft12_no_gap_reproduces_draft11():
+    for aware in (0.0, 0.5, 1.0):
+        for D in (0, 28):
+            a = d12.run_es8(0, D, 10, aware, "none", 1)
+            b = d11.run_silent("es8_today", 10_000, 0, D, 10, aware, "none", 1)
+            assert abs(a[0] - b[0]) < 1e-9 and abs(a[1] - b[1]) < 1e-6
+
+
+def test_draft12_owners_who_act_on_the_trigger_are_safe_from_silence_given_a_year_of_lead():
+    """With every owner acting on the trigger and a year before the first break, silence takes nothing
+    from owners that the immediate attacker would not."""
+    for seed in range(3):
+        imm = d12.run_es8(365, 0, 10, 1.0, "none", seed)[0]
+        sil = d12.run_es8(365, 56, 10, 1.0, "none", seed)[0]
+        assert sil >= imm
+
+
+def test_draft12_freeze_sunset_boundary():
+    """A break on or after the sunset day steals nothing under the freeze; a break just before it does."""
+    before = d12.run_freeze(729.99, 0, 10, 0.0, "none", 1)
+    at = d12.run_freeze(730, 0, 10, 0.0, "none", 1)
+    after = d12.run_freeze(730.01, 0, 10, 0.0, "none", 1)
+    assert before[1] > 0 and at[1] == 0 and after[1] == 0
+    assert before[0] <= at[0] == after[0]          # the first broken coin need not be an unprepared owner's
+
+
+def test_draft12_grid_includes_silence_ending_at_the_sunset():
+    assert 9.99 in d12.d_grid(720) and 10 in d12.d_grid(720) and 7 in d12.d_grid(720)
+    assert d12.d_grid(730) == d11.D_GRID
