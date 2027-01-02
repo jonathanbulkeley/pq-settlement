@@ -1,8 +1,8 @@
-# ES8 vectors: format and pass criteria (revision 8.7, draft)
+# ES8 vectors: format and pass criteria (revision 8.8, draft)
 
 This kit is for writing a second, independent implementation of ES8. Work from `ES8.md` and the
-pinned normative specifications it relies on (BIP340, BIP341 and BIP342, the `OP_CHECKSHRINCS`
-draft and SHRINCS 0.2.0). Do not read or adapt another ES8 implementation. The kit contains:
+pinned normative specifications it relies on (BIP340, BIP341 and BIP342, BIP360, the leaf version
+0xc2 draft and BIP363, pinned in `docs/HASHSTONE_PINS.txt`; revision 8.8). Do not read or adapt another ES8 implementation. The kit contains:
 
 | File | What it is |
 |---|---|
@@ -11,7 +11,8 @@ draft and SHRINCS 0.2.0). Do not read or adapt another ES8 implementation. The k
 | `vectors/bip341_wallet_test_vectors.json` | BIP341 reference vectors (key-path sighash) |
 | `vectors/core_sighash.json` | Bitcoin Core's legacy sighash vectors |
 | `vectors/core_script_assets_taproot.json.gz` | The 1,119 Taproot entries of Bitcoin Core's `script_assets_test.json` (qa-assets `0742ab8d`), revision 8.6 |
-| `vectors/hashcover_pq_script_assets.json.gz` | The 73 P2TR and 2 P2WSH entries of the `OP_CHECKSHRINCS` reference implementation's `pq_script_assets.json` (bitcoin-hashcover/bitcoin `a1ccb975`), revision 8.6 |
+| `vectors/hashstone_c2_vectors.json` | Hashstone's 200 leaf version 0xc2 and P2MR vectors (`bitcoin-hashstone/bips` `8d59a4c3`), revision 8.8 |
+| `vectors/es8_88_carrier.json` | The carrier's signature message byte for byte for both hash types, and the largest carrier witness, revision 8.8 |
 | `VECTORS.md` | This file |
 
 ## Pass criteria
@@ -35,11 +36,13 @@ draft and SHRINCS 0.2.0). Do not read or adapt another ES8 implementation. The k
 6. **Core's Taproot script assets (8.6).** Under pre-fork rules, every success witness in
    `vectors/core_script_assets_taproot.json.gz` verifies (1,119) and every failure witness of an
    entry marked `final` fails (359).
-7. **The `OP_CHECKSHRINCS` reference vectors (8.6).** Under the rules each entry's `flags` name
-   (with the SHRINCS opcodes defined when they include `CHECKSHRINCS`, and `OP_SUCCESS210` to
-   `OP_SUCCESS212` otherwise), every success witness in `vectors/hashcover_pq_script_assets.json.gz`
-   verifies (47) and every failure witness fails (28). The file's P2MR entries were left out because
-   ES8's prototype does not implement P2MR.
+7. **Hashstone's vectors (8.8).** Under Hashstone's rules, every entry of
+   `vectors/hashstone_c2_vectors.json` gives its recorded outcome: 118 valid and 82 invalid. (This
+   replaces the `OP_CHECKSHRINCS` reference vectors of revisions 8.6 and 8.7.)
+8. **The carrier vectors (8.8).** For both records in `vectors/es8_88_carrier.json`, rebuild
+   *tapleaf_hash* and *msg* from the recorded transaction and prevouts as ES8 §8 defines them, and
+   verify the recorded signature; check that the largest carrier witness is valid within the
+   element limit and the sigops budget.
 
 Report any case where `ES8.md` and the vectors disagree. That is a specification bug, and finding
 it is the point of the exercise.
@@ -54,6 +57,10 @@ normative (ES8 §17).
 The scenarios whose names begin `reason_` were added so that every §17 reason that can be broken alone is named by at least one single-violation attempt. Each ends in one rejected attempt. The 23 for ES8's own rules build the situation each rule governs; the 57 for the unchanged script and signature rules (`reason_sig_*`) fund one coin and spend it at height 11, before the trigger, so the script or signature is the only rule the transaction breaks. Two scenarios fund an escrow-form coin at height 0, standing for an output created before activation, so that a settlement can present a descriptor of an unknown class (`DESC.CLASS`) or a 0x13 descriptor without a bound (`DESC.E13_BOUND`).
 
 After this addition, 111 of the 121 reason IDs of revision 8.6 are named by a single-violation attempt; revision 8.7 adds a 122nd, `EV.BUNDLE_SIZE`, which its own scenario names (below). The other ten are the four `PROTO.*` prototype limits, which are not rules; `ANCHOR.INNER_POSITION`, which the static `batching_adversarial` vector names; `CHANGE.CAP`, `CHANGE.NOT_CARRIER` and `EV.NOT_LOWEST_CARRIER`, which appear only in attempts that break more than one rule; `ANCHOR.NO_HEADER`, which cannot be broken alone, because an anchor with no header is above the tip and so, after the trigger, also at or above T or above its bound; and `LEAF.PREVOUT_COUNT`, which validation cannot reach, because a challenge's prevout count is checked first under another reason.
+
+## The Hashstone carrier (revision 8.8)
+
+Every chain in the scenarios is funded with carrier coins, which are now P2MR outputs spent through the carrier leaf (ES8 §1), so none of the 141 scenarios of revision 8.7 is byte-identical here. Every shared attempt keeps its outcome and fee. Five keep their outcome with a new reason: in `carrier_selection`, a bundle moved to the second carrier is now `CARRIER.PLACEHOLDER` (that carrier's second element must be empty), replacing `EV.NOT_LOWEST_CARRIER`, which no longer exists; in the 8.5.2 scenario, the holder's second leaf that relabels the owner's destination is now `CHAL.CARRIER_LEAF`, because the declared carrier prevout does not match the carrier's leaf, which is checked before the signature; in `shrincs_v12_weak_mode_carrier`, carriers signed SIGHASH\_NONE are `CARRIER.SIGHASH` and `CHAL.CARRIER_SIGHASH`; and the v10 malformed SHRINCS signature is one byte short of S instead of 63 bytes, since a 63-byte signature would now fail on the sigops budget first, charged before the signature is read. In the reason scenarios, `reason_sig_tapscript_checkshrincsverify` is removed with its reason, and `reason_sig_tapscript_c2_size`, `reason_sig_tapscript_c2_push_size` and `reason_sig_tapscript_c2_checksigverify` are added for leaf version 0xc2 (a 6,001-byte element, a 6,001-byte push, and `OP_CHECKSIGVERIFY` of a SHRINCS key with an empty signature). The other tapscript reason scenarios stay in leaf version 0xc0; `reason_sig_tapscript_shrincs_encoding` and `reason_sig_tapscript_shrincs` move to 0xc2. The carrier's own rules (depth, placeholder, form, hash types, the challenge's leaf and hash-type checks, and activation) are tested in the prototype's `test_es88.py` and are not yet replayable scenarios.
 
 ## Bundle size (revision 8.7)
 

@@ -10,22 +10,22 @@ review, not a proposal ready for deployment.
 1. `SPEC_ES.md`: the settlement rules (classes E0 to E5, the trigger, escrow and challenge) and
    why they are shaped this way. About 20 minutes.
 2. `docs/THREAT_MODEL.md`: what the rules are designed to handle and what remains.
-3. `ES8.md`: the byte-level rules (revision 8.5.2 with the 8.6 and 8.7 drafts). §2 explains why all evidence sits in a
-   separate post-quantum "carrier" input; §3 and §9 cover the commitment leaf and output
+3. `ES8.md`: the byte-level rules (revision 8.5.2 with the 8.6, 8.7 and 8.8 drafts). §2 explains why all evidence sits in a
+   separate post-quantum "carrier" input, and §1 defines that carrier on Hashstone (8.8); §3 and §9 cover the commitment leaf and output
    matching, which is where the attacks found so far lived.
 4. `VECTORS.md`: what a second implementation must reproduce.
 
 ## How to check the claims
 
     pip install pytest                  # coincurve optional; a pure-Python fallback is included
-    python3 -m pytest -q test_model_es.py test_es8.py      # 392 passed
+    python3 -m pytest -q test_model_es.py test_es8.py test_es88.py   # 453 passed
     python3 mutate_es.py                                   # 33/33 rule mutations caught
-    python3 mutate_es8.py                                  # 109/109 rule mutations caught
-    python3 replay_vectors.py                              # 141 scenarios, 261 attempts, 0 mismatches
-    md5sum es8_vectors.json                                # 4288d24d70e6a89f8588a6d51b86a83b
-    python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest, steps through revision 8.6
+    python3 mutate_es8.py                                  # 123/123 rule mutations caught
+    python3 replay_vectors.py                              # 143 scenarios, 263 attempts, 0 mismatches
+    md5sum es8_vectors.json                                # f499bc8466f5dd75cbbb5d2514cb8c55
+    python3 realnode_check.py /path/to/unmodified/bitcoind # Bitcoin Core regtest, steps through revision 8.6, carriers as in 8.8
 
-    cd independent_go && go test ./... && go run . .      # second implementation, revision 8.7: 1,220 checks, 261/261
+    cd independent_go && go test ./... && go run . .      # second implementation, revision 8.7: 1,220 checks on the 8.7 vectors; not yet updated for 8.8
     ./diff_round.sh && ./diff_p2wsh.sh                     # differential rounds 6 and 5 (DIFFERENTIAL.md; round 4 used the same script)
 
 ## What has been shown
@@ -52,8 +52,9 @@ review, not a proposal ready for deployment.
   tighten.
 - The prototype reproduces the official BIP143 vector, all seven BIP341 key-path vectors and all
   500 legacy sighash vectors in Bitcoin Core's `sighash.json`, and, for revision 8.6, every Taproot
-  case in Core's `script_assets_test.json` and the P2TR and P2WSH cases of the `OP_CHECKSHRINCS`
-  reference vectors.
+  case in Core's `script_assets_test.json` and, for revision 8.8, all 200 of Hashstone's leaf
+  version 0xc2 vectors (revisions 8.6 and 8.7 were checked against the `OP_CHECKSHRINCS`
+  reference vectors instead).
 - Two attacks found during review are closed and pinned by vectors (`must_reproduce`): a forged
   carrier prevout that turned an owner's destination into fee (revision 7), and an ambiguity over
   where an escrow-shaped output may be created (revision 8.3). A third flaw, a spender challenging
@@ -70,14 +71,15 @@ review, not a proposal ready for deployment.
   prototype bug, now fixed (round 5; `DIFFERENTIAL.md`). On 1 January 2027, with the reason-coverage
   vectors and then revision 8.7, it was updated twice more in new sessions and reproduces all 261
   attempts, with no outcome or fee disagreement in 142,884 and 147,987 mutated rows (rounds 7 and 8).
+  It has not yet been updated for revision 8.8, whose carrier changes every scenario's bytes.
 
 ## What has not been shown
 
 - **No Bitcoin Core implementation.** Both implementations are models outside Core.
 - **No person has reviewed the second implementation.** It was written by a separate AI model
   working only from the specification; its value is that it did not see the prototype.
-- **Not covered:** segwit v0 sighash modes other than SIGHASH_ALL, the E2 (PACT) class, a real
-  post-quantum carrier in place of the stand-in, relay policy and package relay for carriers, and
+- **Not covered:** segwit v0 sighash modes other than SIGHASH_ALL, the E2 (PACT) class, Hashstone's vectors run against its Core branch (the
+  prototype's carrier now follows Hashstone, but only the prototype implements it), relay policy and package relay for carriers, and
   miner incentives.
 - **Deployment gate:** the design needs the future post-quantum output type to provide an
   unsigned witness slot for the carrier (`ES8.md` §14). That is a dependency on other work.

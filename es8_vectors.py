@@ -675,7 +675,7 @@ def scenarios():
     # At T each of these breaks two rules: the leaf does not succeed, so the input is not E0 (§1), and as an
     # elliptic-curve input it has no bundle. They are therefore not single-violation attempts.
     for label, stack in (("v02 invalid SHRINCS signature", [flip]),
-                         ("v10 malformed SHRINCS signature (63 bytes)", [lambda tx, c, s: T.shr()(tx, c, s)[:63]]),
+                         ("v10 malformed SHRINCS signature (one byte short of S)", [lambda tx, c, s: T.shr()(tx, c, s)[:-1]]),
                          ("explicit hash type 0x00", [lambda tx, c, s: T.shr()(tx, c, s) + b"\x00"])):
         assert not r.attempt(label, T.sh_spend(T.UT, T.AMT, spk, T.L1, cb, stack, out))
     assert not r.attempt("control block for a leaf the output does not commit to",
@@ -710,15 +710,15 @@ def scenarios():
     ch.mine_to(10)
     resc, _ = T.rescue(ch)
     coins = [(T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_A))]
-    from es8 import _even, bip341_sighash
-    resc.vin[1].witness = [_even(T.CAR_A).sign_schnorr(bip341_sighash(resc, 1, coins, 0x02), b"\x00" * 32) + b"\x02"]
+    from es8 import carrier_sig
+    resc.vin[1].witness[0] = carrier_sig(resc, 1, T.CAR_A, coins, 0x02)   # 8.8: CHAL.CARRIER_SIGHASH
     a_w = ch.anchor([T.leaf(resc)])[0]
     ch.mine_to(T.P.T - 1)
     tx, _ = T.escrowing(T.U, CLASS_E5, T.DEST_B)
     coins_b = [(T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_B))]
     good = T.with_bundle(tx, [(0, EV_NONE, e5_payload(0, T.DEST_B))])
     weak = tx.copy()
-    weak.vin[1].witness = [_even(T.CAR_B).sign_schnorr(bip341_sighash(weak, 1, coins_b, 0x02), b"\x00" * 32) + b"\x02"]
+    weak.vin[1].witness[0] = carrier_sig(weak, 1, T.CAR_B, coins_b, 0x02)   # 8.8: CARRIER.SIGHASH
     assert not r.attempt("thief E5 spend whose carrier is signed SIGHASH_NONE",
                          T.with_bundle(weak, [(0, EV_NONE, e5_payload(0, T.DEST_B))]), single=True)
     assert r.attempt("thief E5 spend with a SIGHASH_DEFAULT carrier", good)
@@ -1457,7 +1457,7 @@ def run():
                "outputs_reproduced": ["60,000 to DEST_A", "39,000 to U's script"], "fee_from_E": 1_000}
 
     must = [s for s in forged_steps if "attempt" in s] + [s for s in collision_steps if "attempt" in s]
-    return {"spec": "ES8 revision 8.7 (draft)",
+    return {"spec": "ES8 revision 8.8 (draft)",
             "keys": {"U_privkey": "11" * 32, "carrier_A_privkey": "aa" * 32, "carrier_B_privkey": "bb" * 32,
                      "shrincs_p2tr_internal_privkey": "47" * 32, "shrincs_seed_privkey": "58" * 32,
                      "mixed_leaf_secp256k1_privkey": "69" * 32},
