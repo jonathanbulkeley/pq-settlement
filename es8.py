@@ -1659,6 +1659,8 @@ def pre_fork_accepts(tx: "Tx", prevouts: list, hashstone: bool = False) -> None:
             continue                                     # unknown witness version: anything goes
         else:
             raise Invalid("legacy rules: output type not modelled")
+    if sum(o.value for o in tx.vout) > sum(a for a, _ in prevouts):
+        raise Invalid("outputs exceed inputs")             # Core's CheckTxInputs (8.8)
 
 
 def legacy_consensus_accepts(tx: "Tx", prevouts: list) -> None:
@@ -1957,11 +1959,8 @@ class Node:
             # revision 8.8 draft, R1: ES8 is inactive here. No input is classified, the trigger is not
             # evaluated, no bundle is parsed and no escrow rule applies; today's rules, or Hashstone's
             # where it is active, decide alone.
-            pre_fork_accepts(tx, prevouts, hashstone=h >= p.hashstone_h)
-            fee = sum(a for a, _ in prevouts) - sum(o.value for o in tx.vout)
-            if fee < 0:
-                raise Invalid("outputs exceed inputs")
-            return fee
+            pre_fork_accepts(tx, prevouts, hashstone=h >= p.hashstone_h)     # checks value too
+            return sum(a for a, _ in prevouts) - sum(o.value for o in tx.vout)
         T = self.trigger()
         after_T = T is not None and h >= T
 

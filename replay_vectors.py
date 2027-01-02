@@ -17,7 +17,8 @@ def blk(j):
 
 def replay(sc):
     p = sc["params"]
-    params = Params(T=p["T"], W=p["W"], k=p["k"], d=p["d"])
+    params = Params(T=p["T"], W=p["W"], k=p["k"], d=p["d"],
+                    hashstone_h=p.get("hashstone_h", 0), es8_h=p.get("es8_h", 0))   # 8.8, R1; absent means 0
     funding = {(bytes.fromhex(f["txid"])[::-1], f["vout"]): Coin(f["amount"], bytes.fromhex(f["spk"]), 0)
                for f in sc["funding"]}
 

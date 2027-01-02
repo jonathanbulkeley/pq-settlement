@@ -28,8 +28,8 @@ Expected results for revision 8.8 (draft, 2 January 2027), with either backend:
 | `test_es88.py` | 53 passed |
 | `mutate_es.py` | 33/33 killed |
 | `mutate_es8.py` | 123/123 killed |
-| `replay_vectors.py` | 143 scenarios, 263 attempts, 0 mismatches |
-| `es8_vectors.json` md5 | f499bc8466f5dd75cbbb5d2514cb8c55 (revision 8.8: every scenario changes, because the carrier coins every chain is funded with are now P2MR; three 0xc2 reason scenarios replace `reason_sig_tapscript_checkshrincsverify`; the 8.7 file was md5 4288d24d70e6a89f8588a6d51b86a83b, revision 8.7: the 139 scenarios of md5 aaf9a9e89c40bd7282fb2c8a900a04f4 unchanged and two bundle-size scenarios added; that file, 1 January 2027: 80 reason-coverage scenarios added to the 59 of md5 606ddc2f84b0c9a93972bd789035aa07, which are unchanged; that file, revision 8.6 draft: of the 43 scenarios of md5 1db79458724a1ca11e62a996bd886ce5, 42 unchanged and one with d moved from 0 to 1; 15 Taproot script-path scenarios and one canary-block scenario added) |
+| `replay_vectors.py` | 155 scenarios, 319 attempts, 0 mismatches |
+| `es8_vectors.json` md5 | a55cfc62260de9b1e689c987b40cbfa3 (revision 8.8: every scenario changes, because the carrier coins every chain is funded with are now P2MR; three 0xc2 reason scenarios replace `reason_sig_tapscript_checkshrincsverify`; twelve `8.8` scenarios are added for the carrier and the deployment gate; the 8.7 file was md5 4288d24d70e6a89f8588a6d51b86a83b, revision 8.7: the 139 scenarios of md5 aaf9a9e89c40bd7282fb2c8a900a04f4 unchanged and two bundle-size scenarios added; that file, 1 January 2027: 80 reason-coverage scenarios added to the 59 of md5 606ddc2f84b0c9a93972bd789035aa07, which are unchanged; that file, revision 8.6 draft: of the 43 scenarios of md5 1db79458724a1ca11e62a996bd886ce5, 42 unchanged and one with d moved from 0 to 1; 15 Taproot script-path scenarios and one canary-block scenario added) |
 
 Revision 8.4.5 (tag `v8.4.5`) gave 82, 105, 27/27, 51/51 and md5 b1d5ba385b671f9f9f9bff1ebab3081e.
 The abstract model represents a committed transaction as spending U alone; multi-input committed

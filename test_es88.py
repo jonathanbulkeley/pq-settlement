@@ -161,15 +161,26 @@ def test_committed_form_with_two_carriers_and_a_challenge_that_verifies_both():
 
 # ================================================================== R2: each failure of the carrier form
 
+def r2_spk(mutate):
+    _, s0, c0 = carrier_output(CAR_B)
+    return mutate([None, None, s0, c0], e0_standin(CAR_B))[1]
+
+
 def r2_case(mutate):
-    """An E5 spend with a bundle in a carrier whose witness or leaf is changed by mutate(w, spk),
-    which returns (witness, spk of the funded coin). The spend is signed under the changed leaf, so
-    only the R2 form is wrong."""
+    ch = custom_chain(r2_spk(mutate))
+    tx = r2_tx(mutate, CUSTOM_OP)
+    ch.mine_to(P.T - 1)
+    return ch, tx
+
+
+def r2_tx(mutate, op):
+    """An E5 spend with a bundle in a carrier at op whose witness or leaf is changed by
+    mutate(w, spk), which returns (witness, spk of the funded coin). The spend is signed under the
+    changed leaf, so only the R2 form is wrong."""
     _, s0, c0 = carrier_output(CAR_B)
     w, spk = mutate([None, None, s0, c0], e0_standin(CAR_B))
-    ch = custom_chain(spk)
     d = es8.Descriptor(U[0], U[1], AMT, SPK, CLASS_E5, DEST_B, 0)
-    tx = Tx([TxIn(*U), TxIn(*CUSTOM_OP)], [TxOut(AMT, d.spk()), TxOut(CAR_AMT - 500, spk)])
+    tx = Tx([TxIn(*U), TxIn(*op)], [TxOut(AMT, d.spk()), TxOut(CAR_AMT - 500, spk)])
     coins = [(AMT, SPK), (CAR_AMT, spk)]
     es8.sign_p2wpkh(tx, 0, ALICE, AMT)
     script = w[-2] if w[-1][:1] != b"\x50" else w[-3]
@@ -178,8 +189,7 @@ def r2_case(mutate):
     sig = SHRINCS363.shrincs_sign(msg, SHRINCS_CTX, shrincs363_keypair(CAR_B)[0], 0, None)
     w[0], w[1] = sig, bundle([(0, EV_NONE, e5_payload(0, DEST_B))])
     tx.vin[1].witness = w
-    ch.mine_to(P.T - 1)
-    return ch, tx
+    return tx
 
 
 def leaf_root(script, lv, siblings=(es8.CARRIER_SIBLING,)):

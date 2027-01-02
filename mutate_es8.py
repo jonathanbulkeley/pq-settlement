@@ -124,7 +124,7 @@ M = {
     'P-521 signature verified': ('            good = bool(P521.verify(msg, pk, body))', '            good = True'),
     'ES8 inactive below activation (8.8 R1)': ('        if h < p.hashstone_h or h < p.es8_h:', '        if False:'),
     'Hashstone rules where ES8 is inactive (8.8 R1)': ('            pre_fork_accepts(tx, prevouts, hashstone=h >= p.hashstone_h)', '            pre_fork_accepts(tx, prevouts, hashstone=False)'),
-    'value conserved where ES8 is inactive (8.8 R1)': ('            if fee < 0:\n                raise Invalid("outputs exceed inputs")', '            if False:\n                raise Invalid("outputs exceed inputs")'),
+    'value conserved where ES8 is inactive (8.8 R1)': ('    if sum(o.value for o in tx.vout) > sum(a for a, _ in prevouts):\n        raise Invalid("outputs exceed inputs")', '    if False:\n        raise Invalid("outputs exceed inputs")'),
 }
 here = pathlib.Path(__file__).parent
 alive = []

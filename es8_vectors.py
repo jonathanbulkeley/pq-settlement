@@ -11,6 +11,7 @@ import json
 from dataclasses import replace
 
 import test_es8 as T
+import es8
 from es8 import (CLASS_E5, EV_NONE, EV_RESCUE, Block, Invalid, Params, Tx, TxIn, TxOut, agg_branch,
                  agg_climb, agg_root, bundle, commit_leaf, committed_form, e0_standin, e1_payload,
                  e5_payload, legacy_consensus_accepts, op_return, p2tr_scripts, reason_id, sign_p2tr, tagged, u64,
@@ -28,7 +29,9 @@ class Rec:
     def __init__(self, name, ch, note=""):
         self.ch, self.steps = ch, []
         self.out = {"name": name, "note": note,
-                    "params": {"T": ch.p.T, "W": ch.p.W, "k": ch.p.k, "d": ch.p.d},
+                    "params": {"T": ch.p.T, "W": ch.p.W, "k": ch.p.k, "d": ch.p.d,
+                               # revision 8.8, R1: recorded only when not 0, so older scenarios are unchanged
+                               **{k: getattr(ch.p, k) for k in ("hashstone_h", "es8_h") if getattr(ch.p, k)}},
                     "funding": [{"txid": op[0][::-1].hex(), "vout": op[1], "amount": amt, "spk": spk.hex()}
                                 for op, amt, spk in ch.funding],
                     "steps": self.steps}
@@ -638,7 +641,7 @@ def scenarios():
 
     # ---------------------------------------------------------------- Taproot script path and the
     # authorizing SHRINCS predicate (docs/MINIMAL_CORE.md draft 3.15, vectors 1 to 27). Signatures
-    # are SHRINCS 0.2.0 (es8.shrincs_key, derived from the key below). Each script vector spends its own P2TR output twice: at
+    # are BIP363 SHRINCS in leaf version 0xc2 since revision 8.8 (es8.shrincs_key). Each script vector spends its own P2TR output twice: at
     # T - 1, where it must be valid (the script succeeds), and at T without evidence, where an E0
     # input is valid and an elliptic-curve input fails with EV.MISSING_BUNDLE.
     cases = [(n, sc, st, want) for n, sc, st, want in T.SCRIPT_VECTORS]
@@ -1345,6 +1348,205 @@ def sig_reason_scenarios():
     return S
 
 
+def hashstone_scenarios():
+    """Revision 8.8: the Hashstone carrier (ES8 §1, §3, §8) and the deployment gate (R1), as
+    replayable scenarios; the same cases as test_es88.py."""
+    import test_es88 as H
+    from dataclasses import replace as _replace
+    from es8 import carrier_sig
+    S = []
+    E5B = [(0, EV_NONE, e5_payload(0, T.DEST_B))]
+
+    # ---- carrier depth
+    specs = [(0, []), (1, [H.SIB1]), (2, [H.SIB1, H.SIB2])]
+    built = []
+    for depth, sibs in specs:
+        spk, script, control = H.custom_carrier(T.CAR_B, sibs)
+        built.append(((bytes([0x88, depth]) * 16, 0), spk, script, control))
+    ch = T.chain(coins=((T.U, T.AMT, T.SPK),) + tuple((op, T.CAR_AMT, spk) for op, spk, _, _ in built))
+    r = Rec("8.8 carrier depth", ch, "ES8 §1: a carrier leaf at Merkle depth 1 or 2 carries the bundle; at depth 0 "
+            "(a one-byte control block) Hashstone's rules accept the spend but it is not a carrier")
+    ch.mine_to(T.P.T - 1)
+    for (op, spk, script, control), (depth, _) in zip(built, specs):
+        tx, d, _ = H.e5_spend(op, spk, T.CAR_B, script, control)
+        ok = r.attempt(f"E5 spend whose carrier leaf is at depth {depth}", H.put_bundle(tx, d), single=(depth == 0))
+        assert ok == (depth > 0)
+    S.append(r.out)
+
+    # ---- two carriers and the placeholder
+    ch = T.chain()
+    r = Rec("8.8 second carrier placeholder", ch, "ES8 §1: every carrier but the lowest-index one has an empty second "
+            "element; the committed form removes both (§3)")
+    ch.mine_to(T.P.T - 1)
+    assert not r.attempt("second carrier's placeholder is 0x00", H.two_carrier_e5(ch, second=b"\x00")[0], single=True)
+    assert not r.attempt("second carrier has no placeholder", H.two_carrier_e5(ch, drop_second=True)[0], single=True)
+    tx, _ = H.two_carrier_e5(ch)
+    assert r.attempt("two carriers, the second with an empty placeholder", tx)
+    ch.mine([tx])
+    S.append(r.out)
+
+    ch = T.chain()
+    r = Rec("8.8 challenge with two committed carriers", ch, "ES8 §3, §8: a rescue with two carriers is anchored; "
+            "the challenge verifies both committed carriers from the anchored prevouts")
+    ch.mine_to(10)
+    resc, a, _ = T.rescue_two_carriers(ch)
+    t, d = T.stolen_after(ch)
+    other = [(T.CAR_AMT, e0_standin(T.CAR_A)), (T.CAR_AMT, e0_standin(T.CAR_A))]
+    w = T.escrow_ev(T.EV_CHALLENGE, T.challenge_payload(d, resc, None, other, a, T.dchange(resc)))
+    assert r.attempt("challenge citing the two-carrier rescue", Tx([TxIn(t.txid, 0, witness=[w])], [TxOut(99_000, T.DEST_A)]))
+    S.append(r.out)
+
+    # ---- each failure of the carrier form
+    ops = {n: (bytes([0x89, i]) * 16, 0) for i, n in enumerate(H.R2_FAILURES)}
+    ch = T.chain(coins=((T.U, T.AMT, T.SPK),) + tuple((ops[n], T.CAR_AMT, H.r2_spk(m)) for n, (m, _) in H.R2_FAILURES.items()))
+    r = Rec("8.8 carrier form failures", ch, "ES8 §1: a P2MR input spent through another script, another push of the "
+            "key or leaf version 0xc0 is not a carrier; the carrier leaf with control byte 0xc2, a path that does "
+            "not reach the program, an annex or a fifth item is not a valid carrier")
+    ch.mine_to(T.P.T - 1)
+    for n, (m, reason) in H.R2_FAILURES.items():
+        # in leaf version 0xc0 the input is also not a carrier, so the bundle is missing too: two violations
+        assert not r.attempt(f"carrier form: {n}", H.r2_tx(m, ops[n]), single=(n != "leaf version 0xc0"))
+        assert r.steps[-1]["reason"] == reason, n
+    S.append(r.out)
+
+    # ---- hash types at the spend
+    ch = T.chain()
+    r = Rec("8.8 carrier hash types", ch, "ES8 §1: only SIGHASH_DEFAULT (S bytes) and SIGHASH_ALL (S + 1 bytes ending 0x01) "
+            "authorize a carrier")
+    ch.mine_to(T.P.T - 1)
+    coins = [(T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_B))]
+
+    def variant(f):
+        tx, _ = T.escrowing(T.U, CLASS_E5, T.DEST_B)
+        tx.vin[1].witness[0] = f(tx)
+        return T.with_bundle(tx, E5B)
+    for h in H.BAD_HT:
+        assert not r.attempt(f"carrier signed with hash type 0x{h:02x}",
+                             variant(lambda tx, h=h: carrier_sig(tx, 1, T.CAR_B, coins, h)), single=True)
+    assert not r.attempt("carrier signature with an explicit 0x00 byte",
+                         variant(lambda tx: carrier_sig(tx, 1, T.CAR_B, coins) + b"\x00"), single=True)
+    assert not r.attempt("empty carrier signature", variant(lambda tx: b""), single=True)
+
+    def s_plus_2(tx):
+        sg = carrier_sig(tx, 1, T.CAR_B, coins)
+        return sg + b"\x00\x01"
+    assert not r.attempt("carrier signature of S + 2 bytes ending 0x01", variant(s_plus_2), single=True)
+    all_ = variant(lambda tx: carrier_sig(tx, 1, T.CAR_B, coins, 0x01))
+    assert r.attempt("carrier signed SIGHASH_ALL", all_)
+    ch.mine([all_])
+    S.append(r.out)
+
+    # ---- hash types, leaf and signature in a challenge
+    ch = T.chain()
+    r = Rec("8.8 challenge carrier checks", ch, "ES8 §8 step 3: after the anchor check each committed carrier's leaf, "
+            "hash type and signature are checked, in that order, against its declared prevout")
+    ch.mine_to(10)
+    resc, _ = T.rescue(ch)
+    car_a = [(T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_A))]
+    anchored = []
+    for label, f in [(f"hash type 0x{h:02x}", lambda v, h=h: carrier_sig(v, 1, T.CAR_A, car_a, h)) for h in H.BAD_HT] + \
+                    [("an explicit 0x00 byte", lambda v: carrier_sig(v, 1, T.CAR_A, car_a) + b"\x00"),
+                     ("an empty signature", lambda v: b"")]:
+        v = resc.copy()
+        v.vin[1].witness[0] = f(v)
+        anchored.append((label, v, ch.anchor([T.leaf(v)])[0]))
+    foreign = [(T.CAR_AMT, e0_standin(T.CAR_B))]
+    a_foreign = ch.anchor([es8.commit_leaf(resc, [(T.AMT, T.SPK)] + foreign, ())])[0]
+    amount = [(T.CAR_AMT + 1, e0_standin(T.CAR_A))]
+    a_amount = ch.anchor([es8.commit_leaf(resc, [(T.AMT, T.SPK)] + amount, ())])[0]
+    a_own = ch.anchor([T.leaf(resc)])[0]
+    t, d = T.stolen_after(ch)
+    for label, v, a in anchored:
+        assert not r.attempt(f"challenge whose committed carrier has {label}",
+                             H.challenge_of(t, d, v, [(T.CAR_AMT, e0_standin(T.CAR_A))], a), single=True)
+    assert not r.attempt("challenge whose committed carrier declares another party's P2MR output",
+                         H.challenge_of(t, d, resc, foreign, a_foreign, ()), single=True)
+    assert not r.attempt("challenge whose anchored leaf declares the carrier's amount as one sat more",
+                         H.challenge_of(t, d, resc, amount, a_amount, ()), single=True)
+    assert not r.attempt("challenge declaring a prevout other than the one anchored",
+                         H.challenge_of(t, d, resc, amount, a_own), single=True)
+    assert r.attempt("challenge citing the rescue as signed and anchored",
+                     H.challenge_of(t, d, resc, [(T.CAR_AMT, e0_standin(T.CAR_A))], a_own))
+    S.append(r.out)
+
+    # ---- the largest carrier witness
+    ch = T.chain()
+    r = Rec("8.8 largest carrier witness", ch, "ES8 §14: a 6,000-byte bundle with a stateless SIGHASH_ALL signature "
+            "(5,778 bytes) in one carrier is valid within the element limit and the sigops budget")
+    ch.mine_to(T.P.T - 1)
+    big, _ = H.largest_carrier()
+    assert r.attempt("largest carrier witness", big)
+    S.append(r.out)
+
+    # ---- the authorizing predicate in leaf version 0xc2
+    q = T.PUSH_SK + T.VFY
+    cases = [("OP_SWAP twice before OP_CHECKSIGVERIFY", T.PUSH_SK + b"\x7c\x7c" + T.VFY + T.OP_1, [T.shr()], "EC"),
+             ("a qualifying check in a skipped branch, then an executed one",
+              b"\x00" + T.OP_IF + q + T.OP_ENDIF + q + T.OP_1, [T.shr()], "E0"),
+             ("the only qualifying check in a skipped branch", b"\x00" + T.OP_IF + q + T.OP_ENDIF + T.OP_1, [], "EC")]
+    outs = []
+    for i, (n, sc, st, want) in enumerate(cases):
+        spk, tk, cb = T.sh_output(sc)
+        outs.append(((bytes([0x8a, i]) * 16, 0), spk, cb))
+    fail_sc = q + b"\x00\x69" + T.OP_1
+    fspk, _, fcb = T.sh_output(fail_sc)
+    fop = (b"\x8b" * 32, 0)
+    ch = T.chain(coins=tuple((op, T.AMT, spk) for op, spk, _ in outs) + ((fop, T.AMT, fspk),))
+    r = Rec("8.8 predicate execution", ch, "ES8 §1: the key must be the push immediately before the opcode; only an "
+            "executed qualifying check sets the record; a leaf that fails after a qualifying check is invalid")
+    ch.mine_to(T.P.T - 2)
+    txs = [T.sh_spend(op, T.AMT, spk, sc, cb, st, [TxOut(T.AMT - 500, T.DEST_A)])
+           for (op, spk, cb), (n, sc, st, want) in zip(outs, cases)]
+    for tx, (n, *_rest) in zip(txs, cases):
+        assert r.attempt(f"{n}: before T, the script succeeds", tx)
+    assert not r.attempt("a qualifying check followed by 0 OP_VERIFY",
+                         T.sh_spend(fop, T.AMT, fspk, fail_sc, fcb, [T.shr()], [TxOut(T.AMT - 500, T.DEST_A)]), single=True)
+    ch.mine()
+    for tx, (n, sc, st, want) in zip(txs, cases):
+        ok = r.attempt(f"{n}: at T without evidence, expected {want}", tx, single=(want == "EC"))
+        assert ok == (want == "E0"), n
+    S.append(r.out)
+
+    # ---- the deployment gate (R1)
+    d5 = es8.Descriptor(T.U[0], T.U[1], T.AMT, T.SPK, CLASS_E5, T.DEST_B, 0)
+    for name, hs, e8 in (("hashstone inactive", 300, 0), ("ES8 scheduled, hashstone inactive", 300, 250),
+                         ("hashstone active, ES8 inactive", 0, 300)):
+        ch = T.chain(p=_replace(T.P, hashstone_h=hs, es8_h=e8))
+        r = Rec(f"8.8 activation: {name}", ch, "ES8 §1, R1: at heights where ES8 is inactive no ES8 rule applies; "
+                "today's rules, or Hashstone's where it is active, decide alone")
+        ch.mine_to(T.P.T + 5)
+        plain = Tx([TxIn(*T.U)], [TxOut(T.AMT - 500, T.DEST_B)])
+        es8.sign_p2wpkh(plain, 0, T.ALICE, T.AMT)
+        assert r.attempt("elliptic-curve spend after T with no bundle", plain)
+        c = T.CARS.next(T.CAR_B)
+        unnamed = Tx([TxIn(*c)], [TxOut(T.CAR_AMT - 500, d5.spk())])
+        es8.sign_e0(unnamed, 0, T.CAR_B, [(T.CAR_AMT, e0_standin(T.CAR_B))])
+        unnamed.vin[0].witness[1] = b"not a bundle"
+        assert r.attempt("unnamed escrow-form output, carrier second element not a bundle", unnamed)
+        c = T.CARS.next(T.CAR_B)
+        bad = Tx([TxIn(*c)], [TxOut(T.CAR_AMT - 500, e0_standin(T.CAR_B))])
+        es8.sign_e0(bad, 0, T.CAR_B, [(T.CAR_AMT, e0_standin(T.CAR_B))])
+        b = bytearray(bad.vin[0].witness[0]); b[40] ^= 1
+        bad.vin[0].witness[0] = bytes(b)
+        ok = r.attempt("carrier with a broken SHRINCS signature", bad, single=True)
+        assert ok == (hs > T.P.T + 6)
+        over = Tx([TxIn(*T.U)], [TxOut(T.AMT + 1, T.DEST_B)])
+        es8.sign_p2wpkh(over, 0, T.ALICE, T.AMT)
+        assert not r.attempt("outputs worth one sat more than the input", over, single=True)
+        S.append(r.out)
+
+    ch = T.chain(p=_replace(T.P, hashstone_h=150, es8_h=120))
+    r = Rec("8.8 activation height", ch, "ES8 §1, R1: ES8 applies from the first height at which both deployments are active")
+    ch.mine_to(148)
+    plain = Tx([TxIn(*T.U)], [TxOut(T.AMT - 500, T.DEST_B)])
+    es8.sign_p2wpkh(plain, 0, T.ALICE, T.AMT)
+    assert r.attempt("elliptic-curve spend with no bundle at height 149", plain)
+    ch.mine()
+    assert not r.attempt("the same spend at height 150", plain, single=True)
+    S.append(r.out)
+    return S
+
+
 def bundle_size_scenarios():
     """Revision 8.7: the 6,000-byte bundle limit (ES8 §6). Bundle sizes are set by padding one E5
     destination, a script led by OP_RETURN, which has no escrow form and is valid to create."""
@@ -1417,7 +1619,7 @@ def static_vectors():
 
 def run():
     S, w, w85, forged_steps, collision_steps = scenarios()
-    S = S + reason_scenarios() + sig_reason_scenarios() + bundle_size_scenarios()
+    S = S + reason_scenarios() + sig_reason_scenarios() + bundle_size_scenarios() + hashstone_scenarios()
     batching, adversarial = static_vectors()
 
     def desc(d):
