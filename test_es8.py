@@ -3118,3 +3118,61 @@ def test_silent_attacker_earlier_commitment_takes_an_owner_escrow_opened_later()
     assert ch.h == s_orig
     assert any(c.spk == DEST_B and c.amount == AMT for c in ch.node.utxos.values())
     assert not any(c.spk == DEST_A and c.amount == AMT for c in ch.node.utxos.values())
+
+
+def test_hashstone_c2_vectors():
+    """Revision 8.8 draft, first implementation gate: Hashstone's 200 vectors for leaf version 0xc2
+    and P2MR (bitcoin-hashstone/bips 8d59a4c3, bip-tapscript-c2/test-vectors.json, vendored unmodified
+    in vectors/hashstone_c2_vectors.json) give the recorded outcome, with real BIP363 SHRINCS and
+    P-521 signatures, and each failure has the prototype reason matching Core's error."""
+    import hashlib as _h
+    from es8 import Reader
+    raw = (HERE / "vectors" / "hashstone_c2_vectors.json").read_bytes()
+    assert _h.sha256(raw).hexdigest() == "d65614c00c2aa321d211c12dec489df85a81a50c908e3627d5cba26cababcb62"
+    v = json.loads(raw)
+    assert len(v) == 200
+
+    def txout(h):
+        b = bytes.fromhex(h)
+        r = Reader(b[8:])
+        return int.from_bytes(b[:8], "little"), r.take(r.compact())
+    hashtype = {"SIG.TAPROOT_HASHTYPE", "SIG.TAPROOT_SINGLE", "SIG.TAPSCRIPT_ENCODING"}
+    core = {
+        "Empty public key in tapscript": {"SIG.TAPSCRIPT_EMPTY_KEY"},
+        "Invalid P-521 signature": {"SIG.TAPSCRIPT_P521"},
+        "Invalid P-521 signature hash type": hashtype,
+        "Invalid P-521 signature size": {"SIG.TAPSCRIPT_ENCODING"},
+        "Invalid SHRINCS signature": {"SIG.TAPSCRIPT_SHRINCS"},
+        "Invalid SHRINCS signature hash type": hashtype,
+        "Invalid SHRINCS signature size": {"SIG.TAPSCRIPT_ENCODING"},
+        "Invalid Schnorr signature size": {"SIG.TAPSCRIPT_ENCODING"},
+        "OP_CHECKMULTISIG(VERIFY) is not available in tapscript": {"SIG.TAPSCRIPT_DISABLED"},
+        "OP_IF/NOTIF argument must be minimal in tapscript": {"SIG.TAPSCRIPT_MINIMALIF"},
+        "Operation not valid with the current stack size": {"SIG.TAPSCRIPT_UNDERFLOW"},
+        "Push value size limit exceeded": {"SIG.TAPSCRIPT_PUSH_SIZE", "SIG.TAPSCRIPT_SIZE"},
+        "Script evaluated without error but finished with a false/empty top stack element": {"SIG.TAPSCRIPT"},
+        "Script failed an OP_CHECKSIGVERIFY operation": {"SIG.TAPSCRIPT_CHECKSIGVERIFY"},
+        "Script failed an OP_EQUALVERIFY operation": {"SIG.TAPSCRIPT_EQUALVERIFY"},
+        "Script failed an OP_VERIFY operation": {"SIG.TAPSCRIPT_VERIFY"},
+        "Script number overflowed or is non-minimally encoded": {"SIG.TAPSCRIPT_NUM_SIZE"},
+        "Stack size limit exceeded": {"SIG.TAPSCRIPT_STACK"},
+        "Too much signature validation relative to witness weight": {"SIG.TAPSCRIPT_BUDGET"},
+        "Witness program hash mismatch": {"SIG.TAPROOT_COMMITMENT"},
+    }
+    ok = fail = 0
+    for t in v:
+        prev, i = [txout(p) for p in t["prevouts"]], int(t["index"])
+        tx = parse_tx(bytes.fromhex(t["tx"]))
+        side = "success" if "success" in t else "failure"
+        w = [bytes.fromhex(x) for x in t[side]["witness"]]
+        flags = t.get("flags", "").split(",")
+        try:
+            es8.verify_input(tx, i, w, prev, fork=False, hashstone="P2MR" in flags and "TAPSCRIPT_C2" in flags)
+            got = True
+        except Invalid as e:
+            assert es8.reason_id(e) in core[t["error"]], (t["comment"], e, t["error"])
+            got = False
+        assert got == (side == "success"), (t["comment"], side)
+        ok += got
+        fail += not got
+    assert (ok, fail) == (118, 82)
