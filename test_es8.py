@@ -122,7 +122,7 @@ def escrowing_short(bound, esc_value, dest=DEST_A, car_key=CAR_A):
 
 def with_bundle(tx, entries):
     t = tx.copy()
-    t.vin[1].witness = t.vin[1].witness[:1] + [bundle(entries)]
+    t.vin[1].witness = [t.vin[1].witness[0], bundle(entries)] + t.vin[1].witness[2:]
     return t
 
 
@@ -142,9 +142,9 @@ def e3_spend(tx, d, a):
     return with_bundle(tx, [(0, EV_COMMIT, e3_payload(0, d.dest_spk, d.commit_h, a, dchange(tx)))])
 
 
-def challenge(esc_tx, d, committed, cdesc, a, outs, car_key, extra_ins=(), extra_coins=()):
+def challenge(esc_tx, d, committed, cdesc, a, outs, car_key, extra_ins=(), extra_coins=(), raw=False):
     other = [(CAR_AMT, e0_standin(car_key))]
-    w = escrow_ev(EV_CHALLENGE, challenge_payload(d, committed, cdesc, other, a, dchange(committed)))
+    w = escrow_ev(EV_CHALLENGE, challenge_payload(d, committed, cdesc, other, a, dchange(committed), raw=raw))
     return Tx([TxIn(esc_tx.txid, 0, witness=[w])] + list(extra_ins), outs)
 
 
@@ -295,11 +295,11 @@ def test_bundle_entries_must_be_strictly_ordered():
     sign_all(tx, coins, {0: ALICE, 1: ALICE}, CAR_B)
     good = [(0, EV_NONE, e5_payload(0, DEST_B)), (1, EV_NONE, e5_payload(1, DEST_B))]
     bad = tx.copy()
-    bad.vin[2].witness = bad.vin[2].witness[:1] + [bundle(good[::-1])]
+    bad.vin[2].witness = [bad.vin[2].witness[0], bundle(good[::-1])] + bad.vin[2].witness[2:]
     with pytest.raises(Invalid, match="strictly increasing"):
         ch.mine([bad])
     ok = tx.copy()
-    ok.vin[2].witness = ok.vin[2].witness[:1] + [bundle(good)]
+    ok.vin[2].witness = [ok.vin[2].witness[0], bundle(good)] + ok.vin[2].witness[2:]
     ch.mine([ok])
     assert sum(1 for c in ch.node.utxos.values() if c.spk[:2] == b"\x53\x20") == 2
 
@@ -313,9 +313,9 @@ def test_two_bundles_are_invalid():
     coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B)), (CAR_AMT, e0_standin(CAR_B))]
     sign_all(t2, coins, {0: ALICE}, CAR_B)
     b = bundle([(0, EV_NONE, e5_payload(0, DEST_B))])
-    t2.vin[1].witness.append(b)
-    t2.vin[2].witness.append(b)
-    with pytest.raises(Invalid, match="lowest-index carrier"):
+    t2.vin[1].witness[1] = b
+    t2.vin[2].witness[1] = b                       # 8.8 draft: a second bundle is a non-empty placeholder
+    with pytest.raises(Invalid, match="empty second element"):
         ch.mine([t2])
 
 
@@ -1064,8 +1064,8 @@ def test_two_inputs_cannot_name_the_same_escrow_output():
     tx = Tx([TxIn(*U), TxIn(*U2), TxIn(*c)], [TxOut(AMT, d1.spk()), TxOut(CAR_AMT - 500, e0_standin(CAR_B))])
     coins = [(AMT, SPK), (AMT, SPK), (CAR_AMT, e0_standin(CAR_B))]
     sign_all(tx, coins, {0: ALICE, 1: ALICE}, CAR_B)
-    tx.vin[2].witness.append(bundle([(0, EV_NONE, e5_payload(0, DEST_B)),
-                                     (1, EV_NONE, e5_payload(0, DEST_B))]))
+    tx.vin[2].witness[1] = bundle([(0, EV_NONE, e5_payload(0, DEST_B)),
+                                   (1, EV_NONE, e5_payload(0, DEST_B))])
     with pytest.raises(Invalid, match="same escrow output"):
         ch.mine([tx])
 
@@ -1092,12 +1092,12 @@ def test_bundle_on_a_higher_index_carrier_is_invalid():
     coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B)), (CAR_AMT, e0_standin(CAR_B))]
     t2.vin = [TxIn(i.txid, i.vout) for i in t2.vin]
     sign_all(t2, coins, {0: ALICE}, CAR_B)
-    t2.vin[2].witness.append(bundle([(0, EV_NONE, e5_payload(0, DEST_B))]))   # not the lowest
-    with pytest.raises(Invalid, match="lowest-index carrier"):
+    t2.vin[2].witness[1] = bundle([(0, EV_NONE, e5_payload(0, DEST_B))])   # not the lowest
+    with pytest.raises(Invalid, match="empty second element"):
         ch.mine([t2])
     ok = t2.copy()
-    ok.vin[2].witness = ok.vin[2].witness[:1]
-    ok.vin[1].witness.append(bundle([(0, EV_NONE, e5_payload(0, DEST_B))]))
+    ok.vin[2].witness = [ok.vin[2].witness[0], b""] + ok.vin[2].witness[2:]
+    ok.vin[1].witness[1] = bundle([(0, EV_NONE, e5_payload(0, DEST_B))])
     ch.mine([ok])
 
 
@@ -1271,12 +1271,12 @@ def test_invalid_lowest_carrier_fails_the_transaction_with_no_fallback():
     bad = good.copy()
     sig = bytearray(bad.vin[1].witness[0])
     sig[5] ^= 1
-    bad.vin[1].witness = [bytes(sig), bad.vin[1].witness[1]]
+    bad.vin[1].witness = [bytes(sig)] + bad.vin[1].witness[1:]
     with pytest.raises(Invalid, match="carrier: bad signature"):
         ch.node.validate(bad, ch.h + 1)
     moved = tx.copy()                                   # bundle moved to the valid second carrier
-    moved.vin[2].witness = moved.vin[2].witness[:1] + [bundle([(0, EV_NONE, e5_payload(0, DEST_B))])]
-    with pytest.raises(Invalid, match="lowest-index carrier"):
+    moved.vin[2].witness = [moved.vin[2].witness[0], bundle([(0, EV_NONE, e5_payload(0, DEST_B))])] + moved.vin[2].witness[2:]
+    with pytest.raises(Invalid, match="empty second element"):
         ch.node.validate(moved, ch.h + 1)
 
 
@@ -1440,7 +1440,7 @@ def test_byte_identical_outputs_from_two_escrows_each_need_their_own(copies, ok)
 
 def raw_challenge_item(d, r, prevout_bytes, change_bytes, a):
     from es8 import ESCROW_EV_VERSION
-    return (EV_TAG + bytes([ESCROW_EV_VERSION, EV_CHALLENGE]) + varbytes(d.ser()) + varbytes(r.ser())
+    return (EV_TAG + bytes([ESCROW_EV_VERSION, EV_CHALLENGE]) + varbytes(d.ser()) + varbytes(es8.committed_form(r))
             + varbytes(b"") + prevout_bytes + change_bytes + a.ser())
 
 
@@ -1718,8 +1718,7 @@ def test_85_embedded_committed_tx_versus_an_ordinary_transaction():
     with no bundle entry naming it, is rejected."""
     ch = chain(); ch.mine_to(P.T - 1)
     tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
-    assert all(len(i.witness) <= 2 for i in tx_b.vin) and not any(
-        len(i.witness) == 2 and i.witness[1][:4] == es8.EV_TAG for i in tx_b.vin)   # no bundle
+    assert all(i.witness[1] == b"" for i in tx_b.vin[1:])          # every carrier's second element is empty: no bundle
     ch.mine_to(d_b.commit_h + P.k + 1)
     t, d = e5_theft(ch); ch.mine([t])
     out, rd = reesc(ch, t, d, d_b)
@@ -1734,19 +1733,22 @@ def test_85_embedded_committed_tx_versus_an_ordinary_transaction():
     assert es8.reason_id(e.value) == "ALLOC.UNNAMED_ESCROW_OUTPUT"
 
 
-@pytest.mark.parametrize("shape", ["sig_then_bundle", "bundle_first", "three_items"])
+@pytest.mark.parametrize("shape", ["bundle_kept", "placeholder_kept", "two_items"])
 def test_85_committed_carriers_must_carry_only_a_signature(shape):
+    """8.8 draft, R2a: a committed carrier has exactly three witness elements, <sig> <carrier leaf>
+    <control block>; a committed tx given with the bundle or the placeholder still in place, or
+    with any other number of elements, is rejected before the anchor check."""
     ch = chain(); ch.mine_to(P.T - 1)
     tx_b, d_b, a_b = commit_e3(ch, dest=DEST_B, car_key=CAR_B)
     ch.mine_to(d_b.commit_h + P.k + 1)
     t, d = e5_theft(ch); ch.mine([t])
     bad = tx_b.copy()
-    sig = bad.vin[1].witness[0]
+    sig, _, script, control = bad.vin[1].witness
     b = bundle([(0, EV_NONE, e5_payload(0, DEST_B))])
-    bad.vin[1].witness = {"sig_then_bundle": [sig, b], "bundle_first": [b, sig],
-                          "three_items": [sig, b"\x01", b"\x02"]}[shape]
+    bad.vin[1].witness = {"bundle_kept": [sig, b, script, control], "placeholder_kept": [sig, b"", script, control],
+                          "two_items": [sig, control]}[shape]
     with pytest.raises(Invalid) as e:
-        ch.mine([challenge(t, d, bad, d_b, a_b, [reesc(ch, t, d, d_b)[0]], CAR_B)])
+        ch.mine([challenge(t, d, bad, d_b, a_b, [reesc(ch, t, d, d_b)[0]], CAR_B, raw=True)])
     assert es8.reason_id(e.value) == "CHAL.HAS_BUNDLE"
 
 
@@ -2000,8 +2002,10 @@ ATTACKER = b"\x00\x14" + b"\xaa" * 20
 def test_a_holder_relabelling_the_owners_destination_as_change_is_refused():
     """A holder of the owner's SIGHASH_ALL rescue anchors a second leaf over it, declaring a
     carrier prevout that pays PQ_DEST and listing output 0 as change. Before 8.5.2 the owner's
-    60,000 dropped out of the required outputs and went to fee. The carrier's signature does not
-    verify against the declared prevout. The owner's own leaf still works."""
+    60,000 dropped out of the required outputs and went to fee. Under the stand-in, the carrier's
+    signature did not verify against the declared prevout (8.5.2); under the 8.8 draft the carrier's
+    leaf and control block do not reach the declared P2MR output, which R4 step 1 checks first. The
+    owner's own leaf still works."""
     ch = chain()
     ch.mine_to(10)
     r, a = pq_rescue(ch)
@@ -2009,7 +2013,7 @@ def test_a_holder_relabelling_the_owners_destination_as_change_is_refused():
     a_h = ch.anchor([commit_leaf(r, [(AMT, SPK)] + other, (0,))])[0]
     t, d = stolen_after(ch)
     variant = present(t, d, r, other, a_h, (0,), [TxOut(39_000, SPK), TxOut(CAR_AMT - 300, e0_standin(CAR_A))])
-    with pytest.raises(Invalid, match="carrier's signature does not verify"):
+    with pytest.raises(Invalid, match="carrier's leaf does not reach its declared prevout"):
         ch.node.validate(variant, ch.h + 1)
     ch.mine([present(t, d, r, [(CAR_AMT, e0_standin(CAR_A))], a, (2,),
                      [TxOut(60_000, PQ_DEST), TxOut(39_000, SPK)])])
@@ -2207,12 +2211,13 @@ def test_successive_re_escrows_settle_only_at_the_inherited_height():
 
 # ================================================================== Taproot script path and the
 # authorizing SHRINCS predicate (docs/MINIMAL_CORE.md, draft 3.15). Numbers are the note's vectors.
-# Signatures are SHRINCS 0.2.0 through its vendored Python reference (es8.shrincs_key); the opcode
-# rules follow the pinned OP_CHECKSHRINCS draft. Classification is read from the node: an input whose spend is valid before
+# Revision 8.8 draft (R6): the leaves are Hashstone's leaf version 0xc2, where OP_CHECKSIG,
+# OP_CHECKSIGVERIFY and OP_CHECKSIGADD check a 48-byte key as SHRINCS (BIP363 through its vendored
+# reference, es8.shrincs_key). Revisions 8.6 and 8.7 used the OP_CHECKSHRINCS draft's opcodes in
+# leaf version 0xc0. Classification is read from the node: an input whose spend is valid before
 # T and still valid without evidence at T is E0; one that then needs evidence is elliptic-curve.
 
-from es8 import (OP_CHECKSHRINCS, OP_CHECKSHRINCSADD, OP_CHECKSHRINCSVERIFY, p2tr_scripts,
-                 shrincs_key, sign_tapscript, verify_input)
+from es8 import TAPLEAF_C2, p2tr_scripts, shrincs_key, sign_tapscript, verify_input
 
 SH_INT = PrivateKey(bytes.fromhex("47" * 32))      # internal key of the P2TR output
 SH_KEY = PrivateKey(bytes.fromhex("58" * 32))      # seeds the owner's SHRINCS key
@@ -2221,9 +2226,9 @@ SK = shrincs_key(SH_KEY)                           # 48 bytes
 KS1X = KS1.public_key.format(compressed=True)[1:]
 UT = (b"\x07" * 32, 0)
 OP_1, OP_DROP, OP_DUP, OP_IF, OP_ELSE, OP_ENDIF = b"\x51", b"\x75", b"\x76", b"\x63", b"\x67", b"\x68"
-VFY, CHK, ADD = bytes([OP_CHECKSHRINCSVERIFY]), bytes([OP_CHECKSHRINCS]), bytes([OP_CHECKSHRINCSADD])
+VFY, CHK, ADD = b"\xad", b"\xac", b"\xba"           # OP_CHECKSIGVERIFY, OP_CHECKSIG, OP_CHECKSIGADD
 PUSH_SK = b"\x30" + SK
-BAD_SHR = b"\xfe" + b"\x00" * (es8.shrincs_sig_size(0xFE) - 1)   # well-formed length, not a valid signature
+BAD_SHR = b"\xfe" + b"\x00" * (es8.shrincs363_sig_size(0xFE) - 1)   # well-formed length, not a valid signature
 
 L1 = PUSH_SK + VFY + OP_1                                          # vectors 1, 2, 10, 11
 L3 = OP_IF + PUSH_SK + VFY + OP_ELSE + b"\x20" + KS1X + b"\xad" + OP_ENDIF + OP_1
@@ -2235,20 +2240,20 @@ L16 = PUSH_SK + CHK
 L18 = PUSH_SK + OP_DUP + OP_DROP + VFY + OP_1
 L19 = PUSH_SK + b"\x6b\x6c" + VFY + OP_1
 L20 = {"PUSHDATA1": b"\x4c\x30", "PUSHDATA2": b"\x4d\x30\x00", "PUSHDATA4": b"\x4e\x30\x00\x00\x00"}
-LADD = PUSH_SK.join([b"\x00", ADD]) + OP_1 + b"\x87"               # OP_0 <SK> CHECKSHRINCSADD 1 EQUAL
+LADD = PUSH_SK.join([b"\x00", ADD]) + OP_1 + b"\x87"               # OP_0 <SK> CHECKSIGADD 1 EQUAL
 
 
 def sh_output(script, internal=SH_INT):
-    spk, tk, cbs = p2tr_scripts(internal, [script])
+    spk, tk, cbs = p2tr_scripts(internal, [script], TAPLEAF_C2)
     return spk, tk, cbs[0]
 
 
 def shr(ht=0, key=SH_KEY):
-    return lambda tx, coins, script: sign_tapscript(tx, 0, key, coins, script, ht, shrincs=True)
+    return lambda tx, coins, script: sign_tapscript(tx, 0, key, coins, script, ht, shrincs=True, leaf_version=TAPLEAF_C2)
 
 
 def k1sig(ht=0):
-    return lambda tx, coins, script: sign_tapscript(tx, 0, KS1, coins, script, ht)
+    return lambda tx, coins, script: sign_tapscript(tx, 0, KS1, coins, script, ht, leaf_version=TAPLEAF_C2)
 
 
 def const(b):
@@ -2284,8 +2289,8 @@ def sh_case(script, stack, outs=None):
 
 
 SCRIPT_VECTORS = [
-    ("v01 CHECKSHRINCSVERIFY, SIGHASH_DEFAULT", L1, [shr(0x00)], "E0"),
-    ("v01 CHECKSHRINCSVERIFY, SIGHASH_ALL", L1, [shr(0x01)], "E0"),
+    ("v01 CHECKSIGVERIFY, SIGHASH_DEFAULT", L1, [shr(0x00)], "E0"),
+    ("v01 CHECKSIGVERIFY, SIGHASH_ALL", L1, [shr(0x01)], "E0"),
     ("v03 check in a branch not taken", L3, [k1sig(), const(b"")], "EC"),
     ("v04 key taken from the witness", L4, [shr(), const(SK)], "EC"),
     ("v05 non-verify form, result dropped", L5, [const(b"")], "EC"),
@@ -2294,11 +2299,11 @@ SCRIPT_VECTORS = [
     ("v11 SIGHASH_NONE", L1, [shr(0x02)], "EC"),
     ("v11 SIGHASH_SINGLE", L1, [shr(0x03)], "EC"),
     ("v11 SIGHASH_ALL|ANYONECANPAY", L1, [shr(0x81)], "EC"),
-    ("v16 terminal OP_CHECKSHRINCS", L16, [shr()], "E0"),
-    ("v17 OP_CHECKSHRINCS not last", L5, [shr()], "EC"),
+    ("v16 terminal OP_CHECKSIG", L16, [shr()], "E0"),
+    ("v17 OP_CHECKSIG not last", L5, [shr()], "EC"),
     ("v18 key through OP_DUP OP_DROP", L18, [shr()], "EC"),
     ("v19 key through the alternate stack", L19, [shr()], "EC"),
-    ("OP_CHECKSHRINCSADD never qualifies", LADD, [shr()], "EC"),
+    ("OP_CHECKSIGADD never qualifies", LADD, [shr()], "EC"),
 ] + [(f"v20 key pushed with {n}", pre + SK + VFY + OP_1, [shr()], "EC") for n, pre in L20.items()]
 
 
@@ -2342,7 +2347,14 @@ def test_shrincs_rules_apply_from_activation_not_from_the_trigger():
 
 
 def test_v10_malformed_shrincs_signature_fails_the_spend():
+    """In leaf version 0xc2 the charge (250 for a stateful indicator) is taken before the signature
+    is split, so a 63-byte signature fails on the budget; padded so the budget covers it, it fails
+    on its length."""
     ch, tx = sh_case(L1, [lambda tx, coins, script: shr()(tx, coins, script)[:63]])
+    with pytest.raises(Invalid, match="tapscript: sigops budget exceeded"):
+        ch.node.validate(tx, P.T)
+    short = lambda tx, coins, script: shr()(tx, coins, script)[:-1]       # S - 1 bytes, budget covered
+    ch, tx = sh_case(L1, [short])
     with pytest.raises(Invalid, match="tapscript: bad signature encoding"):
         ch.node.validate(tx, P.T)
 
@@ -2415,15 +2427,18 @@ def test_v15_mixed_leaf_fresh_ec_signature_does_not_repair_a_weak_shrincs_signat
     assert node_class(ch, attack) == "EC"
 
 
-def test_v12_carrier_signature_must_be_sighash_default():
+@pytest.mark.parametrize("ht", [0x02, 0x03, 0x81, 0x82, 0x83])
+def test_v12_carrier_signature_must_be_sighash_default(ht):
+    """8.8 draft, R3: a carrier authorizes only with SIGHASH_DEFAULT or SIGHASH_ALL, even though
+    Hashstone's rules alone would accept these hash types (CARRIER.SIGHASH)."""
     ch = chain()
     ch.mine_to(P.T - 1)
     tx, _ = escrowing(U, CLASS_E5, DEST_B)
     coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_B))]
-    from es8 import _even
-    tx.vin[1].witness = [_even(CAR_B).sign_schnorr(bip341_sighash(tx, 1, coins, 0x02), b"\x00" * 32) + b"\x02"]
-    with pytest.raises(Invalid, match="carrier: witness must be"):    # ES8 §1: sig is exactly 64 bytes
+    tx.vin[1].witness[0] = es8.carrier_sig(tx, 1, CAR_B, coins, ht)
+    with pytest.raises(Invalid) as e:
         ch.node.validate(with_bundle(tx, [(0, EV_NONE, e5_payload(0, DEST_B))]), ch.h + 1)
+    assert es8.reason_id(e.value) == "CARRIER.SIGHASH"
 
 
 def test_v12_challenge_citing_a_weak_mode_carrier_fails():
@@ -2431,13 +2446,12 @@ def test_v12_challenge_citing_a_weak_mode_carrier_fails():
     ch.mine_to(10)
     r, a = rescue(ch)
     coins = [(AMT, SPK), (CAR_AMT, e0_standin(CAR_A))]
-    from es8 import _even
-    r.vin[1].witness = [_even(CAR_A).sign_schnorr(bip341_sighash(r, 1, coins, 0x02), b"\x00" * 32) + b"\x02"]
+    r.vin[1].witness[0] = es8.carrier_sig(r, 1, CAR_A, coins, 0x02)
     a = ch.anchor([leaf(r)])[0]
     t, d = stolen_after(ch)
     with pytest.raises(Invalid) as e:
         ch.node.validate(challenge(t, d, r, None, a, [TxOut(60_000, DEST_A), TxOut(39_000, SPK)], CAR_A), ch.h + 1)
-    assert es8.reason_id(e.value) == "CHAL.CARRIER_SIGNATURE"
+    assert es8.reason_id(e.value) == "CHAL.CARRIER_SIGHASH"          # 8.8 draft, R4 step 2
 
 
 def test_direct_e1_evidence_with_a_script_path_u_is_refused():
@@ -2665,7 +2679,7 @@ def test_core_script_assets_taproot():
                 continue
             w = [bytes.fromhex(x) for x in t[side]["witness"]]
             try:
-                es8.verify_input(tx, i, w, prev, fork=False)
+                es8.verify_input(tx, i, w, prev, hashstone=False)
                 got = True
             except Invalid as e:
                 assert not es8.reason_id(e).startswith("PROTO"), (t["comment"], e)
@@ -2674,72 +2688,6 @@ def test_core_script_assets_taproot():
             ok += side == "success"
             fail += side == "failure"
     assert (len(v["tests"]), ok, fail) == (1119, 1119, 359)
-
-
-def test_hashcover_pq_script_assets():
-    """The OP_CHECKSHRINCS reference implementation's own vectors (bitcoin-hashcover/bitcoin
-    a1ccb975, src/test/data/pq_script_assets.json; vendored in vectors/ with the P2TR and P2WSH
-    entries kept and the P2MR entries, which the prototype does not implement, left out): each
-    success witness verifies and each failure fails, under the rules the entry's flags name, with
-    real SHRINCS 0.2.0 signatures and no case outside the prototype."""
-    import gzip
-    from es8 import Reader
-    v = json.loads(gzip.open(HERE / "vectors" / "hashcover_pq_script_assets.json.gz").read())
-    assert v["commit"] == "a1ccb975db4e16aa95f54bbc741a4b2460e0c4b8"
-    assert v["sha256_of_source"] == "94add2cb3418f610ce8e1c1971f7690fc0e0cdd23a5a82c767cae80fdb2018e0"
-
-    def txout(h):
-        b = bytes.fromhex(h)
-        r = Reader(b[8:])
-        return int.from_bytes(b[:8], "little"), r.take(r.compact())
-    # The prototype's reason for each failure entry, matched to the entry's description. A stateful
-    # indicator with a wrong-length body fails at the length rule, which is part of verification.
-    reasons = {
-        'checkshrincs/single: explicit hash type 0x00': 'SIG.TAPSCRIPT_ENCODING',
-        'checkshrincs/single: explicit hash type 0x04': 'SIG.TAPROOT_HASHTYPE',
-        'checkshrincs/single: S + 2 bytes': 'SIG.TAPSCRIPT_ENCODING',
-        'checkshrincs/single: S - 1 bytes': 'SIG.TAPSCRIPT_ENCODING',
-        'checkshrincs/single: altered byte': 'SIG.TAPSCRIPT_SHRINCS',
-        'checkshrincs/single: signature over key_version 0': 'SIG.TAPSCRIPT_SHRINCS',
-        'checkshrincs/single: signature with an empty context': 'SIG.TAPSCRIPT_SHRINCS',
-        'checkshrincs/single: signature by another key': 'SIG.TAPSCRIPT_SHRINCS',
-        'checkshrincs/empty_key: empty key, empty signature: fails': 'SIG.TAPSCRIPT_EMPTY_KEY',
-        'checkshrincs/empty_key: empty key, signature: fails': 'SIG.TAPSCRIPT_EMPTY_KEY',
-        'checkshrincs/single: stateful indicator: charged 75, then verified': 'SIG.TAPSCRIPT_ENCODING',
-        'checkshrincs/single: stateless indicator: charged 750 before verification': 'SIG.TAPSCRIPT_BUDGET',
-        'checkshrincs/mix_stateful: OP_CHECKSIG* checks then one SHRINCS check: budget of 1624 does not': 'SIG.TAPSCRIPT_BUDGET',
-        'checkshrincs/mix_stateless: OP_CHECKSIG* checks then one SHRINCS check: budget of 6649 does not': 'SIG.TAPSCRIPT_BUDGET',
-        'checkshrincs/verify: OP_CHECKSHRINCSVERIFY, empty signature': 'SIG.TAPSCRIPT_CHECKSHRINCSVERIFY',
-        'checkshrincs/add2: empty signature adds 0': 'SIG.TAPSCRIPT',
-        'checkshrincs/add2: invalid second signature of the right length': 'SIG.TAPSCRIPT_SHRINCS',
-        'checkshrincs/drop: a 6001-byte witness element': 'SIG.TAPSCRIPT_SIZE',
-        'checkshrincs/push_over: a 6001-byte push': 'SIG.TAPSCRIPT_PUSH_SIZE',
-        'checkshrincs/plain_drop: no OP_CHECKSHRINCS*: the 520-byte limit stays': 'SIG.TAPSCRIPT_SIZE',
-        'checkshrincs/plain_push: no OP_CHECKSHRINCS*: the 520-byte push limit stays': 'SIG.TAPSCRIPT_PUSH_SIZE',
-        'checkshrincs/single: SIGHASH_SINGLE without an output at its index': 'SIG.TAPROOT_SINGLE',
-        'checkshrincs/codesep: signature without the codeseparator position': 'SIG.TAPSCRIPT_SHRINCS',
-        'checkshrincs/under: OP_CHECKSHRINCS with one stack item': 'SIG.TAPSCRIPT_UNDERFLOW',
-        'checkshrincs/under_verify: OP_CHECKSHRINCSVERIFY with one stack item': 'SIG.TAPSCRIPT_UNDERFLOW',
-        'checkshrincs/under_add: OP_CHECKSHRINCSADD with two stack items': 'SIG.TAPSCRIPT_UNDERFLOW',
-        'checkshrincs/add_num: OP_CHECKSHRINCSADD with a 5-byte number': 'SIG.TAPSCRIPT_NUM_SIZE',
-        'checkshrincs/wsh: OP_CHECKSHRINCS executed: a bad opcode': 'SIG.P2WSH_BAD_OPCODE',
-    }
-    ok = fail = 0
-    for t in v["tests"]:
-        prev, i = [txout(p) for p in t["prevouts"]], t["index"]
-        tx = parse_tx(bytes.fromhex(t["tx"]))
-        side = "success" if "success" in t else "failure"
-        w = [bytes.fromhex(x) for x in t[side]["witness"]]
-        try:
-            es8.verify_input(tx, i, w, prev, fork="CHECKSHRINCS" in t["flags"].split(","))
-            got = True
-        except Invalid as e:
-            assert es8.reason_id(e) == reasons[t["comment"]], (t["comment"], e)
-            got = False
-        assert got == (side == "success"), (t["comment"], side)
-        ok += got
-        fail += not got
-    assert (len(v["tests"]), ok, fail, len(reasons)) == (75, 47, 28, 28)
 
 
 def _p2wsh(script, stack=()):
@@ -2873,13 +2821,13 @@ def test_tapscript_verif_fails_even_in_an_unexecuted_branch(op):
 
 # ---- resource limits and edge cases of the tapscript interpreter
 
-def run_leaf(script, stack, fork=True):
+def run_leaf(script, stack, hashstone=True):
     """Verify a one-leaf P2TR script-path spend; returns the SHRINCS record or raises Invalid."""
     spk, tk, cb = sh_output(script)
     tx = Tx([TxIn(*UT)], [TxOut(AMT - 500, DEST_A)])
     coins = [(AMT, spk)]
     tx.vin[0].witness = [f(tx, coins, script) if callable(f) else f for f in stack] + [script, cb]
-    return verify_input(tx, 0, tx.vin[0].witness, coins, fork)
+    return verify_input(tx, 0, tx.vin[0].witness, coins, hashstone)
 
 
 def push_data(b):
@@ -2887,8 +2835,13 @@ def push_data(b):
             else b"\x4d" + len(b).to_bytes(2, "little")) + b
 
 
-@pytest.mark.parametrize("size,with_shrincs,ok", [(520, False, True), (521, False, False),
-                                                  (6000, True, True), (6001, True, False)])
+# In leaf version 0xc2 the 6,000-byte limit applies to every leaf, with or without a SHRINCS check
+# (bip-tapscript-c2.md); BIP342's 520 bytes applies only in leaf version 0xc0.
+C2_LIMITS = [(520, False, True), (521, False, True), (6000, False, True), (6001, False, False),
+             (6000, True, True), (6001, True, False)]
+
+
+@pytest.mark.parametrize("size,with_shrincs,ok", C2_LIMITS)
 def test_initial_stack_element_limits(size, with_shrincs, ok):
     tail = (OP_0x(0) + OP_IF + VFY + OP_ENDIF) if with_shrincs else b""
     script = OP_DROP + tail + OP_1
@@ -2903,8 +2856,7 @@ def OP_0x(n):
     return b"\x00" if n == 0 else bytes([0x50 + n])
 
 
-@pytest.mark.parametrize("size,with_shrincs,ok", [(520, False, True), (521, False, False),
-                                                  (6000, True, True), (6001, True, False)])
+@pytest.mark.parametrize("size,with_shrincs,ok", C2_LIMITS)
 def test_push_limits(size, with_shrincs, ok):
     tail = (OP_0x(0) + OP_IF + VFY + OP_ENDIF) if with_shrincs else b""
     script = push_data(b"\x01" * size) + OP_DROP + tail + OP_1
@@ -2919,7 +2871,7 @@ def test_the_shrincs_element_limit_does_not_apply_before_the_fork():
     """Before the fork the SHRINCS opcodes are OP_SUCCESSx, so the script succeeds unconditionally
     whatever its elements; under the fork 6,000 bytes is the limit."""
     script = OP_DROP + OP_0x(0) + OP_IF + VFY + OP_ENDIF + OP_1
-    run_leaf(script, [b"\x01" * 7000], fork=False)
+    run_leaf(script, [b"\x01" * 7000], hashstone=False)
     with pytest.raises(Invalid, match="initial stack element too large"):
         run_leaf(script, [b"\x01" * 7000])
 
@@ -2959,10 +2911,14 @@ def test_sigops_budget_for_checksig():
         run_leaf(budget_script(m + 1), stack)
 
 
-def test_sigops_budget_charges_75_per_shrincs_check():
+def test_sigops_budget_charges_250_per_stateful_shrincs_check():
+    """bip-tapscript-c2.md: a stateful SHRINCS check costs 250 of the budget, taken before the
+    signature is verified."""
     def make(m):
         return (OP_DUP + PUSH_SK + VFY) * m + OP_DROP + OP_1
-    m = boundary(make, [shr()], 75, sig_size=es8.shrincs_sig_size(254))   # a stateful signature at state 0
+    spk, tk, cb = sh_output(make(1))
+    size = len(shr()(Tx([TxIn(*UT)], [TxOut(AMT - 500, DEST_A)]), [(AMT, spk)], make(1)))
+    m = boundary(make, [shr()], 250, sig_size=size)            # a stateful signature at state 0
     run_leaf(make(m), [shr()])
     with pytest.raises(Invalid, match="sigops budget exceeded"):
         run_leaf(make(m + 1), [shr()])
@@ -2990,14 +2946,15 @@ def test_every_byte_of_the_shrincs_key_is_bound():
     other = SK[:47] + bytes([SK[47] ^ 1])
     script = b"\x30" + other + VFY + OP_1
     with pytest.raises(Invalid, match="bad SHRINCS signature"):
-        run_leaf(script, [lambda tx, coins, s: sign_tapscript(tx, 0, SH_KEY, coins, s, 0, shrincs=True)])
+        run_leaf(script, [lambda tx, coins, s: sign_tapscript(tx, 0, SH_KEY, coins, s, 0, shrincs=True,
+                                                               leaf_version=TAPLEAF_C2)])
 
 
 def test_codeseparator_position_enters_the_signature_message():
     script = b"\xab" + b"\x20" + KS1X + b"\xac"
     def sig_at(pos):
         def f(tx, coins, s):
-            msg = es8.tapscript_sighash(tx, 0, coins, 0, s, 0x00, None, pos)
+            msg = es8.tapscript_sighash(tx, 0, coins, 0, s, 0x00, None, pos, TAPLEAF_C2)
             return es8._even(KS1).sign_schnorr(msg, b"\x00" * 32)
         return f
     run_leaf(script, [sig_at(0)])
@@ -3025,9 +2982,10 @@ def test_87_bundle_up_to_6000_bytes_is_valid(size):
     ch.mine([t])
 
 
-def test_87_bundle_of_6001_bytes_is_rejected_by_the_stand_in_carrier():
-    """The stand-in carrier is an unknown witness version, which accepts any witness before the
-    fork; ES8 now rejects a bundle that no real carrier could hold."""
+def test_87_bundle_of_6001_bytes_is_rejected():
+    """A P2MR output is an unknown witness version to a node without Hashstone, which accepts any
+    witness; ES8 rejects a bundle that no carrier could hold (the carrier's own 6,000-byte element
+    limit would reject it too)."""
     ch = chain(); ch.mine_to(P.T - 1)
     t, _ = sized_e5(6001)
     legacy_consensus_accepts(t, prevs(t))                  # nodes without the fork accept it
@@ -3167,7 +3125,7 @@ def test_hashstone_c2_vectors():
         w = [bytes.fromhex(x) for x in t[side]["witness"]]
         flags = t.get("flags", "").split(",")
         try:
-            es8.verify_input(tx, i, w, prev, fork=False, hashstone="P2MR" in flags and "TAPSCRIPT_C2" in flags)
+            es8.verify_input(tx, i, w, prev, hashstone="P2MR" in flags and "TAPSCRIPT_C2" in flags)
             got = True
         except Invalid as e:
             assert es8.reason_id(e) in core[t["error"]], (t["comment"], e, t["error"])

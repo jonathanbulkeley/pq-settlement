@@ -38,8 +38,8 @@ from es8 import (CLASS_E3, CLASS_E5, CLASS_R, EV_COMMIT, EV_NONE, EV_RESCUE, EV_
                  AnchorProof, Coin, Descriptor, Invalid, Node, Params, Tx, TxIn, TxOut, bundle,
                  challenge_payload, commit_leaf, e0_standin, e1_payload, e3_payload, e5_payload,
                  escrow_ev, merkle_branch, op_return, p2pkh, p2wpkh, sign_e0, sign_p2pkh,
-                 sign_p2wpkh, varbytes, EV_CHALLENGE, OP_CHECKSHRINCS, OP_CHECKSHRINCSVERIFY,
-                 p2tr_scripts, shrincs_key, shrincs_sig_size, sign_tapscript)
+                 sign_p2wpkh, varbytes, EV_CHALLENGE, TAPLEAF_C2, p2tr_scripts, shrincs_key,
+                 shrincs363_sig_size, sign_tapscript)
 
 ALICE = PrivateKey(bytes.fromhex("11" * 32))
 CAR_A, CAR_B = PrivateKey(bytes.fromhex("aa" * 32)), PrivateKey(bytes.fromhex("bb" * 32))
@@ -49,15 +49,17 @@ SPK = p2wpkh(ALICE.public_key.format())
 PKH = p2pkh(ALICE.public_key.format())
 RPCPORT = 18665
 
-# revision 8.6: P2TR outputs with one SHRINCS leaf, the same leaves as test_es8.py
+# revision 8.6: P2TR outputs with one SHRINCS leaf, the same leaves as test_es8.py; under the 8.8
+# draft the leaves are leaf version 0xc2 (Hashstone), which an unmodified node treats as an unknown
+# leaf version and accepts, and the carriers are P2MR outputs, an unknown witness version to it
 SH_INT = PrivateKey(bytes.fromhex("47" * 32))      # internal key of the P2TR outputs
 SH_KEY = PrivateKey(bytes.fromhex("58" * 32))      # seeds the owner's SHRINCS key
 PUSH_SK = b"\x30" + shrincs_key(SH_KEY)
-L1 = PUSH_SK + bytes([OP_CHECKSHRINCSVERIFY]) + b"\x51"             # qualifies: E0 after T
-L5 = PUSH_SK + bytes([OP_CHECKSHRINCS]) + b"\x75\x51"               # result dropped: elliptic-curve
-TR_L1, _, (CB_L1,) = p2tr_scripts(SH_INT, [L1])
-TR_L5, _, (CB_L5,) = p2tr_scripts(SH_INT, [L5])
-BAD_SHR = b"\xfe" + b"\x00" * (shrincs_sig_size(0xFE) - 1)            # right length, not a valid signature
+L1 = PUSH_SK + b"\xad" + b"\x51"                                     # CHECKSIGVERIFY, qualifies: E0 after T
+L5 = PUSH_SK + b"\xac" + b"\x75\x51"                                 # CHECKSIG, result dropped: elliptic-curve
+TR_L1, _, (CB_L1,) = p2tr_scripts(SH_INT, [L1], TAPLEAF_C2)
+TR_L5, _, (CB_L5,) = p2tr_scripts(SH_INT, [L5], TAPLEAF_C2)
+BAD_SHR = b"\xfe" + b"\x00" * (shrincs363_sig_size(0xFE) - 1)         # right length, not a valid signature
 
 
 class RPC:
@@ -183,7 +185,7 @@ def main(bitcoind):
 
         def with_bundle(tx, entries):
             t = tx.copy()
-            t.vin[1].witness = t.vin[1].witness[:1] + [bundle(entries)]
+            t.vin[1].witness = [t.vin[1].witness[0], bundle(entries)] + t.vin[1].witness[2:]
             return t
 
         # 0. revision 5 layout: evidence appended to a P2WPKH witness, before the trigger
@@ -215,7 +217,8 @@ def main(bitcoind):
             return tx, prev
 
         def shr(script):
-            return lambda tx, prev: sign_tapscript(tx, 0, SH_KEY, prev, script, 0, shrincs=True)
+            return lambda tx, prev: sign_tapscript(tx, 0, SH_KEY, prev, script, 0, shrincs=True,
+                                                   leaf_version=TAPLEAF_C2)
 
         # 1b. revision 8.6: a SHRINCS leaf with a well-formed but invalid signature, before T.
         # The SHRINCS rules apply from activation, so the new rules reject it; an unmodified node

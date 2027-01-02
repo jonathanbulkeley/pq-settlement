@@ -13,7 +13,8 @@ from dataclasses import replace
 import test_es8 as T
 from es8 import (CLASS_E5, EV_NONE, EV_RESCUE, Block, Invalid, Params, Tx, TxIn, TxOut, agg_branch,
                  agg_climb, agg_root, bundle, commit_leaf, committed_form, e0_standin, e1_payload,
-                 e5_payload, legacy_consensus_accepts, op_return, reason_id, sign_p2tr, tagged, u64, varbytes)
+                 e5_payload, legacy_consensus_accepts, op_return, p2tr_scripts, reason_id, sign_p2tr, tagged, u64,
+                 varbytes, TAPLEAF_TAPSCRIPT, TAPLEAF_C2)
 
 
 def block_json(b):
@@ -360,10 +361,10 @@ def scenarios():
     badsig = good.copy()
     sig = bytearray(badsig.vin[1].witness[0])
     sig[5] ^= 1
-    badsig.vin[1].witness = [bytes(sig), badsig.vin[1].witness[1]]
+    badsig.vin[1].witness = [bytes(sig)] + badsig.vin[1].witness[1:]
     r.attempt("lowest-index carrier's signature invalid: no fallback", badsig, single=True)
     moved = tx.copy()
-    moved.vin[2].witness = moved.vin[2].witness[:1] + [bundle([(0, EV_NONE, e5_payload(0, T.DEST_B))])]
+    moved.vin[2].witness = [moved.vin[2].witness[0], bundle([(0, EV_NONE, e5_payload(0, T.DEST_B))])] + moved.vin[2].witness[2:]
     r.attempt("bundle moved to the second carrier", moved)
     assert r.attempt("bundle on the lowest-index carrier", good)
     S.append(r.out)
@@ -1073,7 +1074,7 @@ def reason_scenarios():
                 [TxOut(T.AMT, d1.spk()), TxOut(T.AMT, d2.spk()), TxOut(T.CAR_AMT - 500, e0_standin(T.CAR_B))])
         T.sign_all(tx, [(T.AMT, T.SPK), (T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_B))], {0: T.ALICE, 1: T.ALICE},
                    T.CAR_B)
-        tx.vin[2].witness.append(bundle([(0, EV_NONE, e5_payload(0, T.DEST_B)), (1, EV_NONE, e5_payload(0, T.DEST_B))]))
+        tx.vin[2].witness[1] = bundle([(0, EV_NONE, e5_payload(0, T.DEST_B)), (1, EV_NONE, e5_payload(0, T.DEST_B))])
         return tx
 
     def theft_bundle(mutate):
@@ -1107,7 +1108,7 @@ def reason_scenarios():
                 [TxOut(T.AMT, d1.spk()), TxOut(T.AMT, d2.spk()), TxOut(T.CAR_AMT - 500, e0_standin(T.CAR_B))])
         T.sign_all(tx, [(T.AMT, T.SPK), (T.AMT, T.SPK), (T.CAR_AMT, e0_standin(T.CAR_B))], {0: T.ALICE, 1: T.ALICE},
                    T.CAR_B)
-        tx.vin[2].witness.append(bundle([(1, EV_NONE, e5_payload(1, T.DEST_B)), (0, EV_NONE, e5_payload(0, T.DEST_B))]))
+        tx.vin[2].witness[1] = bundle([(1, EV_NONE, e5_payload(1, T.DEST_B)), (0, EV_NONE, e5_payload(0, T.DEST_B))])
         return tx
 
     return S
@@ -1174,8 +1175,10 @@ def sig_reason_scenarios():
     wsh("false", "SIG.P2WSH", "P2WSH script OP_0", b"\x00", [])
 
     # ---- tapscript leaves (leaf version 0xc0): witness = items + [script, control block]
-    def tap(name, reason, label, script, items, cb_fn=None):
-        spk, tk, cb = T.sh_output(script)
+    def tap(name, reason, label, script, items, cb_fn=None, lv=TAPLEAF_TAPSCRIPT):
+        # BIP342 cases stay in leaf version 0xc0, as in revision 8.7; SHRINCS cases use 0xc2 (8.8 draft, R7)
+        spk, tk, cbs = p2tr_scripts(T.SH_INT, [script], lv)
+        cb = cbs[0]
 
         def build():
             tx = Tx([TxIn(*T.UT)], list(OUT))
@@ -1212,8 +1215,12 @@ def sig_reason_scenarios():
     tap("return", "SIG.TAPSCRIPT_RETURN", "tapscript OP_RETURN", b"\x6a", [])
     tap("disabled", "SIG.TAPSCRIPT_DISABLED", "tapscript executing OP_CHECKMULTISIG", b"\x00\x00\xae", [])
     tap("verif", "SIG.TAPSCRIPT_VERIF", "tapscript with OP_VERIF in an unexecuted branch", b"\x00\x63\x65\x68\x51", [])
-    tap("checkshrincsverify", "SIG.TAPSCRIPT_CHECKSHRINCSVERIFY",
-        "tapscript CHECKSHRINCSVERIFY with an empty signature", T.L1, [b""])
+    tap("c2_size", "SIG.TAPSCRIPT_SIZE", "leaf 0xc2 DROP 1 over a 6,001-byte initial stack element",
+        b"\x75\x51", [b"\x00" * 6001], lv=TAPLEAF_C2)
+    tap("c2_push_size", "SIG.TAPSCRIPT_PUSH_SIZE", "leaf 0xc2 with a 6,001-byte push",
+        b"\x4d\x71\x17" + b"\x01" * 6001 + b"\x75\x51", [], lv=TAPLEAF_C2)
+    tap("c2_checksigverify", "SIG.TAPSCRIPT_CHECKSIGVERIFY",
+        "leaf 0xc2 CHECKSIGVERIFY of a SHRINCS key with an empty signature", T.L1, [b""], lv=TAPLEAF_C2)
 
     BUDGET = (b"\x76\x20" + KEYX + b"\xad") * 10 + b"\x20" + KEYX + b"\xac"
     tap("budget", "SIG.TAPSCRIPT_BUDGET", "tapscript with eleven valid signature checks of one signature, "
@@ -1226,14 +1233,16 @@ def sig_reason_scenarios():
         return tx
     run_case("sig_taproot_commitment", "SIG.TAPROOT_COMMITMENT",
              "tapscript spend whose leaf is not the one the control block commits to", spk1, wrong_leaf)
-    tap("shrincs_encoding", "SIG.TAPSCRIPT_ENCODING", "tapscript CHECKSHRINCSVERIFY with a 63-byte signature",
-        T.L1, [lambda tx, c, sc: T.shr()(tx, c, sc)[:63]])
+    tap("shrincs_encoding", "SIG.TAPSCRIPT_ENCODING",
+        "leaf 0xc2 CHECKSIGVERIFY of a SHRINCS key with a signature one byte short",
+        T.L1, [lambda tx, c, sc: T.shr()(tx, c, sc)[:-1]], lv=TAPLEAF_C2)
 
     def bad_shr(tx, c, sc):
         b = bytearray(T.shr()(tx, c, sc)); b[5] ^= 1
         return bytes(b)
-    tap("shrincs", "SIG.TAPSCRIPT_SHRINCS", "tapscript CHECKSHRINCSVERIFY with one byte of the signature changed",
-        T.L1, [bad_shr])
+    tap("shrincs", "SIG.TAPSCRIPT_SHRINCS",
+        "leaf 0xc2 CHECKSIGVERIFY of a SHRINCS key with one byte of the signature changed",
+        T.L1, [bad_shr], lv=TAPLEAF_C2)
 
     # ---- Taproot key path
     def keypath(name, reason, label, mutate, outs=None, extra=False):

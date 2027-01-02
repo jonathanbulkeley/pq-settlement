@@ -1,18 +1,20 @@
-"""ES8 byte-level prototype (revision 8.7, draft; first written for revision 6): real serialized transactions for evidence-graded
+"""ES8 byte-level prototype (revision 8.7 with the revision 8.8 draft's carrier, draft; first written for revision 6): real serialized transactions for evidence-graded
 settlement, with the evidence carried in a carrier (post-quantum) input so that every block
 stays valid under the rules of nodes that have not upgraded.
 
 Scope (stated so nothing is over-claimed):
   * Inputs spending U: P2WPKH, P2WSH, Taproot key path, legacy P2PKH and bare P2PK, each validated with
     its unchanged witness or scriptSig and unchanged signature hash.
-  * Evidence: one bundle, the second witness item of a carrier input (a stand-in for the
-    post-quantum output type, witness v4), with one entry per post-trigger elliptic-curve input.
+  * Evidence: one bundle, the second witness element of the lowest-index carrier, a P2MR input
+    (BIP360 0.13.0, witness v2) spent through the fixed carrier leaf in leaf version 0xc2
+    (Hashstone, bitcoin-hashstone/bips 8d59a4c3; revision 8.8 draft, R2 to R5), with one entry per
+    post-trigger elliptic-curve input.
   * Escrow outputs E (witness v3), challenges and settlement carry their evidence in E's own
     witness.
-  * Taproot script path (revision 8.6): a minimal tapscript interpreter, the authorizing SHRINCS
-    predicate (ES8 §1), and SHRINCS 0.2.0 signatures through its Python reference (vendor/).
-  * Not yet: E2, segwit v0 sighash modes other than ALL, carrier leaves of the real post-quantum
-    output type.
+  * Tapscript in leaf versions 0xc0 and 0xc2: a minimal interpreter, the authorizing SHRINCS
+    predicate (8.8 draft, R6), and BIP363 SHRINCS and P-521 signatures through vendored references
+    (vendor/).
+  * Not yet: E2, segwit v0 sighash modes other than ALL.
 """
 from __future__ import annotations
 
@@ -382,13 +384,15 @@ def escrow_ev(kind: int, payload: bytes) -> bytes:
 
 
 def challenge_payload(d: "Descriptor", committed: "Tx", cdesc: Optional["Descriptor"],
-                      other_prevouts: list, a: AnchorProof, change=()) -> bytes:
-    """E's descriptor, the committed tx (without its bundle), the committed tx's own escrow
-    descriptor (empty for E1), the prevouts of the committed tx's inputs other than U, the
-    carrier-change list, and the anchor proof. The prevouts and the change list are bound by
-    the anchored leaf, so a presenter cannot alter them."""
+                      other_prevouts: list, a: AnchorProof, change=(), raw: bool = False) -> bytes:
+    """E's descriptor, the committed tx in its committed form (R2a: each carrier's second witness
+    element removed), the committed tx's own escrow descriptor (empty for E1), the prevouts of the
+    committed tx's inputs other than U, the carrier-change list, and the anchor proof. The prevouts
+    and the change list are bound by the anchored leaf, so a presenter cannot alter them. raw=True
+    serializes the committed tx exactly as given, for tests of malformed evidence."""
     po = compact(len(other_prevouts)) + b"".join(u64(v) + varbytes(s) for v, s in other_prevouts)
-    return (varbytes(d.ser()) + varbytes(committed.ser()) + varbytes(cdesc.ser() if cdesc else b"")
+    ctx = committed.ser() if raw else committed_form(committed)
+    return (varbytes(d.ser()) + varbytes(ctx) + varbytes(cdesc.ser() if cdesc else b"")
             + po + change_list(change) + a.ser())
 
 
@@ -412,23 +416,81 @@ def parse_escrow_ev(item: bytes):
 
 # ------------------------------------------------------------------------- carrier and committed form
 
-E0_PREFIX = b"\x54\x20"        # stand-in for the post-quantum output type (witness v4)
+# Revision 8.8 draft (docs/ES8_8.8_DRAFT.md): a carrier is a P2MR input (Hashstone, BIP360) spent
+# through the fixed carrier leaf 0x75 0x30 <48-byte SHRINCS key> 0xac at leaf version 0xc2 (R2). The
+# output type, not the leaf, makes an input post-quantum (E0): every P2MR input is E0, and only those
+# spent through the carrier leaf are carriers. The carrier stand-in of revisions 8.3 to 8.7 (a witness
+# v4 program with a BIP340 signature) is gone.
 
 
 def is_e0(spk: bytes) -> bool:
-    return len(spk) == 34 and spk[:2] == E0_PREFIX
+    """An output of the post-quantum type: P2MR (revision 8.8 draft)."""
+    return len(spk) == 34 and spk[:2] == b"\x52\x20"
+
+
+def _carrier_parts(witness: list) -> Optional[tuple]:
+    """If this witness spends the carrier leaf (its leaf script, the element before the control
+    block, is the carrier leaf and its control block names leaf version 0xc2), return
+    (witness without an annex, annex or None). Otherwise None: the input is not a carrier."""
+    w = list(witness)
+    annex = None
+    if len(w) >= 3 and w[-1][:1] == b"\x50":
+        annex = w.pop()
+    if len(w) < 2:
+        return None
+    script, control = w[-2], w[-1]
+    if not (is_carrier_leaf(script) and control[:1] and control[0] & 0xFE == TAPLEAF_C2):
+        return None
+    return w, annex
+
+
+def is_carrier_leaf(script: bytes) -> bool:
+    return len(script) == 51 and script[:2] == b"\x75\x30" and script[50] == 0xAC
+
+
+def carrier_inputs(tx: "Tx", prevouts: Optional[list]) -> list:
+    """Indices of the inputs spent through the carrier leaf (R2). Without prevouts (a committed form
+    read on its own), every input whose witness is a carrier's is counted."""
+    return [j for j, i in enumerate(tx.vin)
+            if (prevouts is None or is_e0(prevouts[j][1])) and _carrier_parts(i.witness) is not None]
+
+
+def carrier_leaf_reaches(script: bytes, control: bytes, spk: bytes) -> bool:
+    """R2: the script is the carrier leaf, the control block is 0xc3 followed by 32·m bytes with
+    1 <= m <= 128, and the Merkle root it gives is the P2MR program of spk."""
+    if not (is_carrier_leaf(script) and is_e0(spk)):
+        return False
+    if len(control) < 33 or (len(control) - 1) % 32 or len(control) > 1 + 32 * 128 or control[0] != 0xC3:
+        return False
+    k = tapleaf_hash(script, TAPLEAF_C2)
+    for j in range(1, len(control), 32):
+        k = tapbranch(k, control[j:j + 32])
+    return k == spk[2:]
+
+
+def carrier_hash_type(sig: bytes) -> Optional[int]:
+    """R3 and R5 step 1: 0x00 for S bytes, 0x01 for S + 1 bytes ending 0x01, None otherwise
+    (including an empty signature). S is fixed by the indicator byte under BIP363."""
+    if not sig:
+        return None
+    size = shrincs363_sig_size(sig[0])
+    if len(sig) == size:
+        return 0x00
+    if len(sig) == size + 1 and sig[size] == 0x01:
+        return 0x01
+    return None
 
 
 def committed_form(tx: "Tx", prevouts: Optional[list] = None) -> bytes:
-    """ES8 §3: the complete signed transaction, serialized with witness, after removing the
-    evidence bundle: the second witness item of the carrier input. When prevouts are not
-    given, a two-item witness whose second item starts with the tag is taken as the bundle."""
+    """ES8 §3 as revised by the 8.8 draft (R2a): the complete signed transaction, serialized with
+    witness, after removing the second witness element of every carrier: the bundle or empty element
+    of the lowest-index carrier and the empty placeholder of every other. A witness already in the
+    committed form (three elements) is left as it is."""
     t = tx.copy()
-    for j, i in enumerate(t.vin):
-        is_carrier = is_e0(prevouts[j][1]) if prevouts else True
-        if is_carrier and len(i.witness) == 2 and i.witness[1][:4] == EV_TAG:
-            i.witness = i.witness[:1]
-            break                                  # one bundle, on the lowest-index carrier
+    for j in carrier_inputs(t, prevouts):
+        w = t.vin[j].witness
+        if len(w) == 4:
+            t.vin[j].witness = [w[0]] + w[2:]
     return t.ser(witness=True)
 
 
@@ -563,12 +625,12 @@ def is_script_path(witness: list) -> bool:
     return len(split_annex(witness)[0]) >= 2
 
 
-def verify_p2tr(tx: Tx, idx: int, witness: list, prevouts: list, fork: bool = True, hashstone: bool = False) -> bool:
+def verify_p2tr(tx: Tx, idx: int, witness: list, prevouts: list, hashstone: bool = True) -> bool:
     """Taproot, either path. Returns True only for a script-path spend that satisfies the
-    authorizing SHRINCS predicate (docs/MINIMAL_CORE.md); fork=False applies pre-fork rules, under
-    which the SHRINCS opcodes are OP_SUCCESSx."""
+    authorizing SHRINCS predicate in a leaf of version 0xc2 (revision 8.8 draft, R6). hashstone=False
+    applies the rules before Hashstone, under which a 0xc2 leaf is an undefined leaf version."""
     if is_script_path(witness):
-        return verify_p2tr_scriptpath(tx, idx, witness, prevouts, fork, hashstone)
+        return verify_p2tr_scriptpath(tx, idx, witness, prevouts, hashstone)
     verify_p2tr_keypath(tx, idx, witness, prevouts)
     return False
 
@@ -591,40 +653,17 @@ def verify_p2tr_keypath(tx: Tx, idx: int, witness: list, prevouts: list):
         raise Invalid("taproot: bad signature")
 
 
-# ---- Taproot script path (BIP341 control block, BIP342 tapscript) and the OP_CHECKSHRINCS
-#      stand-in. A minimal tapscript interpreter: pushes, small integers, IF/NOTIF/ELSE/ENDIF
-#      (MINIMALIF), VERIFY, DROP, DUP, SWAP, TOALTSTACK/FROMALTSTACK, EQUAL[VERIFY], NOP,
-#      CHECKSIG[VERIFY] (BIP340) and the three opcodes of the pinned OP_CHECKSHRINCS draft
-#      (bitcoin-hashcover/bips d8af116, blob 7bc4657). Any other opcode is PROTO.TAPSCRIPT_OPCODE.
-#
-#      Signatures are SHRINCS 0.2.0 (bitcoin/bips#2407 at 7bfbd44, the version the draft pins),
-#      verified by the specification's own Python reference, vendored unmodified as
-#      vendor/shrincs_0_2_0.py (vendor/PROVENANCE.md). A key is 48 bytes (pk_seed || sl_root ||
-#      sf_root); the indicator byte fixes the signature length S (5,777 stateless, 548 to 4,619
-#      stateful), an optional trailing byte is the hash type, the message is BIP342's with
-#      key_version 0x03, and the context is "bitcoin/tapscript". The rest of the opcode rules
-#      (stack order, unknown key types, empty signatures, the 6,000-byte element limit, the 75 or
-#      750 sigops charge) follow the pinned draft. Checked against the reference implementation's
-#      pq_script_assets.json (test_es8.test_hashcover_pq_script_assets).
+# ---- Taproot script path (BIP341 control block, BIP342 tapscript) and Hashstone's leaf version 0xc2.
+#      A minimal tapscript interpreter: pushes, small integers, IF/NOTIF/ELSE/ENDIF (MINIMALIF),
+#      VERIFY, the stack, size, numeric and hash opcodes Hashstone's vectors use, EQUAL[VERIFY], NOP,
+#      and CHECKSIG, CHECKSIGVERIFY and CHECKSIGADD: BIP340 in leaf version 0xc0, and in leaf version
+#      0xc2 by key length (32 secp256k1, 48 SHRINCS under BIP363, 66 P-521). Any other opcode is
+#      PROTO.TAPSCRIPT_OPCODE. Revisions 8.6 and 8.7 pinned the OP_CHECKSHRINCS draft's three opcodes
+#      in leaf version 0xc0; Hashstone removed them, and revision 8.8 (draft) follows it.
 
 TAPLEAF_TAPSCRIPT = 0xC0
 OP_CHECKSIG, OP_CHECKSIGVERIFY = 0xAC, 0xAD
-OP_CHECKSHRINCS, OP_CHECKSHRINCSVERIFY, OP_CHECKSHRINCSADD = 0xD2, 0xD3, 0xD4
-SHRINCS_OPS = (OP_CHECKSHRINCS, OP_CHECKSHRINCSVERIFY, OP_CHECKSHRINCSADD)
 SHRINCS_CTX = b"bitcoin/tapscript"
-
-
-def _load_shrincs():
-    import importlib.util
-    import pathlib
-    path = pathlib.Path(__file__).resolve().with_name("vendor") / "shrincs_0_2_0.py"
-    spec = importlib.util.spec_from_file_location("shrincs_0_2_0", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-SHRINCS_REF = _load_shrincs()
 
 
 def _load_vendor(name: str):
@@ -661,12 +700,6 @@ def is_p2mr(spk: bytes) -> bool:
     return len(spk) == 34 and spk[:2] == P2MR_PREFIX
 
 
-def shrincs_sig_size(indicator: int) -> int:
-    """The signature length S the indicator byte implies (OP_CHECKSHRINCS draft, step 5.1)."""
-    if indicator == 255:
-        return 5777
-    d = 255 - indicator
-    return 1 + 16 + (min(d, 64) + 7) // 8 + 2 + 512 + 16 * d
 TAPSCRIPT_SUCCESS = ({80, 98} | set(range(126, 130)) | set(range(131, 135)) | {137, 138, 141, 142}
                      | set(range(149, 154)) | set(range(187, 255)))
 
@@ -679,9 +712,12 @@ def tapbranch(a: bytes, b: bytes) -> bytes:
     return tagged("TapBranch", min(a, b) + max(a, b))
 
 
-def taptree(scripts: list) -> tuple:
+CARRIER_SIBLING = tapleaf_hash(b"\x6a", TAPLEAF_TAPSCRIPT)   # OP_RETURN: the carrier leaf's unspendable sibling
+
+
+def taptree(scripts: list, leaf_version: int = TAPLEAF_TAPSCRIPT) -> tuple:
     """A balanced tree of tapscript leaves. Returns (merkle root, [path for each leaf])."""
-    nodes = [(tapleaf_hash(s), [i]) for i, s in enumerate(scripts)]
+    nodes = [(tapleaf_hash(s, leaf_version), [i]) for i, s in enumerate(scripts)]
     paths = [b"" for _ in scripts]
     while len(nodes) > 1:
         nxt = []
@@ -698,34 +734,19 @@ def taptree(scripts: list) -> tuple:
     return nodes[0][0], paths
 
 
-def p2tr_scripts(internal: PrivateKey, scripts: list) -> tuple:
-    """A P2TR output with an internal key and tapscript leaves. Returns (scriptPubKey,
-    tweaked private key for the key path, [control block for each leaf])."""
-    root, paths = taptree(scripts)
+def p2tr_scripts(internal: PrivateKey, scripts: list, leaf_version: int = TAPLEAF_TAPSCRIPT) -> tuple:
+    """A P2TR output with an internal key and tapscript leaves, all of one leaf version. Returns
+    (scriptPubKey, tweaked private key for the key path, [control block for each leaf])."""
+    root, paths = taptree(scripts, leaf_version)
     tk, q = taproot_tweak(internal, root)
     parity = 1 if tk.public_key.format(compressed=True)[0] == 3 else 0
     px = internal.public_key.format(compressed=True)[1:]
-    return p2tr(q), tk, [bytes([TAPLEAF_TAPSCRIPT | parity]) + px + p for p in paths]
-
-
-_SHRINCS_KEYS: dict = {}
-
-
-def shrincs_keypair(key: PrivateKey) -> tuple:
-    """A deterministic SHRINCS 0.2.0 key pair for tests and vectors, derived from a secp256k1 key
-    (unbalanced stateful tree of depth 4). Returns (82-byte secret key, 48-byte public key)."""
-    k = key.to_int()
-    if k not in _SHRINCS_KEYS:
-        b = k.to_bytes(32, "big")
-        seed = sha256(b"ES8/shrincs-seed/0" + b) + sha256(b"ES8/shrincs-seed/1" + b)[:16]
-        kp = SHRINCS_REF.shrincs_keygen(seed, bytes([SHRINCS_REF.FXMSS_SHAPE_UNBALANCED, 4]))
-        assert isinstance(kp, tuple)
-        _SHRINCS_KEYS[k] = kp
-    return _SHRINCS_KEYS[k]
+    return p2tr(q), tk, [bytes([leaf_version | parity]) + px + p for p in paths]
 
 
 def shrincs_key(key: PrivateKey) -> bytes:
-    return shrincs_keypair(key)[1]
+    """The 48-byte BIP363 test key derived from this secp256k1 key (shrincs363_keypair)."""
+    return shrincs363_keypair(key)[1]
 
 
 def _even(key: PrivateKey) -> PrivateKey:
@@ -740,13 +761,15 @@ def tapscript_sighash(tx: Tx, idx: int, prevouts: list, hash_type: int, script: 
 
 
 def sign_tapscript(tx: Tx, idx: int, key: PrivateKey, prevouts: list, script: bytes, hash_type: int = 0,
-                   shrincs: bool = False, annex: Optional[bytes] = None, stateless: bool = False) -> bytes:
-    """A BIP340 signature (key_version 0x00) or a SHRINCS 0.2.0 signature (0x03) for one leaf.
-    SHRINCS test signatures are deterministic: stateful ones use state 0 of the key's tree, which a
-    real signer would never reuse; stateless ones use deterministic SLH-DSA signing."""
-    msg = tapscript_sighash(tx, idx, prevouts, hash_type, script, 0x03 if shrincs else 0x00, annex)
+                   shrincs: bool = False, annex: Optional[bytes] = None, stateless: bool = False,
+                   leaf_version: int = TAPLEAF_TAPSCRIPT) -> bytes:
+    """A BIP340 signature (key_version 0x00) or, in leaf version 0xc2, a BIP363 SHRINCS signature
+    (0x03) for one leaf. SHRINCS test signatures are deterministic: stateful ones use state 0 of the
+    key's tree, which a real signer would never reuse; stateless ones use deterministic signing."""
+    msg = tapscript_sighash(tx, idx, prevouts, hash_type, script, 0x03 if shrincs else 0x00, annex,
+                            0xFFFFFFFF, leaf_version)
     if shrincs:
-        sig = SHRINCS_REF.shrincs_sign(msg, SHRINCS_CTX, shrincs_keypair(key)[0], None if stateless else 0, None)
+        sig = SHRINCS363.shrincs_sign(msg, SHRINCS_CTX, shrincs363_keypair(key)[0], None if stateless else 0, None)
         assert isinstance(sig, bytes)
     else:
         sig = _even(key).sign_schnorr(msg, b"\x00" * 32)
@@ -946,23 +969,16 @@ def _c2_verify(tx, idx, prevouts, script, annex, codesep, scheme: str, pk: bytes
 
 
 def run_tapscript(tx: Tx, idx: int, script: bytes, stack: list, prevouts: list, annex: Optional[bytes],
-                  witness_size: int, fork: bool, leaf_version: int = TAPLEAF_TAPSCRIPT) -> bool:
+                  witness_size: int, leaf_version: int = TAPLEAF_TAPSCRIPT) -> bool:
     """Execute one leaf. Returns the authorizing SHRINCS record for this input and leaf: True only
     if a qualifying check ran (docs/MINIMAL_CORE.md, conditions 1 to 3) and the leaf succeeded.
     leaf_version 0xc2 applies Hashstone's leaf rules (revision 8.8 draft); it is only passed when the
     hashstone deployment is active."""
     c2 = leaf_version == TAPLEAF_C2
-    if c2:
-        success_ops = TAPSCRIPT_SUCCESS                    # 0xc2 keeps BIP342's OP_SUCCESSx set
-    else:
-        success_ops = TAPSCRIPT_SUCCESS - set(SHRINCS_OPS) if fork else TAPSCRIPT_SUCCESS   # 210-212 are OP_SUCCESSx before the fork
-    ins, succeeded = parse_tapscript(script, success_ops)
+    ins, succeeded = parse_tapscript(script, TAPSCRIPT_SUCCESS)    # 0xc2 keeps BIP342's OP_SUCCESSx set
     if succeeded:
         return False                                       # OP_SUCCESSx: valid, nothing recorded
-    if c2:
-        limit = 6000
-    else:
-        limit = 6000 if fork and any(op in SHRINCS_OPS for op, _ in ins) else 520
+    limit = 6000 if c2 else 520
     if any(len(e) > limit for e in stack):
         raise Invalid("tapscript: initial stack element too large")
     if len(stack) > 1000:
@@ -1108,43 +1124,6 @@ def run_tapscript(tx: Tx, idx: int, script: bytes, stack: list, prevouts: list, 
                         raise Invalid("tapscript: CHECKSIGVERIFY failed")
                 else:
                     st.append(ok)
-            elif op in SHRINCS_OPS and not c2:             # pinned OP_CHECKSHRINCS draft (8.7)
-                if op == OP_CHECKSHRINCSADD:
-                    pk, num, sig = st.pop(), st.pop(), st.pop()
-                    if len(num) > 4:
-                        raise Invalid("tapscript: numeric operand longer than 4 bytes")
-                else:
-                    pk, sig = st.pop(), st.pop()
-                if sig and len(pk) == 48:
-                    budget -= 750 if sig[0] == 255 else 75     # stateless or stateful, by indicator
-                    if budget < 0:
-                        raise Invalid("tapscript: sigops budget exceeded")
-                if not pk:
-                    raise Invalid("tapscript: empty public key")
-                verified, ht = False, None
-                if not sig:
-                    res = False
-                elif len(pk) != 48:
-                    res = True                             # unknown key type: no verification
-                else:
-                    body, ht = _sig_and_type(sig, shrincs_sig_size(sig[0]))
-                    msg = tapscript_sighash(tx, idx, prevouts, ht, script, 0x03, annex, codesep)
-                    if not SHRINCS_REF.shrincs_verify(msg, body, SHRINCS_CTX, pk):
-                        raise Invalid("tapscript: bad SHRINCS signature")
-                    res = verified = True
-                if op == OP_CHECKSHRINCSADD:
-                    st.append(_scriptnum(_scriptnum_value(num) + (1 if res else 0)))
-                elif op == OP_CHECKSHRINCSVERIFY:
-                    if not res:
-                        raise Invalid("tapscript: CHECKSHRINCSVERIFY failed")
-                else:
-                    st.append(b"\x01" if res else b"")
-                # the authorizing SHRINCS predicate, recorded as the check runs
-                prev = ins[n - 1] if n else (None, None)
-                direct = prev[0] == 0x30 and prev[1] is not None and len(prev[1]) == 48
-                form = op == OP_CHECKSHRINCSVERIFY or (op == OP_CHECKSHRINCS and n == len(ins) - 1)
-                if verified and direct and form and ht in (0x00, 0x01):
-                    record = True
             else:
                 raise Invalid("tapscript: opcode not in prototype")
         except IndexError:
@@ -1200,10 +1179,9 @@ def taproot_commits(control: bytes, script: bytes, output_key: bytes) -> bool:
     return q is not None and q[0] == output_key and q[1] == control[0] & 1
 
 
-def verify_p2tr_scriptpath(tx: Tx, idx: int, witness: list, prevouts: list, fork: bool = True,
-                           hashstone: bool = False) -> bool:
+def verify_p2tr_scriptpath(tx: Tx, idx: int, witness: list, prevouts: list, hashstone: bool = True) -> bool:
     """BIP341 script path: the last item is the control block, the one before it the leaf script,
-    the rest the initial stack. Returns the SHRINCS predicate record (always False when fork=False)."""
+    the rest the initial stack. Returns the SHRINCS predicate record (False unless a 0xc2 leaf runs)."""
     w, annex = split_annex(witness)
     control, script, stack = w[-1], w[-2], w[:-2]
     if len(control) < 33 or (len(control) - 33) % 32 or len(control) > 33 + 32 * 128:
@@ -1213,13 +1191,13 @@ def verify_p2tr_scriptpath(tx: Tx, idx: int, witness: list, prevouts: list, fork
     leaf = control[0] & 0xFE
     size = len(compact(len(witness))) + sum(len(varbytes(x)) for x in witness)
     if leaf == TAPLEAF_C2 and hashstone:
-        return run_tapscript(tx, idx, script, stack, prevouts, annex, size, fork, TAPLEAF_C2)
+        return run_tapscript(tx, idx, script, stack, prevouts, annex, size, TAPLEAF_C2)
     if leaf != TAPLEAF_TAPSCRIPT:
         return False                                       # BIP342: other leaf versions are unencumbered
-    return run_tapscript(tx, idx, script, stack, prevouts, annex, size, fork)
+    return run_tapscript(tx, idx, script, stack, prevouts, annex, size)
 
 
-def verify_p2mr(tx: Tx, idx: int, witness: list, prevouts: list, fork: bool = True) -> bool:
+def verify_p2mr(tx: Tx, idx: int, witness: list, prevouts: list) -> bool:
     """BIP360 0.13.0 (bitcoin-hashstone/bips 8d59a4c3): a P2MR spend. Applies only where the
     hashstone deployment is active; before it, a P2MR output is an unknown witness version. Returns
     the authorizing SHRINCS flag of the leaf it runs (revision 8.8 draft, R6)."""
@@ -1244,7 +1222,7 @@ def verify_p2mr(tx: Tx, idx: int, witness: list, prevouts: list, fork: bool = Tr
         raise Invalid("p2mr: control block does not commit to the script")
     size = len(compact(len(witness))) + sum(len(varbytes(x)) for x in witness)
     if leaf in (TAPLEAF_TAPSCRIPT, TAPLEAF_C2):            # leaves run at every depth (0.13.0)
-        return run_tapscript(tx, idx, script, stack, prevouts, annex, size, fork, leaf)
+        return run_tapscript(tx, idx, script, stack, prevouts, annex, size, leaf)
     return False                                           # other leaf versions are unencumbered
 
 
@@ -1404,17 +1382,60 @@ def sign_p2wsh_sig(tx: Tx, idx: int, key: PrivateKey, script: bytes, amount: int
     return ecdsa_sign(key, bip143_sighash_code(tx, idx, script, amount)) + b"\x01"
 
 
-# ---- E0 stand-in: a witness v4 program checked with a BIP340 signature over the BIP341
-#      message. A placeholder for the post-quantum scheme, so sponsor inputs can be built;
-#      it is not a proposal for that scheme.
+# ---- Carriers (revision 8.8 draft, R2): a P2MR output whose tree holds the carrier leaf at depth 1,
+#      beside a fixed unspendable leaf (OP_RETURN at leaf version 0xc0), so that the control block
+#      is 0xc3 followed by that leaf's hash. Test keys are deterministic SHRINCS keys under BIP363 at
+#      19e39029f7, derived from a secp256k1 key.
+
+_SHRINCS363_KEYS: dict = {}
+
+
+def shrincs363_keypair(key: PrivateKey) -> tuple:
+    """A deterministic BIP363 key pair for tests and vectors (unbalanced stateful tree of depth 4).
+    Returns (secret key, 48-byte public key)."""
+    k = key.to_int()
+    if k not in _SHRINCS363_KEYS:
+        b = k.to_bytes(32, "big")
+        seed = sha256(b"ES8/shrincs363-seed/0" + b) + sha256(b"ES8/shrincs363-seed/1" + b)[:16]
+        kp = SHRINCS363.shrincs_keygen(seed, bytes([SHRINCS363.FXMSS_SHAPE_UNBALANCED, 4]))
+        assert isinstance(kp, tuple)
+        _SHRINCS363_KEYS[k] = kp
+    return _SHRINCS363_KEYS[k]
+
+
+def carrier_leaf(pk48: bytes) -> bytes:
+    assert len(pk48) == 48
+    return b"\x75\x30" + pk48 + b"\xac"
+
+
+def carrier_output(key: PrivateKey) -> tuple:
+    """(scriptPubKey, carrier leaf, control block) for the carrier of this key."""
+    script = carrier_leaf(shrincs363_keypair(key)[1])
+    root = tapbranch(tapleaf_hash(script, TAPLEAF_C2), CARRIER_SIBLING)
+    return b"\x52\x20" + root, script, bytes([TAPLEAF_C2 | 1]) + CARRIER_SIBLING
+
 
 def e0_standin(key: PrivateKey) -> bytes:
-    return E0_PREFIX + key.public_key.format(compressed=True)[1:]
+    """The carrier scriptPubKey of this key (kept under its old name for the tests)."""
+    return carrier_output(key)[0]
 
 
-def sign_e0(tx: Tx, idx: int, key: PrivateKey, prevouts: list):
-    k = key if key.public_key.format()[0] == 2 else PrivateKey.from_int(SECP_N - key.to_int())
-    tx.vin[idx].witness = [k.sign_schnorr(bip341_sighash(tx, idx, prevouts, 0), b"\x00" * 32)]
+def carrier_sig(tx: Tx, idx: int, key: PrivateKey, prevouts: list, hash_type: int = 0,
+                stateless: bool = False) -> bytes:
+    """A SHRINCS signature of this carrier input under the carrier leaf (R3, R5). Stateful test
+    signatures reuse state 0 of the key's tree, which a real signer must never do."""
+    _, script, _ = carrier_output(key)
+    msg = tapscript_sighash(tx, idx, prevouts, hash_type, script, 0x03, None, 0xFFFFFFFF, TAPLEAF_C2)
+    sig = SHRINCS363.shrincs_sign(msg, SHRINCS_CTX, shrincs363_keypair(key)[0], None if stateless else 0, None)
+    assert isinstance(sig, bytes)
+    return sig if hash_type == 0 else sig + bytes([hash_type])
+
+
+def sign_e0(tx: Tx, idx: int, key: PrivateKey, prevouts: list, hash_type: int = 0):
+    """Sign a carrier input: <sig> <empty> <carrier leaf> <control block>. A bundle, if any, goes in
+    the second element afterwards; the signature does not cover it."""
+    _, script, control = carrier_output(key)
+    tx.vin[idx].witness = [carrier_sig(tx, idx, key, prevouts, hash_type), b"", script, control]
 
 
 def sign_p2wpkh(tx: Tx, idx: int, key: PrivateKey, amount: int, nonce: Optional[bytes] = None):
@@ -1555,8 +1576,7 @@ def verify_p2pk(tx: "Tx", idx: int, spk: bytes, witness: list):
         raise Invalid("p2pk: bad signature")
 
 
-def verify_input(tx: "Tx", idx: int, witness: list, prevouts: list, fork: bool = True,
-                 hashstone: bool = False) -> bool:
+def verify_input(tx: "Tx", idx: int, witness: list, prevouts: list, hashstone: bool = True) -> bool:
     """Dispatch on the spent output's type; the input's own witness and script are untouched.
     Returns True only for a Taproot script-path spend satisfying the SHRINCS predicate."""
     amount, spk = prevouts[idx]
@@ -1565,10 +1585,10 @@ def verify_input(tx: "Tx", idx: int, witness: list, prevouts: list, fork: bool =
     elif len(spk) == 34 and spk[:2] == b"\x00\x20":
         run_p2wsh(tx, idx, witness, spk, amount)
     elif len(spk) == 34 and spk[:2] == b"\x51\x20":
-        return verify_p2tr(tx, idx, witness, prevouts, fork, hashstone)
+        return verify_p2tr(tx, idx, witness, prevouts, hashstone)
     elif is_p2mr(spk):
         if hashstone:
-            return verify_p2mr(tx, idx, witness, prevouts, fork)
+            return verify_p2mr(tx, idx, witness, prevouts)
         return False                                       # before hashstone: unknown witness version
     elif is_p2pkh(spk):
         verify_p2pkh(tx, idx, spk, witness)
@@ -1620,21 +1640,30 @@ def is_ec(spk: bytes) -> bool:
 
 # ------------------------------------------------------------------------- pre-fork rules
 
-def legacy_consensus_accepts(tx: "Tx", prevouts: list) -> None:
-    """The rules a node without this soft fork applies to each input (BIP141/BIP341 as in
-    Core's VerifyWitnessProgram and VerifyScript): known types must verify exactly as today;
-    unknown witness versions (escrow v3, carrier v4) accept any witness. Raises Invalid.
-    A transaction spending one outpoint twice is rejected, as Core's CheckTransaction does."""
+def pre_fork_accepts(tx: "Tx", prevouts: list, hashstone: bool = False) -> None:
+    """The rules a node without ES8 applies to each input (BIP141/BIP341 as in Core's
+    VerifyWitnessProgram and VerifyScript): known types must verify exactly as today; unknown witness
+    versions accept any witness. With hashstone, P2MR (witness v2) and leaf version 0xc2 are known
+    and verified under Hashstone's rules (revision 8.8 draft, R1). Escrow outputs (witness v3) are an
+    unknown version either way. Raises Invalid. A transaction spending one outpoint twice is
+    rejected, as Core's CheckTransaction does."""
     if len({(i.txid, i.vout) for i in tx.vin}) != len(tx.vin):
         raise Invalid("duplicate input")
     for idx, i in enumerate(tx.vin):
         amount, spk = prevouts[idx]
         if is_p2pkh(spk) or is_p2pk(spk) or is_p2wpkh(spk) or (len(spk) == 34 and spk[:2] in (b"\x00\x20", b"\x51\x20")):
-            verify_input(tx, idx, i.witness, prevouts, fork=False)
+            verify_input(tx, idx, i.witness, prevouts, hashstone=hashstone)
+        elif hashstone and is_p2mr(spk):
+            verify_p2mr(tx, idx, i.witness, prevouts)
         elif len(spk) == 34 and 0x52 <= spk[0] <= 0x60 and spk[1] == 0x20:
             continue                                     # unknown witness version: anything goes
         else:
             raise Invalid("legacy rules: output type not modelled")
+
+
+def legacy_consensus_accepts(tx: "Tx", prevouts: list) -> None:
+    """The rules of a node with neither Hashstone nor ES8 (today's rules)."""
+    pre_fork_accepts(tx, prevouts, hashstone=False)
 
 
 
@@ -1695,7 +1724,6 @@ REASONS = {
     "evidence: entries must be in strictly increasing input order": "EV.ENTRY_ORDER",
     "evidence: unknown kind": "EV.KIND",
     "evidence: unknown version": "EV.ESCROW_VERSION",
-    "evidence: the bundle must be on the lowest-index carrier": "EV.NOT_LOWEST_CARRIER",
     "post-trigger elliptic-curve input without evidence bundle": "EV.MISSING_BUNDLE",
     "evidence: bundle must have one entry per elliptic-curve input": "EV.ENTRY_COVERAGE",
     "evidence: bundle not allowed before the trigger or without EC inputs": "EV.BUNDLE_NOT_ALLOWED",
@@ -1742,7 +1770,13 @@ REASONS = {
     "legacy rules: output type not modelled": "PROTO.OUTPUT_TYPE",
     "duplicate input": "TX.DUPLICATE_INPUT",
     "missing or spent input": "TX.MISSING_INPUT",
-    "carrier: witness must be <sig> or <sig> <bundle>": "CARRIER.WITNESS",
+    "outputs exceed inputs": "TX.OUTPUTS_EXCEED_INPUTS",
+    "carrier: witness must be <sig> <x> <carrier leaf> <control block>": "CARRIER.WITNESS",
+    "carrier: leaf or control block is not the carrier's": "CARRIER.LEAF",
+    "carrier: a carrier other than the lowest-index one must have an empty second element": "CARRIER.PLACEHOLDER",
+    "carrier: signature must be SIGHASH_DEFAULT or SIGHASH_ALL": "CARRIER.SIGHASH",
+    "committed tx: a carrier's leaf does not reach its declared prevout": "CHAL.CARRIER_LEAF",
+    "committed tx: a carrier's signature must be SIGHASH_DEFAULT or SIGHASH_ALL": "CHAL.CARRIER_SIGHASH",
     "carrier: bad signature": "CARRIER.SIGNATURE",
     "committed tx: a carrier's signature does not verify against its declared prevout": "CHAL.CARRIER_SIGNATURE",
     "whole-transaction evidence: U must be signed SIGHASH_ALL": "EV.U_SIGHASH",
@@ -1802,7 +1836,6 @@ REASONS = {
     "p2mr: bad control block": "SIG.P2MR_CONTROL_SIZE",                                  # 8.8 draft
     "p2mr: control byte's low bit not set": "SIG.P2MR_CONTROL_BIT",                      # 8.8 draft
     "p2mr: control block does not commit to the script": "SIG.P2MR_COMMITMENT",          # 8.8 draft
-    "tapscript: CHECKSHRINCSVERIFY failed": "SIG.TAPSCRIPT_CHECKSHRINCSVERIFY",
     "tapscript: opcode not in prototype": "PROTO.TAPSCRIPT_OPCODE",
 }
 
@@ -1822,6 +1855,10 @@ class Params:
     W: int = 20
     k: int = 20
     d: int = 0                 # unused when T is fixed; must be at least 1 when T is None (§7)
+    # revision 8.8 draft, R1. Test fixture, not a rule: both deployments active from height 0.
+    # ES8 is in force at h only if h >= hashstone_h and h >= es8_h.
+    hashstone_h: int = 0
+    es8_h: int = 0
 
     def __post_init__(self):
         if self.T is None and self.d < 1:
@@ -1881,9 +1918,31 @@ class Node:
         if branch_root(ctx.txid, a.branch, a.position) != hdr[0]:
             raise Invalid("anchor: merkle path does not reach the header")
 
+    @staticmethod
+    def check_carrier(tx: Tx, idx: int, prevouts: list, first: bool):
+        """R2 and R3 of the revision 8.8 draft, for an input spent through the carrier leaf."""
+        parts = _carrier_parts(tx.vin[idx].witness)
+        w, annex = parts
+        if annex is not None or len(w) != 4:
+            raise Invalid("carrier: witness must be <sig> <x> <carrier leaf> <control block>")
+        sig, x, script, control = w
+        if not carrier_leaf_reaches(script, control, prevouts[idx][1]):
+            raise Invalid("carrier: leaf or control block is not the carrier's")
+        if not first and x:
+            raise Invalid("carrier: a carrier other than the lowest-index one must have an empty second element")
+        if first and len(x) > MAX_BUNDLE:
+            # ES8 §6 (8.7): checked once the bundle item is identified, before the carrier's own script,
+            # whose 6,000-byte element limit would also reject it; the order is not normative (§17)
+            raise Invalid("evidence: bundle larger than 6,000 bytes")
+        if carrier_hash_type(sig) is None:
+            raise Invalid("carrier: signature must be SIGHASH_DEFAULT or SIGHASH_ALL")
+        try:
+            verify_p2mr(tx, idx, tx.vin[idx].witness, prevouts)
+        except Invalid:
+            raise Invalid("carrier: bad signature")
+
     def validate(self, tx: Tx, h: int) -> int:
-        p, T = self.p, self.trigger()
-        after_T = T is not None and h >= T
+        p = self.p
         seen, prevouts = set(), []
         for i in tx.vin:
             op = (i.txid, i.vout)
@@ -1894,27 +1953,35 @@ class Node:
             if coin is None:
                 raise Invalid("missing or spent input")
             prevouts.append((coin.amount, coin.spk))
+        if h < p.hashstone_h or h < p.es8_h:
+            # revision 8.8 draft, R1: ES8 is inactive here. No input is classified, the trigger is not
+            # evaluated, no bundle is parsed and no escrow rule applies; today's rules, or Hashstone's
+            # where it is active, decide alone.
+            pre_fork_accepts(tx, prevouts, hashstone=h >= p.hashstone_h)
+            fee = sum(a for a, _ in prevouts) - sum(o.value for o in tx.vout)
+            if fee < 0:
+                raise Invalid("outputs exceed inputs")
+            return fee
+        T = self.trigger()
+        after_T = T is not None and h >= T
 
-        # carrier inputs and the evidence bundle: only the lowest-index post-quantum input may
-        # carry the bundle (ES8 §6); every other post-quantum input's witness is its signature
+        # post-quantum inputs (revision 8.8 draft, R2 and R3): every P2MR input is E0; those spent
+        # through the carrier leaf are carriers, and only the lowest-index carrier's second element
+        # is ever read as the bundle
         entries, bundles = {}, 0
         e0_idx = [j for j, (_, s) in enumerate(prevouts) if is_e0(s)]
+        car_idx = [j for j in e0_idx if _carrier_parts(tx.vin[j].witness) is not None]
         for idx in e0_idx:
-            i = tx.vin[idx]
-            if len(i.witness) not in (1, 2) or len(i.witness[0]) != 64:      # ES8 §1: sig is exactly 64 bytes
-                raise Invalid("carrier: witness must be <sig> or <sig> <bundle>")
-            if not verify_schnorr(prevouts[idx][1][2:], i.witness[0],
-                                  bip341_sighash(tx, idx, prevouts, 0)):
-                raise Invalid("carrier: bad signature")
-            if len(i.witness) == 2:
-                if idx != e0_idx[0]:
-                    raise Invalid("evidence: the bundle must be on the lowest-index carrier")
-                if len(i.witness[1]) > MAX_BUNDLE:                # 8.7: checked before the bundle is parsed
-                    raise Invalid("evidence: bundle larger than 6,000 bytes")
+            if idx not in car_idx:
+                verify_p2mr(tx, idx, tx.vin[idx].witness, prevouts)     # an E0 input that is not a carrier
+                continue
+            self.check_carrier(tx, idx, prevouts, first=idx == car_idx[0])
+            x = tx.vin[idx].witness[1]
+            if idx == car_idx[0] and x:                  # its size was checked in check_carrier (8.7)
                 bundles += 1
-                entries = parse_bundle(i.witness[1])
+                entries = parse_bundle(x)
         # a Taproot script-path spend that satisfies the SHRINCS predicate is E0, not an
-        # elliptic-curve input (docs/MINIMAL_CORE.md); every other P2TR spend stays EC
+        # elliptic-curve input (R6); every other P2TR spend stays EC
         tr_e0 = {j for j, (_, s) in enumerate(prevouts)
                  if len(s) == 34 and s[:2] == b"\x51\x20" and is_script_path(tx.vin[j].witness)
                  and verify_input(tx, j, tx.vin[j].witness, prevouts)}
@@ -1964,7 +2031,7 @@ class Node:
                 require_u_all(tx, idx, spk)                   # 8.5.2
             if kind == EV_RESCUE:
                 change, a = pl
-                check_change(tx, prevouts, change, e0_idx)
+                check_change(tx, prevouts, change, car_idx)
                 self.check_anchor(a, commit_leaf(tx, prevouts, change))
                 if a.height >= T:
                     raise Invalid("rescue anchored after the trigger")
@@ -1975,7 +2042,7 @@ class Node:
                     raise Invalid("escrow destination may not have escrow form")
                 if kind == EV_COMMIT:
                     bound, change, a = pl[2], pl[3], pl[4]
-                    check_change(tx, prevouts, change, e0_idx)
+                    check_change(tx, prevouts, change, car_idx)
                     self.check_anchor(a, commit_leaf(tx, prevouts, change))
                     if a.height < T:
                         raise Invalid("E3 commitment anchored before the trigger (use E1)")
@@ -2030,18 +2097,27 @@ class Node:
             cprev.append((d.amount, d.prev_spk) if j == uj else next(it))
         if any(not is_e0(s) for j, (_, s) in enumerate(cprev) if j != uj):
             raise Invalid("O4: committed tx's only elliptic-curve input must be U")
-        # revision 8.5: the committed form strips every carrier to <sig>, so each carrier input of
-        # a committed tx must have exactly one witness item (no bundle in any position)
-        if any(len(c.vin[j].witness) != 1 for j in range(len(c.vin)) if j != uj):
+        # revision 8.8 draft, R2a and R4: the committed form leaves every carrier with exactly three
+        # witness elements, <sig> <carrier leaf> <control block>
+        if any(len(c.vin[j].witness) != 3 for j in range(len(c.vin)) if j != uj):
             raise Invalid("committed tx must be given without its evidence")
         verify_input(c, uj, c.vin[uj].witness, cprev)        # U's signature, U's prevout
         require_key_path_u(c, uj, d.prev_spk)
         require_u_all(c, uj, d.prev_spk)                      # 8.5.2
         check_change(c, cprev, change, [j for j in range(len(c.vin)) if j != uj])
         self.check_anchor(a, commit_leaf(c, cprev, change))   # binds prevouts and change list
-        for j in range(len(c.vin)):     # 8.5.2: each carrier's signature, read as data over the declared
-            if j != uj and not verify_schnorr(cprev[j][1][2:], c.vin[j].witness[0],       # prevouts, after
-                                              bip341_sighash(c, j, cprev, 0)):            # the anchor check
+        for j in range(len(c.vin)):     # R4, after the anchor check: leaf, hash type, then signature (R5)
+            if j == uj:
+                continue
+            sig, script, control = c.vin[j].witness
+            if not carrier_leaf_reaches(script, control, cprev[j][1]):
+                raise Invalid("committed tx: a carrier's leaf does not reach its declared prevout")
+            ht = carrier_hash_type(sig)
+            if ht is None:
+                raise Invalid("committed tx: a carrier's signature must be SIGHASH_DEFAULT or SIGHASH_ALL")
+            body = sig if ht == 0x00 else sig[:-1]
+            msg = tapscript_sighash(c, j, cprev, ht, script, 0x03, None, 0xFFFFFFFF, TAPLEAF_C2)
+            if not SHRINCS363.shrincs_verify(msg, body, SHRINCS_CTX, script[2:50]):
                 raise Invalid("committed tx: a carrier's signature does not verify against its declared prevout")
         outs = [(o.value, o.spk) for k, o in enumerate(c.vout) if k not in change]
         esc = [k for k, (_, s) in enumerate(outs) if is_escrow(s)]
